@@ -13,7 +13,7 @@ final class StakeBoundsTests: XCTestCase {
         for bad in [100_001, Int.max] {
             XCTAssertThrowsError(try NassauConfig(sideA: ["a"], sideB: ["b"], stakeCents: bad)) { XCTAssertEqual($0 as? GameConfigError, .stakeTooLarge(bad)) }
         }
-        XCTAssertThrowsError(try NassauConfig(sideA: ["a"], sideB: ["b"], stakeCents: 100, presses: [Press(startHole: 1, segment: .front, stakeCents: Int.max)])) {
+        XCTAssertThrowsError(try NassauConfig(sideA: ["a"], sideB: ["b"], stakeCents: 100, presses: [try Press(startHole: 1, segment: .front, stakeCents: Int.max)])) {
             XCTAssertEqual($0 as? GameConfigError, .stakeTooLarge(Int.max))
         }
     }
@@ -49,7 +49,7 @@ final class StakeBoundsTests: XCTestCase {
         for id in a { scores[id] = holes(Array(repeating: 3, count: 18)) }
         for id in b { scores[id] = holes(Array(repeating: 5, count: 18)) }
         for stake in [0, 100_000] {
-            let press = Press(startHole: 1, segment: .overall, stakeCents: stake)
+            let press = try Press(startHole: 1, segment: .overall, stakeCents: stake)
             let config = try NassauConfig(sideA: a, sideB: b, stakeCents: stake, presses: [press, press])
             let result = GameEngine.settleNassau(config, scores: scores)
             XCTAssertEqual(result.netCents.values.reduce(0, +), 0)

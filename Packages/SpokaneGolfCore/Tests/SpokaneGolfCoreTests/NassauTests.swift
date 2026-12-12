@@ -94,7 +94,7 @@ final class NassauTests: XCTestCase {
     func testIncompletePressDoesNotPay() throws {
         let a = holes([4, 4, 4, 4, 4, 4])
         let b = holes([4, 4, 4, 4, 5, 5])
-        let press = Press(startHole: 5, segment: .front, stakeCents: 300)
+        let press = try Press(startHole: 5, segment: .front, stakeCents: 300)
         let result = GameEngine.settleNassau(try config(["a"], ["b"], presses: [press]), scores: ["a": a, "b": b])
         XCTAssertEqual(result.presses[0].outcome, .sideA)
         XCTAssertFalse(result.presses[0].isSettled)
@@ -139,7 +139,7 @@ final class NassauTests: XCTestCase {
     func testPressCountsFromStartHoleAndSumsToZero() throws {
         let a = holes([4, 4, 4, 4, 5, 5, 5, 5, 5])
         let b = holes([5, 5, 5, 5, 4, 4, 4, 4, 4])
-        let press = Press(startHole: 5, segment: .front, stakeCents: 300)
+        let press = try Press(startHole: 5, segment: .front, stakeCents: 300)
         let result = GameEngine.settleNassau(try config(["a"], ["b"], presses: [press]), scores: ["a": a, "b": b])
         XCTAssertEqual(result.presses.count, 1)
         XCTAssertEqual(result.presses[0].startHole, 5)
@@ -159,7 +159,7 @@ final class NassauTests: XCTestCase {
         XCTAssertThrowsError(try NassauConfig(sideA: ["a", "c", "d"], sideB: ["b", "e", "f"], stakeCents: 100)) { XCTAssertEqual($0 as? GameConfigError, .tooManyPlayersPerSide) }
         XCTAssertThrowsError(try NassauConfig(sideA: ["a"], sideB: ["a"], stakeCents: 100)) { XCTAssertEqual($0 as? GameConfigError, .playerOnBothSides("a")) }
         XCTAssertThrowsError(try NassauConfig(sideA: ["a"], sideB: ["b"], stakeCents: -1)) { XCTAssertEqual($0 as? GameConfigError, .negativeStake) }
-        XCTAssertThrowsError(try NassauConfig(sideA: ["a"], sideB: ["b"], stakeCents: 100, presses: [Press(startHole: 12, segment: .front, stakeCents: 100)])) {
+        XCTAssertThrowsError(try NassauConfig(sideA: ["a"], sideB: ["b"], stakeCents: 100, presses: [try Press(startHole: 12, segment: .front, stakeCents: 100)])) {
             XCTAssertEqual($0 as? GameConfigError, .invalidPressStart(12))
         }
     }

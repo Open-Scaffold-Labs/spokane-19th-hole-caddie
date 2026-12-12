@@ -16,6 +16,8 @@ public enum StakeRules {
     /// Largest stake in cents ($1,000.00). With at most 8 skins players and 18 holes, every settlement sum stays far inside Int.
     public static let maxCents: Cents = 100_000
     public static let maxSkinsPlayers = 8
+    /// At most one press per hole of a round.
+    public static let maxNassauPresses = 18
 
     static func validate(_ cents: Cents) throws {
         guard cents >= 0 else { throw GameConfigError.negativeStake }
@@ -32,6 +34,8 @@ public enum GameConfigError: Error, Equatable, Sendable {
     case negativeStake
     case stakeTooLarge(Int)
     case tooManyPlayers
+    /// More than StakeRules.maxNassauPresses presses in one Nassau game.
+    case tooManyPresses(Int)
     case invalidPressStart(Int)
     case notEnoughPlayers
 }
@@ -64,7 +68,9 @@ public struct Press: Equatable, Codable, Sendable {
     public let segment: NassauSegment
     public let stakeCents: Cents
 
-    public init(startHole: Int, segment: NassauSegment, stakeCents: Cents) {
+    /// Throws GameConfigError.negativeStake or .stakeTooLarge when stakeCents is outside 0...100_000.
+    public init(startHole: Int, segment: NassauSegment, stakeCents: Cents) throws {
+        try StakeRules.validate(stakeCents)
         self.startHole = startHole
         self.segment = segment
         self.stakeCents = stakeCents
@@ -76,8 +82,7 @@ public struct Press: Equatable, Codable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let stake = try c.decode(Cents.self, forKey: .stakeCents)
-        try StakeRules.validate(stake)
-        self.init(startHole: try c.decode(Int.self, forKey: .startHole), segment: try c.decode(NassauSegment.self, forKey: .segment), stakeCents: stake)
+        try self.init(startHole: try c.decode(Int.self, forKey: .startHole), segment: try c.decode(NassauSegment.self, forKey: .segment), stakeCents: stake)
     }
 }
 
@@ -97,6 +102,7 @@ public struct NassauConfig: Equatable, Codable, Sendable {
             for id in side where !seen.insert(id).inserted { throw GameConfigError.duplicatePlayer(id) }
         }
         if let dup = sideA.first(where: sideB.contains) { throw GameConfigError.playerOnBothSides(dup) }
+        guard presses.count <= StakeRules.maxNassauPresses else { throw GameConfigError.tooManyPresses(presses.count) }
         try StakeRules.validate(stakeCents)
         for press in presses { try StakeRules.validate(press.stakeCents) }
         for press in presses where !press.segment.holes.contains(press.startHole) {
