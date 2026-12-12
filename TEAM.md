@@ -1,0 +1,42 @@
+# TEAM.md — Multi-Agent Engineering Charter
+
+> Canonical standards: `/workspace/platform-specs/osl-engineering-standard.md` (STD-41) and `/workspace/platform-specs/heavy-builds-on-claude-code-and-codex.md`.
+
+## 1. Repository Metadata
+- **Repo:** `Open-Scaffold-Labs/spokane-19th-hole-caddie` (private)
+- **App:** Spokane 19th Hole & Caddie — native SwiftUI, iPhone + iPhone Duo (iOS 27.1 SDK / Xcode 27.1+)
+- **Bundle ID / Team:** `com.openscaffoldlabs.spokanegolf` / `8P96A2SK8X`
+- **Owner GM Bot:** Spokane 19th Hole & Caddie (reports to Dale Raaen and Chief of Staff `37b95a4d-0a64-474d-8b94-14aa12b4d3ca`; coordinates with Open Scaffold Labs CTO `68910835-c8f8-4779-adf2-55a86cd7a825`)
+- **STD-41 Tier:** Prototype (moves to Full before the first real Spokane golfer)
+- **Main Auto-Deploys to Production:** No. Internal TestFlight only; App Store submission requires Dale's explicit approval.
+- **Partner Approval Gate:** None (City of Spokane demos need Dale's OK and CTO STD-63 sign-off).
+
+## 2. Product Guardrails (hard)
+- **City of Spokane municipal courses only:** `downriver`, `esmeralda`, `indian-canyon`, `creek-at-qualchan`. No external course search, no custom course creation, no rounds / Caddie sessions / 19th Hole games for any other course ID. Enforced in UI (fixed picker) and domain (`SpokaneCourseAllowlist.validateCourseID`), and later in Postgres (per-tenant allowlist + RLS, STD-63).
+- **Data:** native Postgres tables with forced per-tenant RLS and real migrations (STD-63). Never `gcos_app_snapshot` blobs, never SQLite.
+- **Money:** integer cents only.
+- **Layout:** STD-22 iPhone Duo — single pane below 760 pt; two panes at 760 pt+ with a 40 pt non-interactive fold gutter, no controls in x 435–515 pt, 84 pt trailing rail respected, 44 pt minimum touch targets, size from window geometry (never `UIScreen.main`), zero state loss across fold/unfold.
+- **Visual:** Yardage Book (paper `#f6f5f2`, sheet `#ffffff`, ink `#1a1a1a`, quiet ink `#3a3a3a`, booked `#1d4e89`, arrived `#146c43`, now `#c4312e`); contour marks in headers only; hole illustrations labeled "Illustration · not a GPS map".
+- **Separation:** this product is fully independent of any other golf app; no code, assets, or references from outside repos. No competitor names in UI, routes, types, comments, or filenames.
+- **v1 excludes:** location/GPS, network calls, payments, prices, pass codes.
+
+## 3. Roles & Model-Family Pairing
+- **Coordinator (Grok Bot):** scopes work, writes 7-field BRIEFs, launches box CLIs via `/workspace/platform-specs/bin/osl-build`, triages reviews, escalates to Dale / CTO / Chief of Staff.
+- **Builder:** Claude Code (`claude`) by default, one AI per branch/worktree.
+- **Independent Reviewer:** fresh read-only `codex exec --sandbox read-only` session (different family from Claude). If Codex builds, Claude Code reviews.
+- **UI/QA gate:** OSL UI & QA Auditor review before any UI/QA "done" claim.
+- **Playtester:** STD-38 + 6-point checklist on simulator / TestFlight builds.
+
+## 4. Mandatory 7-Field BRIEF
+```text
+BRIEF FOR / ROLE / GOAL / CONTEXT / DONE WHEN / DO NOT / RETURN
+```
+
+## 5. Branch, Build & Push Rules
+1. PRs only; never push to `main` after the initial charter commit. Never merge without Dale's OK.
+2. One AI per branch/worktree; heavy runs through `osl-build` (3-slot governor).
+3. Run `swift test` in `Packages/SpokaneGolfCore` locally before each push; push once per finished change or review round.
+4. iOS builds and simulator screenshots happen on Dale's Mac (Xcode 27.1) via `xcodegen generate` + `xcodebuild test`.
+
+## 6. Hard 3-Round Review Cap
+Round 1 → Fix → Round 2 → Fix → Round 3. If FAIL persists, stop and escalate to CTO / Chief of Staff with file:line findings and the commit SHA.
