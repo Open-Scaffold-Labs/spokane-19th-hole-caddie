@@ -10,28 +10,55 @@ final class DuoLayoutRulesTests: XCTestCase {
         XCTAssertEqual(DuoLayoutRules.minTouchTargetPt, 44)
     }
 
+    private func panes(_ width: Double, trailing: Double = 84, leading: Double = 0) -> (l: PaneFrame, g: PaneFrame, t: PaneFrame)? {
+        guard case let .twoPane(l, g, t) = DuoLayoutRules.layoutMode(
+            forWindowWidth: width, trailingSafeInset: trailing, leadingSafeInset: leading
+        ) else { return nil }
+        return (l, g, t)
+    }
+
     func testThresholdBoundary() {
         XCTAssertEqual(DuoLayoutRules.layoutMode(forWindowWidth: 759.9, trailingSafeInset: 0, leadingSafeInset: 0), .singlePane)
-        XCTAssertEqual(
-            DuoLayoutRules.layoutMode(forWindowWidth: 760, trailingSafeInset: 0, leadingSafeInset: 0),
-            .twoPane(leftWidth: 360, gutterWidth: 40, rightWidth: 360)
-        )
+        XCTAssertNotNil(panes(760, trailing: 0))
     }
 
-    func testInnerDisplayWithTrailingRail() {
-        let mode = DuoLayoutRules.layoutMode(forWindowWidth: 951, trailingSafeInset: 84, leadingSafeInset: 0)
-        XCTAssertEqual(mode, .twoPane(leftWidth: 413.5, gutterWidth: 40, rightWidth: 413.5))
-        if case let .twoPane(l, g, r) = mode {
-            XCTAssertEqual(l + g + r + 84, 951)
-            XCTAssertEqual(g, 40)
+    func testOpenDisplayGeometryAt951() throws {
+        let p = try XCTUnwrap(panes(951))
+        XCTAssertEqual(p.g, PaneFrame(minX: 455, maxX: 495))
+        XCTAssertEqual(DuoLayoutRules.foldExclusionBand(forWindowWidth: 951), 435...515)
+        XCTAssertEqual(DuoLayoutRules.foldExclusionBand(forWindowWidth: 951), DuoLayoutRules.foldExclusionBand)
+        XCTAssertEqual(p.l, PaneFrame(minX: 0, maxX: 435))
+        XCTAssertEqual(p.t, PaneFrame(minX: 515, maxX: 867))
+    }
+
+    func testBandFollowsWindowCenterAt760And1024() throws {
+        let p760 = try XCTUnwrap(panes(760))
+        XCTAssertEqual(p760.g, PaneFrame(minX: 360, maxX: 400))
+        XCTAssertEqual(p760.l, PaneFrame(minX: 0, maxX: 340))
+        XCTAssertEqual(p760.t, PaneFrame(minX: 420, maxX: 676))
+        let p1024 = try XCTUnwrap(panes(1024))
+        XCTAssertEqual(p1024.g, PaneFrame(minX: 492, maxX: 532))
+        XCTAssertEqual(p1024.l, PaneFrame(minX: 0, maxX: 472))
+        XCTAssertEqual(p1024.t, PaneFrame(minX: 552, maxX: 940))
+    }
+
+    func testLeadingInsetClipsLeadingPane() throws {
+        let p = try XCTUnwrap(panes(900, trailing: 84, leading: 20))
+        XCTAssertEqual(p.l, PaneFrame(minX: 20, maxX: 410))
+        XCTAssertEqual(p.t, PaneFrame(minX: 490, maxX: 816))
+    }
+
+    func testNoPaneContentFrameIntersectsBand() throws {
+        for width in [760.0, 800, 951, 1024, 1100] {
+            let band = DuoLayoutRules.foldExclusionBand(forWindowWidth: width)
+            let p = try XCTUnwrap(panes(width))
+            XCTAssertLessThanOrEqual(p.l.maxX, band.lowerBound)
+            XCTAssertGreaterThanOrEqual(p.t.minX, band.upperBound)
+            XCTAssertTrue(DuoLayoutRules.isInteractiveFrameAllowed(minX: p.l.minX, maxX: p.l.maxX, windowWidth: width))
+            XCTAssertTrue(DuoLayoutRules.isInteractiveFrameAllowed(minX: p.t.minX, maxX: p.t.maxX, windowWidth: width))
+            XCTAssertEqual(p.g.minX + p.g.width / 2, (width / 2).rounded(.down))
+            XCTAssertEqual(p.g.width, 40)
         }
-    }
-
-    func testLeadingInsetIsSubtracted() {
-        XCTAssertEqual(
-            DuoLayoutRules.layoutMode(forWindowWidth: 900, trailingSafeInset: 84, leadingSafeInset: 20),
-            .twoPane(leftWidth: 378, gutterWidth: 40, rightWidth: 378)
-        )
     }
 
     func testOuterDisplayAndStandardPhoneAreSinglePane() {
@@ -40,31 +67,15 @@ final class DuoLayoutRulesTests: XCTestCase {
     }
 
     func testFoldExclusionBand() {
-        // Controls fully on either side of the fold are fine.
-        XCTAssertTrue(DuoLayoutRules.isInteractiveFrameAllowed(minX: 20, maxX: 413.5, windowWidth: 951))
+        XCTAssertTrue(DuoLayoutRules.isInteractiveFrameAllowed(minX: 20, maxX: 435, windowWidth: 951))
         XCTAssertTrue(DuoLayoutRules.isInteractiveFrameAllowed(minX: 515, maxX: 860, windowWidth: 951))
-        XCTAssertTrue(DuoLayoutRules.isInteractiveFrameAllowed(minX: 300, maxX: 435, windowWidth: 951))
-        // Anything touching the band interior is not.
         XCTAssertFalse(DuoLayoutRules.isInteractiveFrameAllowed(minX: 440, maxX: 500, windowWidth: 951))
         XCTAssertFalse(DuoLayoutRules.isInteractiveFrameAllowed(minX: 400, maxX: 450, windowWidth: 951))
         XCTAssertFalse(DuoLayoutRules.isInteractiveFrameAllowed(minX: 500, maxX: 600, windowWidth: 951))
         XCTAssertFalse(DuoLayoutRules.isInteractiveFrameAllowed(minX: 100, maxX: 800, windowWidth: 951))
-        // In single-pane mode there is no fold band to avoid.
+        // The band moves with the window: x=450 is clear at 1024 but blocked at 951.
+        XCTAssertTrue(DuoLayoutRules.isInteractiveFrameAllowed(minX: 400, maxX: 450, windowWidth: 1024))
         XCTAssertTrue(DuoLayoutRules.isInteractiveFrameAllowed(minX: 440, maxX: 460, windowWidth: 466))
-    }
-
-    func testFoldContentInsetsKeepPanesOutOfBand() {
-        let mode = DuoLayoutRules.layoutMode(forWindowWidth: 951, trailingSafeInset: 84, leadingSafeInset: 0)
-        let insets = DuoLayoutRules.foldContentInsets(for: mode)
-        XCTAssertEqual(insets.left, 0)
-        XCTAssertEqual(insets.right, 61.5)
-        // Right pane starts at 453.5; with the inset its content starts at the band edge.
-        XCTAssertTrue(DuoLayoutRules.isInteractiveFrameAllowed(minX: 453.5 + insets.right, maxX: 867, windowWidth: 951))
-        XCTAssertTrue(DuoLayoutRules.isInteractiveFrameAllowed(minX: 0, maxX: 413.5 - insets.left, windowWidth: 951))
-        XCTAssertEqual(DuoLayoutRules.foldContentInsets(for: .singlePane).right, 0)
-        let wide = DuoLayoutRules.layoutMode(forWindowWidth: 1100, trailingSafeInset: 84, leadingSafeInset: 0)
-        XCTAssertEqual(DuoLayoutRules.foldContentInsets(for: wide).left, 488 - 435)
-        XCTAssertEqual(DuoLayoutRules.foldContentInsets(for: wide).right, 0)
     }
 
     func testTouchTarget() {

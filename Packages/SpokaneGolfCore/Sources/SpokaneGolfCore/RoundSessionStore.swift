@@ -39,8 +39,20 @@ public final class RoundSessionStore {
     public private(set) var layoutMode: LayoutMode
 
     public init(state: RoundSessionState = RoundSessionState(), layoutMode: LayoutMode = .singlePane) {
-        self.state = state
+        self.state = Self.repaired(state)
         self.layoutMode = layoutMode
+    }
+
+    /// Clamps the hole and makes sure the active round exists and belongs to the selected course. On a mismatch the
+    /// active round becomes that course's first sample round, or nil if it has none.
+    private static func repaired(_ input: RoundSessionState) -> RoundSessionState {
+        var state = input
+        state.selectedHole = min(max(state.selectedHole, ScoreRules.holeRange.lowerBound), ScoreRules.holeRange.upperBound)
+        let matches = state.activeRoundID.flatMap { FictionalSpokaneRounds.round(id: $0) }?.course == state.selectedCourseID
+        if !matches {
+            state.activeRoundID = FictionalSpokaneRounds.rounds(for: state.selectedCourseID).first?.id
+        }
+        return state
     }
 
     // MARK: Mutations
@@ -121,11 +133,7 @@ public final class RoundSessionStore {
 
     /// Replaces state from saved data. Bad data throws and leaves the current state alone.
     public func restore(from data: Data) throws {
-        var decoded = try JSONDecoder().decode(RoundSessionState.self, from: data)
-        decoded.selectedHole = min(max(decoded.selectedHole, 1), 18)
-        if let id = decoded.activeRoundID, FictionalSpokaneRounds.round(id: id) == nil {
-            decoded.activeRoundID = FictionalSpokaneRounds.rounds(for: decoded.selectedCourseID).first?.id
-        }
-        state = decoded
+        let decoded = try JSONDecoder().decode(RoundSessionState.self, from: data)
+        state = Self.repaired(decoded)
     }
 }

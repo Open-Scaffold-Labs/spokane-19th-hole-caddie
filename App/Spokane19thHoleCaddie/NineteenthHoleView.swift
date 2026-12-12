@@ -103,7 +103,7 @@ struct NineteenthHoleView: View {
 
     private func settlement(_ round: Round) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Settlement")
+            Text("Settled so far")
                 .font(YardageBook.heading())
                 .foregroundStyle(YardageBook.ink)
             nassauLines(round)
@@ -131,7 +131,7 @@ struct NineteenthHoleView: View {
                     .foregroundStyle(YardageBook.ink)
                 }
             }
-            Text("Friendly-game tally in whole dollars and cents. No payments are made in this app.")
+            Text("Only finished or clinched matches count here; matches in progress owe nothing yet. Friendly-game tally in whole dollars and cents. No payments are made in this app.")
                 .font(YardageBook.caption)
                 .foregroundStyle(YardageBook.quietInk)
         }
@@ -167,14 +167,17 @@ struct NineteenthHoleView: View {
 
     private func segmentLine(_ result: NassauMatchResult, a: String, b: String) -> String {
         let score = "\(result.holesWonA)–\(result.holesWonB)"
-        let status: String
-        switch result.outcome {
-        case .sideA: status = "\(a) lead \(score)"
-        case .sideB: status = "\(b) lead \(score)"
-        case .halved: status = "Halved \(score)"
+        let leader = result.outcome == .sideA ? a : b
+        let name = result.segment.displayName
+        if result.isComplete {
+            return result.outcome == .halved ? "\(name): Halved \(score), final" : "\(name): \(leader) won \(score), final"
         }
-        let progress = result.isComplete ? "final" : "thru \(result.holesCounted)"
-        return "\(result.segment.displayName): \(status) (\(progress))"
+        if result.isClinched {
+            return "\(name): \(leader) won, clinched \(result.lead) up with \(result.holesRemaining) to play"
+        }
+        if result.holesCounted == 0 { return "\(name): not started" }
+        let standing = result.outcome == .halved ? "All square" : "\(leader) \(result.lead) up"
+        return "\(name): \(standing) thru \(result.holesCounted) · in progress, nothing owed yet"
     }
 
     private func names(_ ids: [String], in round: Round) -> String {
@@ -217,12 +220,11 @@ struct NineteenthHoleView: View {
             Text("Leaderboard")
                 .font(YardageBook.heading())
                 .foregroundStyle(YardageBook.ink)
-            Picker("Scoring", selection: $leaderboardMode) {
-                Text("Net").tag(LeaderboardMode.net)
-                Text("Gross").tag(LeaderboardMode.gross)
-            }
-            .pickerStyle(.segmented)
-            .frame(minHeight: DuoLayoutRules.minTouchTargetPt)
+            SegmentedButtons(
+                label: "Scoring",
+                options: [(LeaderboardMode.net, "Net"), (LeaderboardMode.gross, "Gross")],
+                selection: $leaderboardMode
+            )
             Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 6) {
                 ForEach(entries) { entry in
                     GridRow {

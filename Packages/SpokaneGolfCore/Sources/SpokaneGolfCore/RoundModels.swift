@@ -9,6 +9,7 @@ public enum RoundError: Error, Equatable, Sendable {
     case invalidHole(Int)
     case invalidStrokes(Int)
     case unknownPlayer(String)
+    case duplicatePlayer(String)
 }
 
 public struct Player: Identifiable, Hashable, Codable, Sendable {
@@ -42,7 +43,32 @@ public struct Round: Identifiable, Equatable, Codable, Sendable {
         players: [Player], scores: [String: [Int: Int]] = [:], isSampleData: Bool = false
     ) throws {
         let course = try SpokaneCourseAllowlist.validateCourseID(courseID, for: .round)
-        let known = Set(players.map(\.id))
+        try Self.validate(players: players, scores: scores)
+        self.init(id: id, title: title, course: course, date: date, players: players, scores: scores, isSampleData: isSampleData)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, course, date, players, scores, isSampleData
+    }
+
+    /// Decoding applies the same player and score validation as the throwing initializer.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let players = try c.decode([Player].self, forKey: .players)
+        let scores = try c.decode([String: [Int: Int]].self, forKey: .scores)
+        try Self.validate(players: players, scores: scores)
+        self.init(
+            id: try c.decode(String.self, forKey: .id), title: try c.decode(String.self, forKey: .title),
+            course: try c.decode(SpokaneCourse.self, forKey: .course), date: try c.decode(Date.self, forKey: .date),
+            players: players, scores: scores, isSampleData: try c.decode(Bool.self, forKey: .isSampleData)
+        )
+    }
+
+    private static func validate(players: [Player], scores: [String: [Int: Int]]) throws {
+        var known = Set<String>()
+        for player in players where !known.insert(player.id).inserted {
+            throw RoundError.duplicatePlayer(player.id)
+        }
         for (playerID, holes) in scores {
             guard known.contains(playerID) else { throw RoundError.unknownPlayer(playerID) }
             for (hole, strokes) in holes {
@@ -50,7 +76,6 @@ public struct Round: Identifiable, Equatable, Codable, Sendable {
                 guard ScoreRules.strokeRange.contains(strokes) else { throw RoundError.invalidStrokes(strokes) }
             }
         }
-        self.init(id: id, title: title, course: course, date: date, players: players, scores: scores, isSampleData: isSampleData)
     }
 
     init(

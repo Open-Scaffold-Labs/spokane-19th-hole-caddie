@@ -69,7 +69,11 @@ final class RoundSessionStoreTests: XCTestCase {
         store.handleWindowResize(width: 466)
         XCTAssertEqual(store.layoutMode, .singlePane)
         store.handleWindowResize(width: 951, trailingSafeInset: 84)
-        XCTAssertEqual(store.layoutMode, .twoPane(leftWidth: 413.5, gutterWidth: 40, rightWidth: 413.5))
+        XCTAssertEqual(store.layoutMode, DuoLayoutRules.layoutMode(forWindowWidth: 951, trailingSafeInset: 84))
+        guard case let .twoPane(leading, gutter, trailing) = store.layoutMode else { return XCTFail("expected two panes") }
+        XCTAssertEqual(gutter, PaneFrame(minX: 455, maxX: 495))
+        XCTAssertEqual(leading.maxX, 435)
+        XCTAssertEqual(trailing, PaneFrame(minX: 515, maxX: 867))
         XCTAssertEqual(store.state, before)
         store.handleWindowResize(width: 466)
         XCTAssertEqual(store.layoutMode, .singlePane)
@@ -110,6 +114,28 @@ final class RoundSessionStoreTests: XCTestCase {
         try store.restore(from: json)
         XCTAssertEqual(store.state.activeRoundID, "sample-downriver-fourball")
         XCTAssertEqual(store.state.selectedHole, 18)
+    }
+
+    func testRestoreRepairsRoundFromAnotherCourse() throws {
+        let json = Data(#"{"selectedCourseID":"indian-canyon","activeRoundID":"sample-downriver-fourball","selectedHole":3,"enteredScores":{},"selectedPane":"caddie"}"#.utf8)
+        let store = RoundSessionStore()
+        try store.restore(from: json)
+        XCTAssertEqual(store.state.selectedCourseID, .indianCanyon)
+        XCTAssertEqual(store.state.activeRoundID, "sample-indian-canyon-skins")
+        // A course with no sample round clears the active round.
+        let none = Data(#"{"selectedCourseID":"esmeralda","activeRoundID":"sample-downriver-fourball","selectedHole":3,"enteredScores":{},"selectedPane":"caddie"}"#.utf8)
+        try store.restore(from: none)
+        XCTAssertNil(store.state.activeRoundID)
+        XCTAssertNil(store.activeRound)
+    }
+
+    func testInitRepairsMismatchedState() {
+        let store = RoundSessionStore(state: RoundSessionState(
+            selectedCourseID: .creekAtQualchan, activeRoundID: "sample-downriver-fourball", selectedHole: 40
+        ))
+        XCTAssertEqual(store.state.activeRoundID, "sample-qualchan-nassau")
+        XCTAssertEqual(store.state.selectedHole, 18)
+        XCTAssertEqual(store.activeRound?.course, .creekAtQualchan)
     }
 
     func testSettlementsAndLeaderboardForSampleRoundsSumToZero() throws {

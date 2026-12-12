@@ -15,7 +15,13 @@ final class AppSessionModelTests: XCTestCase {
         model.handleWindowResize(width: 466, trailingSafeInset: 84, leadingSafeInset: 0)
         XCTAssertEqual(model.layoutMode, .singlePane)
         model.handleWindowResize(width: 951, trailingSafeInset: 84, leadingSafeInset: 0)
-        XCTAssertEqual(model.layoutMode, .twoPane(leftWidth: 413.5, gutterWidth: 40, rightWidth: 413.5))
+        XCTAssertEqual(model.layoutMode, DuoLayoutRules.layoutMode(forWindowWidth: 951, trailingSafeInset: 84, leadingSafeInset: 0))
+        guard case let .twoPane(leading, gutter, trailing) = model.layoutMode else { return XCTFail("expected two panes") }
+        let band = DuoLayoutRules.foldExclusionBand(forWindowWidth: 951)
+        XCTAssertEqual(gutter, PaneFrame(minX: 455, maxX: 495))
+        XCTAssertLessThanOrEqual(leading.maxX, band.lowerBound)
+        XCTAssertGreaterThanOrEqual(trailing.minX, band.upperBound)
+        XCTAssertEqual(trailing.maxX, 951 - 84)
         model.handleWindowResize(width: 466, trailingSafeInset: 84, leadingSafeInset: 0)
 
         XCTAssertEqual(model.state, before)

@@ -42,6 +42,17 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.openscaffoldlabs.spokanegolf.tests
         GENERATE_INFOPLIST_FILE: YES
+  Spokane19thHoleCaddieUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: App/Spokane19thHoleCaddieUITests
+    dependencies:
+      - target: Spokane19thHoleCaddie
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.openscaffoldlabs.spokanegolf.uitests
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
   Spokane19thHoleCaddie:
     build:
@@ -50,5 +61,6 @@ schemes:
     test:
       targets:
         - Spokane19thHoleCaddieTests
+        - Spokane19thHoleCaddieUITests
     run:
       config: Debug

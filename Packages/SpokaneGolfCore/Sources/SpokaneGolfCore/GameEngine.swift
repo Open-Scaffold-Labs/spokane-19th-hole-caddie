@@ -17,6 +17,7 @@ public enum GameConfigError: Error, Equatable, Sendable {
     case unevenSides
     case tooManyPlayersPerSide
     case playerOnBothSides(String)
+    case duplicatePlayer(String)
     case negativeStake
     case invalidPressStart(Int)
     case notEnoughPlayers
@@ -68,6 +69,10 @@ public struct NassauConfig: Equatable, Sendable {
         guard !sideA.isEmpty, !sideB.isEmpty else { throw GameConfigError.emptySide }
         guard sideA.count == sideB.count else { throw GameConfigError.unevenSides }
         guard sideA.count <= 2 else { throw GameConfigError.tooManyPlayersPerSide }
+        for side in [sideA, sideB] {
+            var seen = Set<String>()
+            for id in side where !seen.insert(id).inserted { throw GameConfigError.duplicatePlayer(id) }
+        }
         if let dup = sideA.first(where: sideB.contains) { throw GameConfigError.playerOnBothSides(dup) }
         guard stakeCents >= 0, presses.allSatisfy({ $0.stakeCents >= 0 }) else { throw GameConfigError.negativeStake }
         for press in presses where !press.segment.holes.contains(press.startHole) {
@@ -90,16 +95,25 @@ public struct NassauMatchResult: Equatable, Sendable {
     public let holesWonA: Int
     public let holesWonB: Int
     public let holesCounted: Int
+    /// Holes in this match that have no result yet.
+    public let holesRemaining: Int
     public let isComplete: Bool
-    /// Standing right now. For an unfinished segment this is who is ahead at this moment.
+    /// A lead bigger than the holes remaining cannot be overturned.
+    public let isClinched: Bool
+    /// Standing right now. For an unfinished match this is who is ahead at this moment, not who owes money.
     public let outcome: NassauOutcome
     public let stakeCents: Cents
+
+    /// Holes the leader is up by. Zero when halved.
+    public var lead: Int { abs(holesWonA - holesWonB) }
+    /// True once the match is complete or clinched. Only settled matches move money.
+    public var isSettled: Bool { isComplete || isClinched }
 }
 
 public struct NassauResult: Equatable, Sendable {
     public let segments: [NassauMatchResult]
     public let presses: [NassauMatchResult]
-    /// Net cents per player. Always sums to zero.
+    /// Net cents per player from settled matches only. Always sums to zero.
     public let netCents: [String: Cents]
 }
 
@@ -107,10 +121,11 @@ public enum GameEngine {
     /// Best-ball Nassau. `scores` is playerID -> hole -> strokes (already net if the game is net).
     /// A hole counts only once every player on both sides has a score for it. A side's hole score is its best ball.
     /// A segment goes to the side that wins more holes; ties pay nothing. Each losing player pays each stake once to
-    /// one winning player, so every segment nets to zero. Unfinished segments settle on the current standing.
+    /// one winning player, so every segment nets to zero. A match pays only once it is complete or clinched (lead greater
+    /// than holes remaining); an in-progress match reports its standing but moves no money.
     public static func settleNassau(_ config: NassauConfig, scores: [String: [Int: Int]]) -> NassauResult {
         let all = config.sideA + config.sideB
-        var net: [String: Cents] = Dictionary(uniqueKeysWithValues: all.map { ($0, 0) })
+        var net: [String: Cents] = Dictionary(all.map { ($0, 0) }, uniquingKeysWith: { first, _ in first })
 
         func play(segment: NassauSegment, from start: Int, stake: Cents) -> NassauMatchResult {
             var wonA = 0, wonB = 0, counted = 0
@@ -120,7 +135,9 @@ public enum GameEngine {
                 if a < b { wonA += 1 } else if b < a { wonB += 1 }
             }
             let outcome: NassauOutcome = wonA > wonB ? .sideA : (wonB > wonA ? .sideB : .halved)
-            switch outcome {
+            let remaining = segment.holes.upperBound - start + 1 - counted
+            let clinched = abs(wonA - wonB) > remaining
+            switch (remaining == 0 || clinched) ? outcome : .halved {
             case .sideA:
                 config.sideA.forEach { net[$0, default: 0] += stake }
                 config.sideB.forEach { net[$0, default: 0] -= stake }
@@ -132,7 +149,7 @@ public enum GameEngine {
             }
             return NassauMatchResult(
                 segment: segment, startHole: start, holesWonA: wonA, holesWonB: wonB, holesCounted: counted,
-                isComplete: counted == segment.holes.upperBound - start + 1, outcome: outcome, stakeCents: stake
+                holesRemaining: remaining, isComplete: remaining == 0, isClinched: clinched, outcome: outcome, stakeCents: stake
             )
         }
 
@@ -156,7 +173,7 @@ public enum GameEngine {
     /// A skin is worth `stakeCents` from every other player. Holes are counted in order and stop at the first hole
     /// that is missing a score from any player. Skins still carried after the last counted hole pay nothing.
     public static func settleSkins(_ config: SkinsConfig, scores: [String: [Int: Int]]) -> SkinsResult {
-        var net: [String: Cents] = Dictionary(uniqueKeysWithValues: config.playerIDs.map { ($0, 0) })
+        var net: [String: Cents] = Dictionary(config.playerIDs.map { ($0, 0) }, uniquingKeysWith: { first, _ in first })
         var holes: [SkinsHoleResult] = []
         var carry = 0
         let opponents = config.playerIDs.count - 1

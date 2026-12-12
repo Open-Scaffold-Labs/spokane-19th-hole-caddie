@@ -6,22 +6,23 @@ struct SpokaneCoursePicker: View {
     @Environment(AppSessionModel.self) private var model
 
     var body: some View {
-        let selection = Binding<SpokaneCourse>(
-            get: { model.selectedCourse },
-            set: { model.selectCourse($0) }
-        )
         HStack(spacing: 8) {
             Text("Course")
                 .font(YardageBook.body)
                 .foregroundStyle(YardageBook.quietInk)
-            Picker("Course", selection: selection) {
+            Menu {
                 ForEach(SpokaneCourse.allCases, id: \.self) { course in
-                    Text(course.displayName).tag(course)
+                    Button(course.displayName) { model.selectCourse(course) }
                 }
+            } label: {
+                Text(model.selectedCourse.displayName)
+                    .font(.system(.body, weight: .semibold))
+                    .foregroundStyle(YardageBook.booked)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: DuoLayoutRules.minTouchTargetPt)
+                    .contentShape(Rectangle())
             }
-            .pickerStyle(.menu)
-            .tint(YardageBook.booked)
-            .frame(minHeight: DuoLayoutRules.minTouchTargetPt)
+            .accessibilityLabel("Course, \(model.selectedCourse.displayName)")
             Spacer(minLength: 0)
         }
     }

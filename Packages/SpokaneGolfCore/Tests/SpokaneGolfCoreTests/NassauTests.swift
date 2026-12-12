@@ -36,18 +36,76 @@ final class NassauTests: XCTestCase {
         XCTAssertEqual(result.netCents, ["a": 0, "b": 0])
     }
 
-    func testFrontOnlyScoredLeavesBackHalvedAndIncomplete() throws {
+    func testIncompleteSegmentsAreNotSettled() throws {
+        // Front finished, A won; back unscored; overall has 9 holes left so A's 1-up lead is not clinched.
         let a = holes(Array(repeating: 4, count: 9))
         let b = holes([5] + Array(repeating: 4, count: 8))
         let result = GameEngine.settleNassau(try config(["a"], ["b"]), scores: ["a": a, "b": b])
         XCTAssertEqual(result.segments[0].outcome, .sideA)
+        XCTAssertTrue(result.segments[0].isSettled)
         XCTAssertEqual(result.segments[1].outcome, .halved)
-        XCTAssertEqual(result.segments[1].holesCounted, 0)
         XCTAssertFalse(result.segments[1].isComplete)
+        XCTAssertEqual(result.segments[1].holesRemaining, 9)
         XCTAssertEqual(result.segments[2].outcome, .sideA)
-        XCTAssertEqual(result.netCents["a"], 1000)
-        XCTAssertEqual(result.netCents["b"], -1000)
+        XCTAssertFalse(result.segments[2].isSettled)
+        XCTAssertEqual(result.segments[2].lead, 1)
+        XCTAssertEqual(result.netCents["a"], 500)
+        XCTAssertEqual(result.netCents["b"], -500)
         assertZeroSum(result)
+    }
+
+    func testLeaderOfUnfinishedSegmentOwesNothing() throws {
+        let a = holes([4, 4, 4])
+        let b = holes([5, 5, 5])
+        let result = GameEngine.settleNassau(try config(["a"], ["b"]), scores: ["a": a, "b": b])
+        XCTAssertEqual(result.segments[0].outcome, .sideA)
+        XCTAssertEqual(result.segments[0].lead, 3)
+        XCTAssertFalse(result.segments[0].isSettled)
+        XCTAssertEqual(result.netCents, ["a": 0, "b": 0])
+    }
+
+    func testClinchedSegmentSettlesBeforeItFinishes() throws {
+        // A is 5 up with 4 to play on the front: clinched. Overall (13 left) is not.
+        let a = holes([4, 4, 4, 4, 4])
+        let b = holes([5, 5, 5, 5, 5])
+        let result = GameEngine.settleNassau(try config(["a"], ["b"]), scores: ["a": a, "b": b])
+        XCTAssertTrue(result.segments[0].isClinched)
+        XCTAssertFalse(result.segments[0].isComplete)
+        XCTAssertTrue(result.segments[0].isSettled)
+        XCTAssertFalse(result.segments[2].isSettled)
+        XCTAssertEqual(result.netCents["a"], 500)
+        assertZeroSum(result)
+        // 4 up with 4 to play is not clinched (needs lead > remaining).
+        let tight = GameEngine.settleNassau(try config(["a"], ["b"]), scores: ["a": holes([4, 4, 4, 4, 5]), "b": holes([5, 5, 5, 5, 5])])
+        XCTAssertEqual(tight.segments[0].lead, 4)
+        XCTAssertFalse(tight.segments[0].isClinched)
+        XCTAssertEqual(tight.netCents["a"], 0)
+    }
+
+    func testHalvedCompleteSegmentIsSettledAndPaysNothing() throws {
+        let card = holes(Array(repeating: 4, count: 9))
+        let result = GameEngine.settleNassau(try config(["a"], ["b"]), scores: ["a": card, "b": card])
+        XCTAssertTrue(result.segments[0].isComplete)
+        XCTAssertTrue(result.segments[0].isSettled)
+        XCTAssertEqual(result.segments[0].outcome, .halved)
+        XCTAssertEqual(result.netCents, ["a": 0, "b": 0])
+    }
+
+    func testIncompletePressDoesNotPay() throws {
+        let a = holes([4, 4, 4, 4, 4, 4])
+        let b = holes([4, 4, 4, 4, 5, 5])
+        let press = Press(startHole: 5, segment: .front, stakeCents: 300)
+        let result = GameEngine.settleNassau(try config(["a"], ["b"], presses: [press]), scores: ["a": a, "b": b])
+        XCTAssertEqual(result.presses[0].outcome, .sideA)
+        XCTAssertFalse(result.presses[0].isSettled)
+        XCTAssertEqual(result.netCents, ["a": 0, "b": 0])
+        // Clinched press: 3 up with 2 holes left in its span is settled.
+        let a2 = holes([4, 4, 4, 4, 4, 4, 4])
+        let b2 = holes([4, 4, 4, 4, 5, 5, 5])
+        let clinched = GameEngine.settleNassau(try config(["a"], ["b"], presses: [press]), scores: ["a": a2, "b": b2])
+        XCTAssertTrue(clinched.presses[0].isClinched)
+        XCTAssertEqual(clinched.netCents["a"], 300 + 500) // press plus the front, which is also clinched
+        assertZeroSum(clinched)
     }
 
     func testTwoVersusTwoBestBall() throws {
@@ -61,10 +119,10 @@ final class NassauTests: XCTestCase {
         XCTAssertEqual(result.segments[0].holesWonA, 2)
         XCTAssertEqual(result.segments[0].holesWonB, 1)
         XCTAssertEqual(result.segments[0].outcome, .sideA)
-        XCTAssertEqual(result.netCents["a1"], 1000)
-        XCTAssertEqual(result.netCents["a2"], 1000)
-        XCTAssertEqual(result.netCents["b1"], -1000)
-        XCTAssertEqual(result.netCents["b2"], -1000)
+        XCTAssertEqual(result.netCents["a1"], 500) // front only; overall has 9 holes left
+        XCTAssertEqual(result.netCents["a2"], 500) // front only; overall has 9 holes left
+        XCTAssertEqual(result.netCents["b1"], -500) // front only; overall has 9 holes left
+        XCTAssertEqual(result.netCents["b2"], -500) // front only; overall has 9 holes left
         assertZeroSum(result)
     }
 
@@ -87,9 +145,11 @@ final class NassauTests: XCTestCase {
         XCTAssertEqual(result.presses[0].startHole, 5)
         XCTAssertEqual(result.presses[0].holesCounted, 5)
         XCTAssertEqual(result.presses[0].outcome, .sideB)
-        // Front halved 4-5 → B wins front (5 holes to 4); overall B; back unscored.
+        XCTAssertTrue(result.presses[0].isComplete)
+        // Front: B wins 5 holes to 4 and the front is complete. Overall is 9 holes from done, so it is not settled.
         XCTAssertEqual(result.segments[0].outcome, .sideB)
-        XCTAssertEqual(result.netCents["b"], 500 + 500 + 300)
+        XCTAssertFalse(result.segments[2].isSettled)
+        XCTAssertEqual(result.netCents["b"], 500 + 300)
         assertZeroSum(result)
     }
 
@@ -101,6 +161,15 @@ final class NassauTests: XCTestCase {
         XCTAssertThrowsError(try NassauConfig(sideA: ["a"], sideB: ["b"], stakeCents: -1)) { XCTAssertEqual($0 as? GameConfigError, .negativeStake) }
         XCTAssertThrowsError(try NassauConfig(sideA: ["a"], sideB: ["b"], stakeCents: 100, presses: [Press(startHole: 12, segment: .front, stakeCents: 100)])) {
             XCTAssertEqual($0 as? GameConfigError, .invalidPressStart(12))
+        }
+    }
+
+    func testDuplicatePlayersWithinASideThrowInsteadOfTrapping() {
+        XCTAssertThrowsError(try NassauConfig(sideA: ["a", "a"], sideB: ["b", "c"], stakeCents: 100)) {
+            XCTAssertEqual($0 as? GameConfigError, .duplicatePlayer("a"))
+        }
+        XCTAssertThrowsError(try NassauConfig(sideA: ["a", "c"], sideB: ["b", "b"], stakeCents: 100)) {
+            XCTAssertEqual($0 as? GameConfigError, .duplicatePlayer("b"))
         }
     }
 

@@ -56,6 +56,24 @@ final class FictionalRoundsTests: XCTestCase {
         XCTAssertThrowsError(try Round(id: "r", title: "t", courseID: "downriver", date: Date(), players: players, scores: ["z": [1: 4]]))
     }
 
+    func testRoundRejectsDuplicatePlayerIDs() throws {
+        let dup = [Player(id: "a", name: "A", handicap: 0), Player(id: "a", name: "Other", handicap: 2)]
+        XCTAssertThrowsError(try Round(id: "r", title: "t", courseID: "downriver", date: Date(), players: dup)) {
+            XCTAssertEqual($0 as? RoundError, .duplicatePlayer("a"))
+        }
+        let good = try Round(id: "r", title: "t", courseID: "downriver", date: Date(),
+                             players: [Player(id: "a", name: "A", handicap: 0), Player(id: "b", name: "B", handicap: 0)])
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(good)) as? [String: Any])
+        XCTAssertNoThrow(try JSONDecoder().decode(Round.self, from: JSONSerialization.data(withJSONObject: json)))
+        var players = try XCTUnwrap(json["players"] as? [[String: Any]])
+        players[1]["id"] = "a"
+        json["players"] = players
+        XCTAssertThrowsError(try JSONDecoder().decode(Round.self, from: JSONSerialization.data(withJSONObject: json)))
+        json["players"] = [["id": "a", "name": "A", "handicap": 0], ["id": "b", "name": "B", "handicap": 0]]
+        json["scores"] = ["zz": ["1": 4]]
+        XCTAssertThrowsError(try JSONDecoder().decode(Round.self, from: JSONSerialization.data(withJSONObject: json)))
+    }
+
     func testDefaultNassauSides() throws {
         let two = try Round(id: "r", title: "t", courseID: "downriver", date: Date(),
                             players: [Player(id: "a", name: "A", handicap: 0), Player(id: "b", name: "B", handicap: 0)])

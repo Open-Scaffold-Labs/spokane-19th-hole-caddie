@@ -15,3 +15,18 @@ DO NOT: push, merge, or touch main; add network calls, location, SQLite, gcos_ap
   course search, or custom courses.
 RETURN: files added, swift test summary, guardrail-check output, commit SHA.
 ```
+
+## Review round 1 fixes (STD-22 geometry, settlement, validation)
+
+- Fold geometry: the 40 pt gutter is centered on the window center (snapped down to a whole point; x = 455 to 495 at
+  951 pt). The keep-out band is the gutter plus 20 pt each side (435 to 515 at 951 pt) and follows the center at every
+  wide width via `DuoLayoutRules.foldExclusionBand(forWindowWidth:)`. `LayoutMode.twoPane` carries `PaneFrame`s (minX,
+  width) for leading pane, gutter and trailing pane, clipped to the safe area (951 pt, 84 pt rail: leading 0 to 435,
+  trailing 515 to 867).
+- Sheets and dialogs must anchor inside one pane in Book pose and never straddle the hinge. v1 has none.
+- Nassau pays only completed or clinched (lead greater than holes remaining) segments and presses. In-progress
+  matches show as "A 2 up thru 5, nothing owed yet". Settlement totals still sum to zero.
+- Validation: duplicate player IDs within a Nassau side, or within a Round (including on decode), throw. Session
+  init and restore repair a round that does not belong to the selected course.
+- Touch targets: segmented controls and the course menu are Buttons with explicit 44 x 44 pt hit regions. A UI test
+  target (`Spokane19thHoleCaddieUITests`) checks this on a Mac.
