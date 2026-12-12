@@ -1,0 +1,131 @@
+import Foundation
+
+public enum SessionPane: String, CaseIterable, Codable, Sendable {
+    case caddie
+    case nineteenthHole
+}
+
+/// Everything that must survive a fold/unfold or scene restore. Window size is deliberately not part of it.
+public struct RoundSessionState: Codable, Equatable, Sendable {
+    public var selectedCourseID: SpokaneCourse
+    public var activeRoundID: String?
+    public var selectedHole: Int
+    /// roundID -> playerID -> hole -> strokes entered in the app, layered over the sample scores.
+    public var enteredScores: [String: [String: [Int: Int]]]
+    public var selectedPane: SessionPane
+
+    public init(
+        selectedCourseID: SpokaneCourse = .downriver,
+        activeRoundID: String? = FictionalSpokaneRounds.rounds(for: .downriver).first?.id,
+        selectedHole: Int = 1,
+        enteredScores: [String: [String: [Int: Int]]] = [:],
+        selectedPane: SessionPane = .caddie
+    ) {
+        self.selectedCourseID = selectedCourseID
+        self.activeRoundID = activeRoundID
+        self.selectedHole = selectedHole
+        self.enteredScores = enteredScores
+        self.selectedPane = selectedPane
+    }
+}
+
+/// Owns the session state. Foundation only; the app wraps it in an observable main-actor model.
+public final class RoundSessionStore {
+    /// Friendly-game stakes in cents. Fixed in v1; there is no payment or editing UI.
+    public static let nassauStakeCents: Cents = 500
+    public static let skinsStakeCents: Cents = 200
+
+    public private(set) var state: RoundSessionState
+    public private(set) var layoutMode: LayoutMode
+
+    public init(state: RoundSessionState = RoundSessionState(), layoutMode: LayoutMode = .singlePane) {
+        self.state = state
+        self.layoutMode = layoutMode
+    }
+
+    // MARK: Mutations
+
+    /// Validates against the allowlist, then moves to that course's first sample round (nil if it has none).
+    public func selectCourse(_ id: String) throws {
+        let course = try SpokaneCourseAllowlist.validateCourseID(id, for: .caddieSession)
+        guard course != state.selectedCourseID else { return }
+        state.selectedCourseID = course
+        state.activeRoundID = FictionalSpokaneRounds.rounds(for: course).first?.id
+    }
+
+    public func selectRound(id: String) {
+        guard let round = FictionalSpokaneRounds.round(id: id) else { return }
+        state.selectedCourseID = round.course
+        state.activeRoundID = round.id
+    }
+
+    /// Out-of-range holes are clamped into 1...18.
+    public func selectHole(_ hole: Int) {
+        state.selectedHole = min(max(hole, ScoreRules.holeRange.lowerBound), ScoreRules.holeRange.upperBound)
+    }
+
+    public func selectPane(_ pane: SessionPane) {
+        state.selectedPane = pane
+    }
+
+    public func enterScore(player playerID: String, hole: Int, strokes: Int) throws {
+        guard let round = activeRound else { throw RoundError.unknownPlayer(playerID) }
+        guard round.player(id: playerID) != nil else { throw RoundError.unknownPlayer(playerID) }
+        guard ScoreRules.holeRange.contains(hole) else { throw RoundError.invalidHole(hole) }
+        guard ScoreRules.strokeRange.contains(strokes) else { throw RoundError.invalidStrokes(strokes) }
+        state.enteredScores[round.id, default: [:]][playerID, default: [:]][hole] = strokes
+    }
+
+    /// Changes only the layout mode. Session state is never touched.
+    public func handleWindowResize(width: Double, trailingSafeInset: Double = 0, leadingSafeInset: Double = 0) {
+        layoutMode = DuoLayoutRules.layoutMode(
+            forWindowWidth: width, trailingSafeInset: trailingSafeInset, leadingSafeInset: leadingSafeInset
+        )
+    }
+
+    // MARK: Derived
+
+    /// The active sample round with any scores entered in the app applied.
+    public var activeRound: Round? {
+        guard let id = state.activeRoundID, let base = FictionalSpokaneRounds.round(id: id) else { return nil }
+        return base.applying(scores: state.enteredScores[id] ?? [:])
+    }
+
+    public var availableRounds: [Round] { FictionalSpokaneRounds.rounds(for: state.selectedCourseID) }
+
+    public func nassau() -> NassauResult? {
+        guard let round = activeRound, let sides = round.defaultNassauSides,
+              let config = try? NassauConfig(sideA: sides.a, sideB: sides.b, stakeCents: Self.nassauStakeCents)
+        else { return nil }
+        return GameEngine.settleNassau(config, scores: round.effectiveScores(net: true))
+    }
+
+    public func skins() -> SkinsResult? {
+        guard let round = activeRound,
+              let config = try? SkinsConfig(playerIDs: round.players.map(\.id), stakeCents: Self.skinsStakeCents)
+        else { return nil }
+        return GameEngine.settleSkins(config, scores: round.effectiveScores(net: false))
+    }
+
+    public func leaderboard(mode: LeaderboardMode) -> [LeaderboardEntry] {
+        activeRound.map { Leaderboard.entries(for: $0, mode: mode) } ?? []
+    }
+
+    // MARK: Persistence (for @SceneStorage)
+
+    public func encodedState() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(state)
+    }
+
+    /// Replaces state from saved data. Bad data throws and leaves the current state alone.
+    public func restore(from data: Data) throws {
+        var decoded = try JSONDecoder().decode(RoundSessionState.self, from: data)
+        decoded.selectedHole = min(max(decoded.selectedHole, 1), 18)
+        if let id = decoded.activeRoundID, FictionalSpokaneRounds.round(id: id) == nil {
+            decoded.activeRoundID = FictionalSpokaneRounds.rounds(for: decoded.selectedCourseID).first?.id
+        }
+        state = decoded
+    }
+}

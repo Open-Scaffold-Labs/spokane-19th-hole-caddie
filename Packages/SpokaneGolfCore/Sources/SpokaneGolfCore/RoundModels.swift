@@ -1,0 +1,147 @@
+import Foundation
+
+public enum ScoreRules {
+    public static let holeRange = 1...18
+    public static let strokeRange = 1...15
+}
+
+public enum RoundError: Error, Equatable, Sendable {
+    case invalidHole(Int)
+    case invalidStrokes(Int)
+    case unknownPlayer(String)
+}
+
+public struct Player: Identifiable, Hashable, Codable, Sendable {
+    public let id: String
+    public let name: String
+    /// Handicap strokes (whole strokes, negative values are treated as 0).
+    public let handicap: Int
+
+    public init(id: String, name: String, handicap: Int) {
+        self.id = id
+        self.name = name
+        self.handicap = handicap
+    }
+}
+
+public struct Round: Identifiable, Equatable, Codable, Sendable {
+    public static let sampleLabel = "Sample · fictional"
+
+    public let id: String
+    public let title: String
+    public let course: SpokaneCourse
+    public let date: Date
+    public let players: [Player]
+    /// playerID -> holeNumber -> strokes
+    public let scores: [String: [Int: Int]]
+    public let isSampleData: Bool
+
+    /// Validates the course ID against the Spokane allowlist, and every score against the player list and score ranges.
+    public init(
+        id: String, title: String, courseID: String, date: Date,
+        players: [Player], scores: [String: [Int: Int]] = [:], isSampleData: Bool = false
+    ) throws {
+        let course = try SpokaneCourseAllowlist.validateCourseID(courseID, for: .round)
+        let known = Set(players.map(\.id))
+        for (playerID, holes) in scores {
+            guard known.contains(playerID) else { throw RoundError.unknownPlayer(playerID) }
+            for (hole, strokes) in holes {
+                guard ScoreRules.holeRange.contains(hole) else { throw RoundError.invalidHole(hole) }
+                guard ScoreRules.strokeRange.contains(strokes) else { throw RoundError.invalidStrokes(strokes) }
+            }
+        }
+        self.init(id: id, title: title, course: course, date: date, players: players, scores: scores, isSampleData: isSampleData)
+    }
+
+    init(
+        id: String, title: String, course: SpokaneCourse, date: Date,
+        players: [Player], scores: [String: [Int: Int]], isSampleData: Bool
+    ) {
+        self.id = id
+        self.title = title
+        self.course = course
+        self.date = date
+        self.players = players
+        self.scores = scores
+        self.isSampleData = isSampleData
+    }
+
+    public func player(id: String) -> Player? { players.first { $0.id == id } }
+
+    public func scorecard(for player: Player) -> Scorecard {
+        Scorecard(course: course, handicap: player.handicap, strokes: scores[player.id] ?? [:])
+    }
+
+    /// Returns a copy with `overlay` scores replacing this round's scores hole by hole.
+    public func applying(scores overlay: [String: [Int: Int]]) -> Round {
+        var merged = scores
+        for (playerID, holes) in overlay {
+            merged[playerID, default: [:]].merge(holes) { _, new in new }
+        }
+        return Round(id: id, title: title, course: course, date: date, players: players, scores: merged, isSampleData: isSampleData)
+    }
+
+    /// Per-player hole scores for the game engines, gross or net of handicap strokes.
+    public func effectiveScores(net: Bool) -> [String: [Int: Int]] {
+        var result: [String: [Int: Int]] = [:]
+        for player in players {
+            let card = scorecard(for: player)
+            var holes: [Int: Int] = [:]
+            for hole in card.scoredHoles {
+                holes[hole] = net ? card.net(onHole: hole) : card.strokes[hole]
+            }
+            result[player.id] = holes
+        }
+        return result
+    }
+
+    /// Default Nassau sides: two players head to head, or four players as 1st+3rd vs 2nd+4th. Nil for other counts.
+    public var defaultNassauSides: (a: [String], b: [String])? {
+        let ids = players.map(\.id)
+        switch ids.count {
+        case 2: return ([ids[0]], [ids[1]])
+        case 4: return ([ids[0], ids[2]], [ids[1], ids[3]])
+        default: return nil
+        }
+    }
+}
+
+/// One player's card on one course, with handicap stroke allocation by stroke index.
+public struct Scorecard: Equatable, Sendable {
+    public let course: SpokaneCourse
+    public let handicap: Int
+    public let strokes: [Int: Int]
+
+    public init(course: SpokaneCourse, handicap: Int, strokes: [Int: Int]) {
+        self.course = course
+        self.handicap = handicap
+        self.strokes = strokes
+    }
+
+    public var scoredHoles: [Int] { strokes.keys.filter { ScoreRules.holeRange.contains($0) }.sorted() }
+    public var holesPlayed: Int { scoredHoles.count }
+
+    public var front9: Int { sum(1...9) }
+    public var back9: Int { sum(10...18) }
+    public var total: Int { front9 + back9 }
+
+    /// Handicap strokes received on a hole: handicap / 18 on every hole, plus one more on the hardest (handicap % 18) holes.
+    public func strokesReceived(onHole hole: Int) -> Int {
+        guard let info = course.hole(hole) else { return 0 }
+        let h = max(0, handicap)
+        return h / 18 + (h % 18 >= info.strokeIndex ? 1 : 0)
+    }
+
+    public func net(onHole hole: Int) -> Int? {
+        strokes[hole].map { $0 - strokesReceived(onHole: hole) }
+    }
+
+    public var netTotal: Int { scoredHoles.reduce(0) { $0 + (net(onHole: $1) ?? 0) } }
+    public var parPlayed: Int { scoredHoles.reduce(0) { $0 + (course.hole($1)?.par ?? 0) } }
+    public var grossToPar: Int { total - parPlayed }
+    public var netToPar: Int { netTotal - parPlayed }
+
+    private func sum(_ range: ClosedRange<Int>) -> Int {
+        range.reduce(0) { $0 + (strokes[$1] ?? 0) }
+    }
+}

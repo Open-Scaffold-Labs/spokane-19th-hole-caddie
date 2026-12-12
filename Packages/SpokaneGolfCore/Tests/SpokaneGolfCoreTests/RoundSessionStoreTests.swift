@@ -1,0 +1,134 @@
+import XCTest
+@testable import SpokaneGolfCore
+
+final class RoundSessionStoreTests: XCTestCase {
+    func testInitialState() {
+        let store = RoundSessionStore()
+        XCTAssertEqual(store.state.selectedCourseID, .downriver)
+        XCTAssertEqual(store.state.selectedHole, 1)
+        XCTAssertEqual(store.state.activeRoundID, "sample-downriver-fourball")
+        XCTAssertEqual(store.layoutMode, .singlePane)
+    }
+
+    func testSelectCourseAcceptsAllowlistAndRejectsOthers() throws {
+        let store = RoundSessionStore()
+        try store.selectCourse("indian-canyon")
+        XCTAssertEqual(store.state.selectedCourseID, .indianCanyon)
+        XCTAssertEqual(store.state.activeRoundID, "sample-indian-canyon-skins")
+        try store.selectCourse("esmeralda")
+        XCTAssertNil(store.state.activeRoundID)
+        XCTAssertNil(store.activeRound)
+        let before = store.state
+        for bad in ["", " ", "DOWNRIVER", "manito", "custom"] {
+            XCTAssertThrowsError(try store.selectCourse(bad))
+        }
+        XCTAssertEqual(store.state, before)
+    }
+
+    func testSelectHoleClamps() {
+        let store = RoundSessionStore()
+        store.selectHole(7)
+        XCTAssertEqual(store.state.selectedHole, 7)
+        store.selectHole(0)
+        XCTAssertEqual(store.state.selectedHole, 1)
+        store.selectHole(40)
+        XCTAssertEqual(store.state.selectedHole, 18)
+        store.selectHole(-3)
+        XCTAssertEqual(store.state.selectedHole, 1)
+    }
+
+    func testEnterScoreValidatesAndLayersOverSample() throws {
+        let store = RoundSessionStore()
+        try store.enterScore(player: "dr-drew", hole: 13, strokes: 4)
+        XCTAssertEqual(store.activeRound?.scores["dr-drew"]?[13], 4)
+        XCTAssertEqual(store.activeRound?.scores["dr-drew"]?[1], 4)
+        try store.enterScore(player: "dr-drew", hole: 1, strokes: 6)
+        XCTAssertEqual(store.activeRound?.scores["dr-drew"]?[1], 6)
+        XCTAssertThrowsError(try store.enterScore(player: "dr-drew", hole: 1, strokes: 0)) { XCTAssertEqual($0 as? RoundError, .invalidStrokes(0)) }
+        XCTAssertThrowsError(try store.enterScore(player: "dr-drew", hole: 1, strokes: 16)) { XCTAssertEqual($0 as? RoundError, .invalidStrokes(16)) }
+        XCTAssertThrowsError(try store.enterScore(player: "dr-drew", hole: 19, strokes: 4)) { XCTAssertEqual($0 as? RoundError, .invalidHole(19)) }
+        XCTAssertThrowsError(try store.enterScore(player: "nobody", hole: 1, strokes: 4)) { XCTAssertEqual($0 as? RoundError, .unknownPlayer("nobody")) }
+        XCTAssertNoThrow(try store.enterScore(player: "dr-drew", hole: 2, strokes: 15))
+    }
+
+    func testEnterScoreWithoutActiveRoundThrows() throws {
+        let store = RoundSessionStore()
+        try store.selectCourse("esmeralda")
+        XCTAssertThrowsError(try store.enterScore(player: "x", hole: 1, strokes: 4))
+    }
+
+    func testResizeSequenceNeverTouchesState() throws {
+        let store = RoundSessionStore()
+        try store.selectCourse("creek-at-qualchan")
+        store.selectHole(12)
+        store.selectPane(.nineteenthHole)
+        try store.enterScore(player: "qc-juno", hole: 12, strokes: 5)
+        let before = store.state
+        let beforeData = try store.encodedState()
+
+        store.handleWindowResize(width: 466)
+        XCTAssertEqual(store.layoutMode, .singlePane)
+        store.handleWindowResize(width: 951, trailingSafeInset: 84)
+        XCTAssertEqual(store.layoutMode, .twoPane(leftWidth: 413.5, gutterWidth: 40, rightWidth: 413.5))
+        XCTAssertEqual(store.state, before)
+        store.handleWindowResize(width: 466)
+        XCTAssertEqual(store.layoutMode, .singlePane)
+        XCTAssertEqual(store.state, before)
+        XCTAssertEqual(try store.encodedState(), beforeData)
+    }
+
+    func testStateCodableRoundTrip() throws {
+        let store = RoundSessionStore()
+        try store.selectCourse("indian-canyon")
+        store.selectHole(9)
+        store.selectPane(.nineteenthHole)
+        try store.enterScore(player: "ic-gray", hole: 10, strokes: 3)
+        let data = try store.encodedState()
+
+        let restored = RoundSessionStore()
+        try restored.restore(from: data)
+        XCTAssertEqual(restored.state, store.state)
+        XCTAssertEqual(restored.activeRound, store.activeRound)
+
+        let decoded = try JSONDecoder().decode(RoundSessionState.self, from: data)
+        XCTAssertEqual(decoded, store.state)
+    }
+
+    func testRestoreRejectsBadDataAndNonSpokaneCourse() throws {
+        let store = RoundSessionStore()
+        store.selectHole(5)
+        let before = store.state
+        XCTAssertThrowsError(try store.restore(from: Data("not json".utf8)))
+        let bad = Data(#"{"selectedCourseID":"pebble","selectedHole":1,"enteredScores":{},"selectedPane":"caddie"}"#.utf8)
+        XCTAssertThrowsError(try store.restore(from: bad))
+        XCTAssertEqual(store.state, before)
+    }
+
+    func testRestoreRepairsUnknownRoundAndClampsHole() throws {
+        let json = Data(#"{"selectedCourseID":"downriver","activeRoundID":"gone","selectedHole":99,"enteredScores":{},"selectedPane":"caddie"}"#.utf8)
+        let store = RoundSessionStore()
+        try store.restore(from: json)
+        XCTAssertEqual(store.state.activeRoundID, "sample-downriver-fourball")
+        XCTAssertEqual(store.state.selectedHole, 18)
+    }
+
+    func testSettlementsAndLeaderboardForSampleRoundsSumToZero() throws {
+        let store = RoundSessionStore()
+        for round in FictionalSpokaneRounds.all {
+            store.selectRound(id: round.id)
+            let nassau = try XCTUnwrap(store.nassau())
+            XCTAssertEqual(nassau.netCents.values.reduce(0, +), 0, round.title)
+            let skins = try XCTUnwrap(store.skins())
+            XCTAssertEqual(skins.netCents.values.reduce(0, +), 0, round.title)
+            XCTAssertEqual(store.leaderboard(mode: .net).count, 4)
+        }
+    }
+
+    func testEnteringAScoreUpdatesLiveSettlement() throws {
+        let store = RoundSessionStore()
+        let before = try XCTUnwrap(store.nassau()).segments[1].holesCounted
+        try store.enterScore(player: "dr-drew", hole: 13, strokes: 4)
+        let after = try XCTUnwrap(store.nassau()).segments[1].holesCounted
+        XCTAssertEqual(after, before + 1)
+    }
+}
