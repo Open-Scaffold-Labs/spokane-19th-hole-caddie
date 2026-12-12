@@ -13,8 +13,10 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
     // MARK: Helpers
 
+    /// Starts from the default state: the reset argument clears any saved scene state left by an earlier test.
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
+        app.launchArguments = ["--uitesting-reset"]
         app.launch()
         XCTAssertTrue(app.buttons["Hole 1"].waitForExistence(timeout: 10))
         return app
@@ -182,6 +184,7 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         // Backgrounding makes the scene save its state; the next launch restores it.
         XCUIDevice.shared.press(.home)
         app.terminate()
+        app.launchArguments = []  // no reset on the second launch, so the saved scene state is what gets tested
         app.launch()
         XCTAssertTrue(app.buttons["Hole 1"].waitForExistence(timeout: 10) || app.buttons["Gross"].waitForExistence(timeout: 10))
         XCTAssertEqual(snapshot(app), entered)

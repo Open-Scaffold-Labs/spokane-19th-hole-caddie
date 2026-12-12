@@ -48,3 +48,18 @@ RETURN: files added, swift test summary, guardrail-check output, commit SHA.
 - Hole illustration: `HoleIllustrationView` draws tee, fairway outline, green and pin flag in Yardage Book ink for par
   3, 4 and 5, with contour marks in the header area only, labeled "Illustration · not a GPS map · Sample".
 - Not compiled on this box (no iOS SDK on Linux): the SwiftUI changes need `xcodegen generate` and `xcodebuild test` on the Mac.
+
+## Review round 4 hardening (validate restored scores, bounded stakes, UI test reset)
+
+- Restored scores: `RoundSessionStore` sanitizes `enteredScores` on init and restore. Entries for unknown rounds or
+  players, holes outside 1...18 and strokes outside 1...20 are dropped (never clamped) before totals are computed.
+  `Round.applying(scores:)` filters its overlay the same way via `ScoreRules.sanitized`. Entering a score in the app
+  still uses the 1...15 `strokeRange`; restore and overlay accept the wider `restoredStrokeRange` of 1...20.
+- Stakes: `StakeRules.maxCents` is 100,000. Nassau segment and press stakes and Skins stakes outside 0...100,000 throw
+  `GameConfigError.negativeStake` or `.stakeTooLarge`, in the initializers and in Codable decoding (`NassauConfig`,
+  `SkinsConfig` and `Press` are now Codable with validating decoders). Skins is capped at 8 players
+  (`.tooManyPlayers`); Nassau stays at 2 per side. Under those caps the largest settlement sum is about 12.6 million
+  cents, so plain Int arithmetic cannot overflow.
+- UI tests: the `--uitesting-reset` launch argument clears the saved scene session (the only persisted state; there is
+  no UserDefaults use) and starts at the Caddie pane, hole 1. Every UI test launches with it; the relaunch persistence
+  test drops it for the second launch. Not compiled on this box; run on the Mac.

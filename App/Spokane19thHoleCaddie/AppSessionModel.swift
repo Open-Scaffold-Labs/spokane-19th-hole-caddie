@@ -7,6 +7,10 @@ import SpokaneGolfCore
 @MainActor
 @Observable
 final class AppSessionModel {
+    /// Launch argument used by UI tests to start from the default state (Caddie pane, hole 1) with no saved scene state.
+    static let uiTestingResetArgument = "--uitesting-reset"
+    static var isUITestingReset: Bool { ProcessInfo.processInfo.arguments.contains(uiTestingResetArgument) }
+
     private let store: RoundSessionStore
 
     private(set) var state: RoundSessionState

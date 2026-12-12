@@ -12,6 +12,17 @@ public func centsToDollarsString(_ cents: Int) -> String {
     return "\(sign)$\(dollars).\(remainder < 10 ? "0" : "")\(remainder)"
 }
 
+public enum StakeRules {
+    /// Largest stake in cents ($1,000.00). With at most 8 skins players and 18 holes, every settlement sum stays far inside Int.
+    public static let maxCents: Cents = 100_000
+    public static let maxSkinsPlayers = 8
+
+    static func validate(_ cents: Cents) throws {
+        guard cents >= 0 else { throw GameConfigError.negativeStake }
+        guard cents <= maxCents else { throw GameConfigError.stakeTooLarge(cents) }
+    }
+}
+
 public enum GameConfigError: Error, Equatable, Sendable {
     case emptySide
     case unevenSides
@@ -19,6 +30,8 @@ public enum GameConfigError: Error, Equatable, Sendable {
     case playerOnBothSides(String)
     case duplicatePlayer(String)
     case negativeStake
+    case stakeTooLarge(Int)
+    case tooManyPlayers
     case invalidPressStart(Int)
     case notEnoughPlayers
 }
@@ -56,9 +69,19 @@ public struct Press: Equatable, Codable, Sendable {
         self.segment = segment
         self.stakeCents = stakeCents
     }
+
+    private enum CodingKeys: String, CodingKey { case startHole, segment, stakeCents }
+
+    /// Decoding enforces the same stake bounds as `NassauConfig`.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let stake = try c.decode(Cents.self, forKey: .stakeCents)
+        try StakeRules.validate(stake)
+        self.init(startHole: try c.decode(Int.self, forKey: .startHole), segment: try c.decode(NassauSegment.self, forKey: .segment), stakeCents: stake)
+    }
 }
 
-public struct NassauConfig: Equatable, Sendable {
+public struct NassauConfig: Equatable, Codable, Sendable {
     public let sideA: [String]
     public let sideB: [String]
     /// Per-player stake for each of the three segments.
@@ -74,7 +97,8 @@ public struct NassauConfig: Equatable, Sendable {
             for id in side where !seen.insert(id).inserted { throw GameConfigError.duplicatePlayer(id) }
         }
         if let dup = sideA.first(where: sideB.contains) { throw GameConfigError.playerOnBothSides(dup) }
-        guard stakeCents >= 0, presses.allSatisfy({ $0.stakeCents >= 0 }) else { throw GameConfigError.negativeStake }
+        try StakeRules.validate(stakeCents)
+        for press in presses { try StakeRules.validate(press.stakeCents) }
         for press in presses where !press.segment.holes.contains(press.startHole) {
             throw GameConfigError.invalidPressStart(press.startHole)
         }
@@ -82,6 +106,17 @@ public struct NassauConfig: Equatable, Sendable {
         self.sideB = sideB
         self.stakeCents = stakeCents
         self.presses = presses
+    }
+
+    private enum CodingKeys: String, CodingKey { case sideA, sideB, stakeCents, presses }
+
+    /// Decoding goes through the validating initializer.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            sideA: try c.decode([String].self, forKey: .sideA), sideB: try c.decode([String].self, forKey: .sideB),
+            stakeCents: try c.decode(Cents.self, forKey: .stakeCents), presses: try c.decode([Press].self, forKey: .presses)
+        )
     }
 }
 
@@ -219,16 +254,25 @@ public enum GameEngine {
     }
 }
 
-public struct SkinsConfig: Equatable, Sendable {
+public struct SkinsConfig: Equatable, Codable, Sendable {
     public let playerIDs: [String]
     /// Value of one skin from each other player.
     public let stakeCents: Cents
 
     public init(playerIDs: [String], stakeCents: Cents) throws {
         guard playerIDs.count >= 2, Set(playerIDs).count == playerIDs.count else { throw GameConfigError.notEnoughPlayers }
-        guard stakeCents >= 0 else { throw GameConfigError.negativeStake }
+        guard playerIDs.count <= StakeRules.maxSkinsPlayers else { throw GameConfigError.tooManyPlayers }
+        try StakeRules.validate(stakeCents)
         self.playerIDs = playerIDs
         self.stakeCents = stakeCents
+    }
+
+    private enum CodingKeys: String, CodingKey { case playerIDs, stakeCents }
+
+    /// Decoding goes through the validating initializer.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(playerIDs: try c.decode([String].self, forKey: .playerIDs), stakeCents: try c.decode(Cents.self, forKey: .stakeCents))
     }
 }
 

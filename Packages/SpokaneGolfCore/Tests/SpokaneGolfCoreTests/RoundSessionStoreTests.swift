@@ -174,3 +174,58 @@ final class RoundSessionStoreTests: XCTestCase {
         XCTAssertEqual(restored.state.selectedPane, .nineteenthHole)
     }
 }
+
+final class RestoredScoreValidationTests: XCTestCase {
+    private let roundID = "sample-downriver-fourball"
+
+    private func restored(_ entered: [String: [String: [Int: Int]]]) throws -> RoundSessionStore {
+        let data = try JSONEncoder().encode(RoundSessionState(enteredScores: entered))
+        let store = RoundSessionStore()
+        try store.restore(from: data)
+        return store
+    }
+
+    func testInvalidStrokesAreDroppedNotClamped() throws {
+        for bad in [Int.max, Int.min, -5, -1, 0, 21] {
+            let store = try restored([roundID: ["dr-drew": [3: bad]]])
+            XCTAssertNil(store.state.enteredScores[roundID], "stroke \(bad) should be dropped")
+            XCTAssertEqual(store.activeRound?.scores["dr-drew"]?[3], FictionalSpokaneRounds.round(id: roundID)?.scores["dr-drew"]?[3])
+        }
+    }
+
+    func testBoundaryStrokesAreKept() throws {
+        let store = try restored([roundID: ["dr-drew": [2: 1, 3: 20]]])
+        XCTAssertEqual(store.state.enteredScores[roundID]?["dr-drew"], [2: 1, 3: 20])
+        XCTAssertEqual(store.activeRound?.scores["dr-drew"]?[2], 1)
+        XCTAssertEqual(store.activeRound?.scores["dr-drew"]?[3], 20)
+    }
+
+    func testInvalidHolesAreDropped() throws {
+        let store = try restored([roundID: ["dr-drew": [0: 4, 19: 4, -1: 4, Int.max: 4, Int.min: 4, 18: 4]]])
+        XCTAssertEqual(store.state.enteredScores[roundID]?["dr-drew"], [18: 4])
+        XCTAssertNil(store.activeRound?.scores["dr-drew"]?[0])
+        XCTAssertNil(store.activeRound?.scores["dr-drew"]?[19])
+    }
+
+    func testUnknownPlayersAndRoundsAreDropped() throws {
+        let store = try restored([roundID: ["ghost": [1: 4], "dr-drew": [1: 5]], "no-such-round": ["dr-drew": [1: 4]]])
+        XCTAssertEqual(store.state.enteredScores, [roundID: ["dr-drew": [1: 5]]])
+        XCTAssertNil(store.activeRound?.scores["ghost"])
+    }
+
+    func testInitRepairsInvalidState() {
+        let store = RoundSessionStore(state: RoundSessionState(enteredScores: [roundID: ["dr-drew": [1: Int.max, 2: 4]]]))
+        XCTAssertEqual(store.state.enteredScores[roundID]?["dr-drew"], [2: 4])
+    }
+
+    func testApplyingOverlayIsDefensive() throws {
+        let base = try XCTUnwrap(FictionalSpokaneRounds.round(id: roundID))
+        let merged = base.applying(scores: ["dr-drew": [1: Int.max, 2: Int.min, 0: 3, 19: 3, 4: 20], "ghost": [1: 4]])
+        XCTAssertEqual(merged.scores["dr-drew"]?[1], base.scores["dr-drew"]?[1])
+        XCTAssertEqual(merged.scores["dr-drew"]?[2], base.scores["dr-drew"]?[2])
+        XCTAssertNil(merged.scores["dr-drew"]?[0])
+        XCTAssertNil(merged.scores["dr-drew"]?[19])
+        XCTAssertEqual(merged.scores["dr-drew"]?[4], 20)
+        XCTAssertNil(merged.scores["ghost"])
+    }
+}

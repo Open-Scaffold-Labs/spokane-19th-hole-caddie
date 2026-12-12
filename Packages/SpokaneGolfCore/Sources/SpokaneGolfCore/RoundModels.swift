@@ -3,6 +3,18 @@ import Foundation
 public enum ScoreRules {
     public static let holeRange = 1...18
     public static let strokeRange = 1...15
+    /// Widest stroke range accepted when restoring or layering saved scores.
+    public static let restoredStrokeRange = 1...20
+
+    /// Keeps only entries for known players, holes 1...18 and strokes 1...20. Invalid entries are dropped, never clamped.
+    public static func sanitized(_ scores: [String: [Int: Int]], validPlayerIDs: Set<String>) -> [String: [Int: Int]] {
+        var result: [String: [Int: Int]] = [:]
+        for (playerID, holes) in scores where validPlayerIDs.contains(playerID) {
+            let kept = holes.filter { holeRange.contains($0.key) && restoredStrokeRange.contains($0.value) }
+            if !kept.isEmpty { result[playerID] = kept }
+        }
+        return result
+    }
 }
 
 public enum RoundError: Error, Equatable, Sendable {
@@ -100,7 +112,8 @@ public struct Round: Identifiable, Equatable, Codable, Sendable {
     /// Returns a copy with `overlay` scores replacing this round's scores hole by hole.
     public func applying(scores overlay: [String: [Int: Int]]) -> Round {
         var merged = scores
-        for (playerID, holes) in overlay {
+        let safe = ScoreRules.sanitized(overlay, validPlayerIDs: Set(players.map(\.id)))
+        for (playerID, holes) in safe {
             merged[playerID, default: [:]].merge(holes) { _, new in new }
         }
         return Round(id: id, title: title, course: course, date: date, players: players, scores: merged, isSampleData: isSampleData)

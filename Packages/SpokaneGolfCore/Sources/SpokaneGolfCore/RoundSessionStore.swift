@@ -66,11 +66,23 @@ public final class RoundSessionStore {
     private static func repaired(_ input: RoundSessionState) -> RoundSessionState {
         var state = input
         state.selectedHole = min(max(state.selectedHole, ScoreRules.holeRange.lowerBound), ScoreRules.holeRange.upperBound)
+        state.enteredScores = sanitizedEnteredScores(state.enteredScores)
         let matches = state.activeRoundID.flatMap { FictionalSpokaneRounds.round(id: $0) }?.course == state.selectedCourseID
         if !matches {
             state.activeRoundID = FictionalSpokaneRounds.rounds(for: state.selectedCourseID).first?.id
         }
         return state
+    }
+
+    /// Drops entered scores for unknown rounds, unknown players, holes outside 1...18 and strokes outside 1...20.
+    private static func sanitizedEnteredScores(_ input: [String: [String: [Int: Int]]]) -> [String: [String: [Int: Int]]] {
+        var result: [String: [String: [Int: Int]]] = [:]
+        for (roundID, scores) in input {
+            guard let round = FictionalSpokaneRounds.round(id: roundID) else { continue }
+            let kept = ScoreRules.sanitized(scores, validPlayerIDs: Set(round.players.map(\.id)))
+            if !kept.isEmpty { result[roundID] = kept }
+        }
+        return result
     }
 
     // MARK: Mutations
