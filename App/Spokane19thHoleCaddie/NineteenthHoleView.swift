@@ -3,7 +3,6 @@ import SpokaneGolfCore
 
 struct NineteenthHoleView: View {
     @Environment(AppSessionModel.self) private var model
-    @State private var leaderboardMode: LeaderboardMode = .net
 
     var body: some View {
         ScrollView {
@@ -175,9 +174,15 @@ struct NineteenthHoleView: View {
         if result.isClinched {
             return "\(name): \(leader) won, clinched \(result.lead) up with \(result.holesRemaining) to play"
         }
-        if result.holesCounted == 0 { return "\(name): not started" }
+        guard result.holesCounted > 0 else { return "\(name): not started" }
         let standing = result.outcome == .halved ? "All square" : "\(leader) \(result.lead) up"
-        return "\(name): \(standing) thru \(result.holesCounted) · in progress, nothing owed yet"
+        var line = "\(name): \(standing)"
+        if let thru = result.thruHole { line += " thru \(thru)" }
+        if !result.missingHoles.isEmpty {
+            let holes = result.missingHoles.map(String.init).joined(separator: ", ")
+            line += " · \(result.holesCounted) \(result.holesCounted == 1 ? "hole" : "holes") completed, \(result.missingHoles.count == 1 ? "hole" : "holes") \(holes) missing"
+        }
+        return line + " · in progress, nothing owed yet"
     }
 
     private func names(_ ids: [String], in round: Round) -> String {
@@ -215,7 +220,7 @@ struct NineteenthHoleView: View {
     // MARK: Leaderboard
 
     private func leaderboard() -> some View {
-        let entries = leaderboardMode == .gross ? model.grossLeaderboard : model.netLeaderboard
+        let entries = model.leaderboardMode == .gross ? model.grossLeaderboard : model.netLeaderboard
         return VStack(alignment: .leading, spacing: 10) {
             Text("Leaderboard")
                 .font(YardageBook.heading())
@@ -223,7 +228,7 @@ struct NineteenthHoleView: View {
             SegmentedButtons(
                 label: "Scoring",
                 options: [(LeaderboardMode.net, "Net"), (LeaderboardMode.gross, "Gross")],
-                selection: $leaderboardMode
+                selection: Binding(get: { model.leaderboardMode }, set: { model.selectLeaderboardMode($0) })
             )
             Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 6) {
                 ForEach(entries) { entry in

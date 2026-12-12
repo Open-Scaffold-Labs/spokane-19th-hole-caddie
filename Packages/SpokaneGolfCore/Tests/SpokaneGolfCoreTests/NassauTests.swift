@@ -178,4 +178,35 @@ final class NassauTests: XCTestCase {
         XCTAssertEqual(NassauSegment.back.holes, 10...18)
         XCTAssertEqual(NassauSegment.overall.holes, 1...18)
     }
+
+    func testBackNineThruIsLastContiguousHole() throws {
+        let a = holes([4, 4, 4], from: 10)
+        let b = holes([5, 4, 4], from: 10)
+        let back = GameEngine.settleNassau(try config(["a"], ["b"]), scores: ["a": a, "b": b]).segments[1]
+        XCTAssertEqual(back.holesCounted, 3)
+        XCTAssertEqual(back.thruHole, 12)
+        XCTAssertEqual(back.missingHoles, [])
+        let front = GameEngine.settleNassau(try config(["a"], ["b"]), scores: ["a": a, "b": b]).segments[0]
+        XCTAssertNil(front.thruHole)
+    }
+
+    func testOutOfOrderHolesReportGapAndContiguousThru() throws {
+        // Holes 10, 12 and 13 scored; hole 11 is missing.
+        var a = holes([4], from: 10)
+        var b = holes([5], from: 10)
+        a.merge(holes([4, 4], from: 12)) { $1 }
+        b.merge(holes([4, 4], from: 12)) { $1 }
+        let back = GameEngine.settleNassau(try config(["a"], ["b"]), scores: ["a": a, "b": b]).segments[1]
+        XCTAssertEqual(back.holesCounted, 3)
+        XCTAssertEqual(back.thruHole, 10)
+        XCTAssertEqual(back.missingHoles, [11])
+        XCTAssertEqual(back.holesRemaining, 6)
+    }
+
+    func testFrontNineThruWithLaterOnlyHoles() throws {
+        let a = holes([4, 4, 4]).merging(holes([4], from: 6)) { $1 }
+        let result = GameEngine.settleNassau(try config(["a"], ["b"]), scores: ["a": a, "b": a]).segments[0]
+        XCTAssertEqual(result.thruHole, 3)
+        XCTAssertEqual(result.missingHoles, [4, 5])
+    }
 }

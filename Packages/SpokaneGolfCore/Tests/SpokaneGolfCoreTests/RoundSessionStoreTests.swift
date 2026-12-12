@@ -157,4 +157,20 @@ final class RoundSessionStoreTests: XCTestCase {
         let after = try XCTUnwrap(store.nassau()).segments[1].holesCounted
         XCTAssertEqual(after, before + 1)
     }
+
+    func testLeaderboardModeRoundTripsAndOldDataDefaultsToNet() throws {
+        let store = RoundSessionStore()
+        XCTAssertEqual(store.state.leaderboardMode, .net)
+        store.selectLeaderboardMode(.gross)
+        let data = try store.encodedState()
+        let restored = RoundSessionStore()
+        try restored.restore(from: data)
+        XCTAssertEqual(restored.state.leaderboardMode, .gross)
+        XCTAssertEqual(restored.state, store.state)
+
+        let old = Data(#"{"selectedCourseID":"downriver","activeRoundID":"sample-downriver-fourball","selectedHole":2,"enteredScores":{},"selectedPane":"nineteenthHole"}"#.utf8)
+        try restored.restore(from: old)
+        XCTAssertEqual(restored.state.leaderboardMode, .net)
+        XCTAssertEqual(restored.state.selectedPane, .nineteenthHole)
+    }
 }

@@ -12,9 +12,7 @@ struct CaddieHoleCardView: View {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 6) {
                     YardageHeader(title: "The Caddie", subtitle: course.displayName)
-                    Text("Illustration · not a GPS map")
-                        .font(YardageBook.caption)
-                        .foregroundStyle(YardageBook.quietInk)
+                    HoleIllustrationView(par: hole.par)
                 }
 
                 holeSelector(selected: hole.number)

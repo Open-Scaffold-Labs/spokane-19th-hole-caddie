@@ -27,6 +27,7 @@ final class AppSessionModel {
     var selectedCourse: SpokaneCourse { state.selectedCourseID }
     var selectedHole: Int { state.selectedHole }
     var selectedPane: SessionPane { state.selectedPane }
+    var leaderboardMode: LeaderboardMode { state.leaderboardMode }
 
     func selectCourse(_ course: SpokaneCourse) {
         // `course` comes from the closed SpokaneCourse enum, so the allowlist check cannot fail here.
@@ -36,6 +37,11 @@ final class AppSessionModel {
 
     func selectHole(_ hole: Int) {
         store.selectHole(hole)
+        refresh()
+    }
+
+    func selectLeaderboardMode(_ mode: LeaderboardMode) {
+        store.selectLeaderboardMode(mode)
         refresh()
     }
 

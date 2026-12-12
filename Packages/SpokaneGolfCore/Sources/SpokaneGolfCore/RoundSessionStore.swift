@@ -13,19 +13,37 @@ public struct RoundSessionState: Codable, Equatable, Sendable {
     /// roundID -> playerID -> hole -> strokes entered in the app, layered over the sample scores.
     public var enteredScores: [String: [String: [Int: Int]]]
     public var selectedPane: SessionPane
+    /// Net or gross leaderboard. Older saved sessions have no value and restore as net.
+    public var leaderboardMode: LeaderboardMode
 
     public init(
         selectedCourseID: SpokaneCourse = .downriver,
         activeRoundID: String? = FictionalSpokaneRounds.rounds(for: .downriver).first?.id,
         selectedHole: Int = 1,
         enteredScores: [String: [String: [Int: Int]]] = [:],
-        selectedPane: SessionPane = .caddie
+        selectedPane: SessionPane = .caddie,
+        leaderboardMode: LeaderboardMode = .net
     ) {
         self.selectedCourseID = selectedCourseID
         self.activeRoundID = activeRoundID
         self.selectedHole = selectedHole
         self.enteredScores = enteredScores
         self.selectedPane = selectedPane
+        self.leaderboardMode = leaderboardMode
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case selectedCourseID, activeRoundID, selectedHole, enteredScores, selectedPane, leaderboardMode
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        selectedCourseID = try c.decode(SpokaneCourse.self, forKey: .selectedCourseID)
+        activeRoundID = try c.decodeIfPresent(String.self, forKey: .activeRoundID)
+        selectedHole = try c.decode(Int.self, forKey: .selectedHole)
+        enteredScores = try c.decode([String: [String: [Int: Int]]].self, forKey: .enteredScores)
+        selectedPane = try c.decode(SessionPane.self, forKey: .selectedPane)
+        leaderboardMode = try c.decodeIfPresent(LeaderboardMode.self, forKey: .leaderboardMode) ?? .net
     }
 }
 
@@ -78,6 +96,10 @@ public final class RoundSessionStore {
 
     public func selectPane(_ pane: SessionPane) {
         state.selectedPane = pane
+    }
+
+    public func selectLeaderboardMode(_ mode: LeaderboardMode) {
+        state.leaderboardMode = mode
     }
 
     public func enterScore(player playerID: String, hole: Int, strokes: Int) throws {

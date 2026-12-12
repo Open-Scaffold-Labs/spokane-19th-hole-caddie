@@ -30,3 +30,21 @@ RETURN: files added, swift test summary, guardrail-check output, commit SHA.
   init and restore repair a round that does not belong to the selected course.
 - Touch targets: segmented controls and the course menu are Buttons with explicit 44 x 44 pt hit regions. A UI test
   target (`Spokane19thHoleCaddieUITests`) checks this on a Mac.
+
+## Review round 2 fixes (inline selector, Nassau thru, restored mode, UI tests, illustration)
+
+- Course selector: the system `Menu` is gone. `SpokaneCoursePicker` is a 44 pt row that expands inline inside the leading
+  pane into four full-width 44 pt Buttons (the four Spokane courses, no search, no add). No menu, popover or sheet exists
+  anywhere, so nothing can straddle the hinge.
+- Nassau "thru": `NassauMatchResult.thruHole` is the last hole of the contiguous run from the segment start, and
+  `missingHoles` lists gaps before the last counted hole. Back nine with 10 to 12 done shows "thru 12"; holes 10, 12, 13
+  show "thru 10 · 3 holes completed, hole 11 missing". `holesCounted` still drives settlement. The leaderboard `thru`
+  is still holes scored.
+- Leaderboard Net/Gross moved into `RoundSessionState.leaderboardMode` (Codable). A custom decoder defaults older saved
+  data to net. Tested round trip and old-data decode.
+- UI tests: both panes, selector open state, fold band checked against buttons and static texts, `XCTSkip` with a message
+  below 760 pt, exact score label plus selected hole and leaderboard mode asserted across orientation changes and a
+  home-press, terminate and relaunch. These run on a Mac only.
+- Hole illustration: `HoleIllustrationView` draws tee, fairway outline, green and pin flag in Yardage Book ink for par
+  3, 4 and 5, with contour marks in the header area only, labeled "Illustration · not a GPS map · Sample".
+- Not compiled on this box (no iOS SDK on Linux): the SwiftUI changes need `xcodegen generate` and `xcodebuild test` on the Mac.

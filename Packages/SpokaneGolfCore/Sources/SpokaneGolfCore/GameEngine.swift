@@ -95,6 +95,11 @@ public struct NassauMatchResult: Equatable, Sendable {
     public let holesWonA: Int
     public let holesWonB: Int
     public let holesCounted: Int
+    /// Last hole of the contiguous run of counted holes that starts at `startHole`; nil if `startHole` has no result.
+    /// This is the "thru" hole: a back-nine match with holes 10 to 12 counted is thru 12, whatever else is scored.
+    public let thruHole: Int?
+    /// Uncounted holes that sit before the last counted hole, in order (a gap in the card, for example hole 11 when 10 and 12 are counted).
+    public let missingHoles: [Int]
     /// Holes in this match that have no result yet.
     public let holesRemaining: Int
     public let isComplete: Bool
@@ -129,8 +134,19 @@ public enum GameEngine {
 
         func play(segment: NassauSegment, from start: Int, stake: Cents) -> NassauMatchResult {
             var wonA = 0, wonB = 0, counted = 0
+            var thru: Int?
+            var gaps: [Int] = []
+            var pendingGaps: [Int] = []
+            var contiguous = true
             for hole in start...segment.holes.upperBound {
-                guard let a = bestBall(config.sideA, hole, scores), let b = bestBall(config.sideB, hole, scores) else { continue }
+                guard let a = bestBall(config.sideA, hole, scores), let b = bestBall(config.sideB, hole, scores) else {
+                    contiguous = false
+                    pendingGaps.append(hole)
+                    continue
+                }
+                if contiguous { thru = hole }
+                gaps += pendingGaps
+                pendingGaps = []
                 counted += 1
                 if a < b { wonA += 1 } else if b < a { wonB += 1 }
             }
@@ -149,6 +165,7 @@ public enum GameEngine {
             }
             return NassauMatchResult(
                 segment: segment, startHole: start, holesWonA: wonA, holesWonB: wonB, holesCounted: counted,
+                thruHole: thru, missingHoles: gaps,
                 holesRemaining: remaining, isComplete: remaining == 0, isClinched: clinched, outcome: outcome, stakeCents: stake
             )
         }
@@ -235,7 +252,7 @@ public struct SkinsResult: Equatable, Sendable {
 
 // MARK: - Leaderboard
 
-public enum LeaderboardMode: String, CaseIterable, Sendable {
+public enum LeaderboardMode: String, CaseIterable, Codable, Sendable {
     case gross, net
 }
 
