@@ -152,7 +152,7 @@ public struct NassauMatchResult: Equatable, Sendable {
 
     /// Holes the leader is up by. Zero when halved.
     public var lead: Int { abs(holesWonA - holesWonB) }
-    /// True once the match is complete or clinched. Only settled matches move money.
+    /// True once this bet is complete or clinched. Only settled bets move money.
     public var isSettled: Bool { isComplete || isClinched }
 }
 
