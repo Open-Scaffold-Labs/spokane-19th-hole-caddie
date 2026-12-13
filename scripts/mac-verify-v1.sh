@@ -138,7 +138,8 @@ if [ -d "$LOGS/iphone.xcresult" ]; then
   rm -rf "$LOGS/attachments" && mkdir -p "$LOGS/attachments"
   if xcrun xcresulttool export attachments --path "$LOGS/iphone.xcresult" --output-path "$LOGS/attachments" >/dev/null 2>&1; then
     # attachment name prefix -> screenshot file. Landscape captures are turned upright below.
-    for pair in "two-pane-landscape:phone-landscape-two-pane-852x393.png" "swing-coach-landscape:swing-coach-landscape-852x393.png"; do
+    for pair in "two-pane-landscape:phone-landscape-two-pane-852x393.png" "swing-coach-landscape:swing-coach-landscape-852x393.png" \
+        "hole-card-competition-off:hole-card-competition-off-393x852.png" "hole-card-competition-on:hole-card-competition-on-393x852.png"; do
       NAME="${pair%%:*}"; FILE="${pair#*:}"
       SHOT="$(/usr/bin/python3 -c 'import json,sys
 for t in json.load(open(sys.argv[1])):
@@ -220,6 +221,7 @@ Check each screenshot:
   phone-393x852.png, duo-closed-466x678.png: single pane, course selector and The Caddie | The 19th Hole switch.
   swing-coach-phone-393x852.png: Swing Coach with sample label, keyframes, privacy badge; lighter Hole card | Swing Coach tabs.
   swing-coach-landscape-852x393.png: Swing Coach in two panes (frame left, coach right).
+  hole-card-competition-off/on-393x852.png: hole card scrolled to Elevation, Plays like and the Competition Mode toggle.
   phone-landscape-two-pane-852x393.png, duo-open-951x669.png: two panes, blank gutter on the window center,
   nothing tappable or text within 40 pt either side of the center (x = 435..515 on the 951 pt Duo),
   nothing hidden under the trailing system rail.

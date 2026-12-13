@@ -203,12 +203,14 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         scrollIntoView(app, toggle)
         XCTAssertEqual(toggle.value as? String, "Off")
         XCTAssertGreaterThanOrEqual(toggle.frame.height + tolerance, minTarget)
+        attachScreenshot("hole-card-competition-off")
         toggle.tap()
 
         XCTAssertTrue(waitUntilGone(elevation), "Elevation row still shown in competition mode")
         XCTAssertFalse(playsLike.exists, "Plays like row still shown in competition mode")
         XCTAssertTrue(anyElement(app, "competition-mode-note").waitForExistence(timeout: 5))
         XCTAssertEqual(toggle.value as? String, "On")
+        attachScreenshot("hole-card-competition-on")
 
         // Stays on across holes.
         scrollBackIntoView(app, app.buttons["Hole 7"])
