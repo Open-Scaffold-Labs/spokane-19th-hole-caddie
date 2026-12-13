@@ -163,7 +163,10 @@ final class SwingCoachTests: XCTestCase {
 
         let overview = SwingCoachAdvisor.answer(.overview, report: bad)
         XCTAssertEqual(overview.headline, "Swing score \(bad.swingScore) of 100")
-        XCTAssertTrue(overview.body.first?.contains("early extension") ?? false)
+        // The overview always leads with the shoulder turn and the camera view it was read from.
+        XCTAssertTrue(overview.body.first?.hasPrefix("Shoulder turn at top: about 72°") ?? false)
+        XCTAssertTrue(overview.body.first?.contains("(camera: Down the line)") ?? false)
+        XCTAssertTrue(overview.body.dropFirst().first?.contains("early extension") ?? false)
         XCTAssertEqual(overview.focusPhase, .impact)
 
         let fault = SwingCoachAdvisor.answer(.biggestFault, report: bad)
@@ -194,7 +197,7 @@ final class SwingCoachTests: XCTestCase {
         let good = try SwingBiomechanicsAnalyzer.analyze(clean)
         XCTAssertEqual(SwingCoachAdvisor.answer(.biggestFault, report: good).headline, "No major fault found")
         XCTAssertEqual(SwingCoachAdvisor.answer(.drillCue, report: good).headline, "3 to 1 tempo drill")
-        XCTAssertTrue(SwingCoachAdvisor.answer(.overview, report: good).body.first?.contains("Nothing measured") ?? false)
+        XCTAssertTrue(SwingCoachAdvisor.answer(.overview, report: good).body.contains { $0.contains("Nothing measured") })
     }
 
     func testPillTitles() {

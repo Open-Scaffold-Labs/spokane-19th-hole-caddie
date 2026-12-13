@@ -181,12 +181,16 @@ public struct TourReferenceRange: Codable, Equatable, Sendable {
     public static let hipShiftTowardBall = TourReferenceRange(lower: -2, upper: 2, label: "Target")
     /// Head travel up or down between Address and Impact, inches.
     public static let headVerticalTravel = TourReferenceRange(lower: 0, upper: 2, label: "Target")
+    /// Face on only: hip center slide toward the target between Address and Impact, inches. There is no published
+    /// benchmark for this, so the band is only a sanity range: a few inches of slide is normal.
+    public static let hipSlideTowardTarget = TourReferenceRange(lower: 0, upper: 8, label: "Typical")
 }
 
 public enum SwingMetricKind: String, CaseIterable, Codable, Sendable {
     case shoulderTurnAtTop
     case hipTurnAtTop
     case hipShiftTowardBall
+    case hipSlideTowardTarget
     case headVerticalTravel
     case tempoRatio
 
@@ -195,6 +199,7 @@ public enum SwingMetricKind: String, CaseIterable, Codable, Sendable {
         case .shoulderTurnAtTop: return "Shoulder turn at top"
         case .hipTurnAtTop: return "Hip turn at top"
         case .hipShiftTowardBall: return "Hip shift toward ball at impact"
+        case .hipSlideTowardTarget: return "Hip slide toward target at impact"
         case .headVerticalTravel: return "Head travel, address to impact"
         case .tempoRatio: return "Tempo, backswing to downswing"
         }
@@ -215,13 +220,18 @@ public struct SwingMetric: Codable, Equatable, Sendable {
     public let unit: SwingMetricUnit
     public let phase: SwingKeyframePhase
     public let reference: TourReferenceRange
+    /// True when the camera view cannot tell how far past `value` the measurement went, so it reads "about this much
+    /// or more" (a full shoulder turn, for example). Nil on reports saved before this field existed.
+    public let isLowerBound: Bool?
 
-    public init(kind: SwingMetricKind, value: Double, unit: SwingMetricUnit, phase: SwingKeyframePhase, reference: TourReferenceRange) {
+    public init(kind: SwingMetricKind, value: Double, unit: SwingMetricUnit, phase: SwingKeyframePhase,
+                reference: TourReferenceRange, isLowerBound: Bool? = nil) {
         self.kind = kind
         self.value = value
         self.unit = unit
         self.phase = phase
         self.reference = reference
+        self.isLowerBound = isLowerBound
     }
 
     public var status: SwingMetricStatus {
@@ -230,8 +240,8 @@ public struct SwingMetric: Codable, Equatable, Sendable {
         return .inRange
     }
 
-    /// For example "72°", "4.5 in" or "2.4:1".
-    public var formattedValue: String { Self.format(value, unit) }
+    /// For example "72°", "4.5 in" or "2.4:1". A lower-bound reading adds a plus: "90°+".
+    public var formattedValue: String { Self.format(value, unit) + (isLowerBound == true ? "+" : "") }
     public var formattedReference: String {
         "\(Self.format(reference.lower, unit, suffix: false))–\(Self.format(reference.upper, unit))"
     }
@@ -398,6 +408,12 @@ public enum SwingCameraView: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// Whether the camera view was detected from the clip or picked by the golfer.
+public enum SwingCameraViewSource: String, Codable, Sendable {
+    case auto
+    case manual
+}
+
 /// Everything the Swing Coach knows about one swing.
 public struct SwingAnalysisReport: Codable, Equatable, Sendable {
     public let isSampleData: Bool
@@ -413,9 +429,11 @@ public struct SwingAnalysisReport: Codable, Equatable, Sendable {
     public let overlay: SwingOverlayGeometry
     /// Things the analyzer could not measure, in plain language.
     public let notes: [String]
-    /// Camera view the clip was analyzed as (auto-detected from the Address shoulder width). Nil on reports saved
-    /// before camera-view detection existed.
+    /// Camera view the clip was analyzed as (auto-detected from the Address shoulder width unless the golfer picked
+    /// one). Nil on reports saved before camera-view detection existed.
     public let cameraView: SwingCameraView?
+    /// Whether `cameraView` was auto-detected or chosen by the golfer. Nil on reports saved before this existed.
+    public let cameraViewSource: SwingCameraViewSource?
 
     public func metric(_ kind: SwingMetricKind) -> SwingMetric? { metrics.first { $0.kind == kind } }
     public func finding(_ fault: SwingFaultKind) -> SwingFinding? { findings.first { $0.fault == fault } }
