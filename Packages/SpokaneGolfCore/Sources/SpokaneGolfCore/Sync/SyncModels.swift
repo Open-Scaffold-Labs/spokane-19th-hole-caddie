@@ -364,4 +364,6 @@ public struct SyncOutingView: Codable, Equatable, Sendable {
     public let games: [SyncOutingGame]
     public let leaderboard: [SyncLeaderboardRow]
     public let settlement: SyncSettlement
+    /// Version of the games settings, sent back as baseVersion so the server can refuse a stale save. Optional: older servers omit it.
+    public var gamesVersion: String? = nil
 }
