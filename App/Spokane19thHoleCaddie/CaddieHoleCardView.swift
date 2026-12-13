@@ -15,6 +15,8 @@ struct CaddieHoleCardView: View {
                     HoleIllustrationView(par: hole.par)
                 }
 
+                CaddieModeSwitcher()
+
                 holeSelector(selected: hole.number)
                 holeDetails(hole)
                 caddieNotes(hole)

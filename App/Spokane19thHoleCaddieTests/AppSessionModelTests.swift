@@ -66,4 +66,23 @@ final class AppSessionModelTests: XCTestCase {
         model.restore(from: Data("garbage".utf8))
         XCTAssertEqual(model.state, before)
     }
+
+    func testSwingCoachModeAndStateSurviveFoldAndUnfold() {
+        let model = AppSessionModel()
+        XCTAssertEqual(model.caddieMode, .holeCard)
+        XCTAssertTrue(model.swingCoach.isSample)
+        model.selectCaddieMode(.swingCoach)
+        model.swingCoach.ask(.drillCue)
+        let session = model.swingCoach.session
+        XCTAssertEqual(session.activePrompt, .drillCue)
+        XCTAssertTrue(session.visibleOverlays.contains(.wallLine))
+
+        model.handleWindowResize(width: 951, trailingSafeInset: 84, leadingSafeInset: 0)
+        model.handleWindowResize(width: 466, trailingSafeInset: 0, leadingSafeInset: 0)
+
+        XCTAssertEqual(model.caddieMode, .swingCoach)
+        XCTAssertEqual(model.swingCoach.session, session)
+        XCTAssertEqual(model.swingCoach.answer?.headline, "Wall drill")
+        XCTAssertEqual(SampleSwingSequence.label, "Sample swing — import a video clip to analyze your own swing")
+    }
 }

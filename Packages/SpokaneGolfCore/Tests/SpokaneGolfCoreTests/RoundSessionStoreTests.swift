@@ -173,6 +173,22 @@ final class RoundSessionStoreTests: XCTestCase {
         XCTAssertEqual(restored.state.leaderboardMode, .net)
         XCTAssertEqual(restored.state.selectedPane, .nineteenthHole)
     }
+
+    func testCaddieModeRoundTripsSurvivesResizeAndOldDataDefaultsToHoleCard() throws {
+        let store = RoundSessionStore()
+        XCTAssertEqual(store.state.caddieMode, .holeCard)
+        store.selectCaddieMode(.swingCoach)
+        store.handleWindowResize(width: 951, trailingSafeInset: 84, leadingSafeInset: 0)
+        store.handleWindowResize(width: 466, trailingSafeInset: 0, leadingSafeInset: 0)
+        XCTAssertEqual(store.state.caddieMode, .swingCoach)
+        let restored = RoundSessionStore()
+        try restored.restore(from: try store.encodedState())
+        XCTAssertEqual(restored.state.caddieMode, .swingCoach)
+
+        let old = Data(#"{"selectedCourseID":"downriver","activeRoundID":"sample-downriver-fourball","selectedHole":2,"enteredScores":{},"selectedPane":"caddie"}"#.utf8)
+        try restored.restore(from: old)
+        XCTAssertEqual(restored.state.caddieMode, .holeCard)
+    }
 }
 
 final class RestoredScoreValidationTests: XCTestCase {
