@@ -137,19 +137,25 @@ if [ -n "$DUO_UDID" ]; then run_tests "$DUO_UDID" "$DUO_NAME" duo; else warn "No
 if [ -d "$LOGS/iphone.xcresult" ]; then
   rm -rf "$LOGS/attachments" && mkdir -p "$LOGS/attachments"
   if xcrun xcresulttool export attachments --path "$LOGS/iphone.xcresult" --output-path "$LOGS/attachments" >/dev/null 2>&1; then
-    SHOT="$(/usr/bin/python3 -c 'import json,sys
+    # attachment name prefix -> screenshot file. Landscape captures are turned upright below.
+    for pair in "two-pane-landscape:phone-landscape-two-pane-852x393.png" "swing-coach-landscape:swing-coach-landscape-852x393.png"; do
+      NAME="${pair%%:*}"; FILE="${pair#*:}"
+      SHOT="$(/usr/bin/python3 -c 'import json,sys
 for t in json.load(open(sys.argv[1])):
     for a in t["attachments"]:
-        if a["suggestedHumanReadableName"].startswith("two-pane-landscape"):
-            print(a["exportedFileName"]); sys.exit()' "$LOGS/attachments/manifest.json" 2>/dev/null)"
-    if [ -n "$SHOT" ]; then
-      DEST="$OUT/phone-landscape-two-pane-852x393.png"
-      cp "$LOGS/attachments/$SHOT" "$DEST"
-      # XCUIScreen captures the raw portrait framebuffer; turn it upright (landscape-left content).
-      W="$(sips -g pixelWidth "$DEST" | awk '/pixelWidth/ {print $2}')"; H="$(sips -g pixelHeight "$DEST" | awk '/pixelHeight/ {print $2}')"
-      if [ "$W" -lt "$H" ]; then sips -r 270 "$DEST" >/dev/null; fi
-      echo "saved $DEST"
-    fi
+        if a["suggestedHumanReadableName"].startswith(sys.argv[2]):
+            print(a["exportedFileName"]); sys.exit()' "$LOGS/attachments/manifest.json" "$NAME" 2>/dev/null)"
+      if [ -n "$SHOT" ]; then
+        DEST="$OUT/$FILE"
+        cp "$LOGS/attachments/$SHOT" "$DEST"
+        # XCUIScreen captures the raw portrait framebuffer; turn it upright (landscape-left content).
+        W="$(sips -g pixelWidth "$DEST" | awk '/pixelWidth/ {print $2}')"; H="$(sips -g pixelHeight "$DEST" | awk '/pixelHeight/ {print $2}')"
+        if [ "$W" -lt "$H" ]; then sips -r 270 "$DEST" >/dev/null; fi
+        echo "saved $DEST"
+      else
+        warn "no '$NAME' screenshot attachment in the iPhone test results"
+      fi
+    done
   fi
 fi
 
@@ -159,13 +165,14 @@ xcodebuild build -project "$PROJECT" -scheme "$SCHEME" -destination "generic/pla
   || fail "app build failed (see $LOGS/xcodebuild-build.log)"
 APP="$(find "$ROOT/DerivedData/Build/Products" -maxdepth 2 -name "$SCHEME.app" -path "*iphonesimulator*" | head -n 1)"
 
+# launch_fresh UDID [extra launch arguments...]  (for example --launch-swing-coach)
 launch_fresh() {
-  local udid="$1"
+  local udid="$1"; shift
   xcrun simctl boot "$udid" >/dev/null 2>&1 || true
   xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1 || true
   xcrun simctl terminate "$udid" "$BUNDLE_ID" >/dev/null 2>&1 || true
   [ -n "$APP" ] && xcrun simctl install "$udid" "$APP" >/dev/null 2>&1
-  xcrun simctl launch "$udid" "$BUNDLE_ID" --uitesting-reset >/dev/null 2>&1
+  xcrun simctl launch "$udid" "$BUNDLE_ID" --uitesting-reset "$@" >/dev/null 2>&1
   sleep 4
 }
 
@@ -179,7 +186,10 @@ shoot() {
 }
 
 say "7. Screenshots"
-if [ -n "$IPHONE_UDID" ]; then launch_fresh "$IPHONE_UDID"; shoot "$IPHONE_UDID" "phone-393x852.png"; fi
+if [ -n "$IPHONE_UDID" ]; then
+  launch_fresh "$IPHONE_UDID"; shoot "$IPHONE_UDID" "phone-393x852.png"
+  launch_fresh "$IPHONE_UDID" --launch-swing-coach; shoot "$IPHONE_UDID" "swing-coach-phone-393x852.png"
+fi
 if [ -n "$DUO_UDID" ]; then
   launch_fresh "$DUO_UDID"
   # The Duo simulator has two screens: "primary" is the outer 466 x 678 pt display (closed) and "primary-1" the
@@ -208,6 +218,8 @@ cat <<'EOF'
 
 Check each screenshot:
   phone-393x852.png, duo-closed-466x678.png: single pane, course selector and The Caddie | The 19th Hole switch.
+  swing-coach-phone-393x852.png: Swing Coach with sample label, keyframes, privacy badge; lighter Hole card | Swing Coach tabs.
+  swing-coach-landscape-852x393.png: Swing Coach in two panes (frame left, coach right).
   phone-landscape-two-pane-852x393.png, duo-open-951x669.png: two panes, blank gutter on the window center,
   nothing tappable or text within 40 pt either side of the center (x = 435..515 on the 951 pt Duo),
   nothing hidden under the trailing system rail.
