@@ -25,6 +25,15 @@ enum SwingTurnMath {
     static let windowRadius = 2
     /// A down-the-line reading counts as "the full width" at or above this share of the widest the line is seen.
     static let saturationShare = 0.98
+    /// Hips: the hip line is short and W comes from the clip's own Top or Finish reading, so a reading near the full
+    /// width cannot be told from a saturated one (a hip turn of 76° at Top is not a believable amateur number). From
+    /// this share of W (about 64°) up, the hip turn reads "about this much or more" and raises no over-turn fault.
+    static let hipSaturationShare = 0.9
+    /// The address baseline is a camera-off-axis angle; past this the camera is closer to face on (the view detector
+    /// calls seen/true width 0.8 and above face on), so it can never explain a larger baseline.
+    static let maxBaselineRatio = 0.8
+    /// Frames either side of Address read for the down-the-line baseline.
+    static let baselineRadius = 2
 
     struct PairSample {
         let dx: Double
@@ -72,24 +81,26 @@ enum SwingTurnMath {
     /// based estimate (`fallbackWidth`) was far too wide for what Apple Vision reports, so it only bounds W to
     /// 0.5...1.5 of itself (a clip with no usable finish), and it replaces the clip's W when the Address gap is
     /// already wide: a camera well off the target line never sees the full width at any point of the swing.
-    /// The turn is |asin(top / W) − asin(Address gap / W)| using the signed horizontal gap at Address, so a camera a
-    /// little off the target line does not shrink the turn.
+    /// The turn is |asin(top / W) − asin(Address gap / W)| using the signed horizontal gap at Address (median over five
+    /// frames, and never more than what a camera short of face on can explain), so a camera a little off the target
+    /// line does not shrink the turn.
     static func downTheLine(frames: [SwingPoseFrame], pair: (SwingJoint, SwingJoint), aspect: Double,
-                            keyframes k: SwingKeyframes, fallbackWidth: Double) -> Reading? {
+                            keyframes k: SwingKeyframes, fallbackWidth: Double,
+                            saturationShare: Double = SwingTurnMath.saturationShare) -> Reading? {
         let last = frames.count - 1
         let topSamples = samples(frames, pair, aspect: aspect, center: k.top, bounds: (k.address + 1)...max(k.address + 1, k.impact - 1))
         guard let topDx = median(topSamples.map(\.dx)), let topDy = median(topSamples.map(\.dy)) else { return nil }
         let topLength = (topDx * topDx + topDy * topDy).squareRoot()
         let topSign: Double = topDx >= 0 ? 1 : -1
         let finishLength = median(samples(frames, pair, aspect: aspect, center: k.finish, bounds: (k.impact + 1)...max(k.impact + 1, last)).map(\.length))
-        let baseDx = median(samples(frames, pair, aspect: aspect, center: k.address, radius: 1, bounds: 0...(k.top - 1)).map(\.dx)) ?? 0
+        let baseDx = median(samples(frames, pair, aspect: aspect, center: k.address, radius: baselineRadius, bounds: 0...(k.top - 1)).map(\.dx)) ?? 0
         var width = min(1.5 * fallbackWidth, max(0.5 * fallbackWidth, max(topLength, finishLength ?? 0)))
         let offAxis = abs(baseDx) / width > offAxisShare
         if offAxis { width = max(width, fallbackWidth) }
         guard width > 0 else { return nil }
         let topRatio = topSign * topLength / width
         let topAngle = asin(min(1, max(-1, topRatio))) * degrees
-        let baseAngle = offAxis ? asin(min(1, max(-1, baseDx / width))) * degrees : 0
+        let baseAngle = offAxis ? asin(min(maxBaselineRatio, max(-maxBaselineRatio, baseDx / width))) * degrees : 0
         return Reading(degrees: abs(topAngle - baseAngle), isLowerBound: abs(topRatio) >= saturationShare)
     }
 

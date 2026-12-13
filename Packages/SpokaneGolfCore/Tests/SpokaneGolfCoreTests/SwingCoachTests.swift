@@ -112,10 +112,21 @@ final class SwingCoachTests: XCTestCase {
 
     func testOverRotatedHipsAreFlagged() throws {
         var settings = SampleSwingSequence.Settings.clean
-        settings.hipTurnAtTop = 70
+        settings.hipTurnAtTop = 62
         let report = try SwingBiomechanicsAnalyzer.analyze(SampleSwingSequence.capture(settings: settings))
         XCTAssertEqual(report.metric(.hipTurnAtTop)?.status, .above)
         XCTAssertNotNil(report.finding(.overRotatedHips))
+    }
+
+    /// Past about 64° the hip line is as wide as the clip itself ever shows it, so the number is uncertain: it reads as
+    /// "or more" and raises no over-rotation fault (no confidently wrong red number).
+    func testSaturatedHipTurnIsALowerBoundAndRaisesNoFault() throws {
+        var settings = SampleSwingSequence.Settings.clean
+        settings.hipTurnAtTop = 70
+        let report = try SwingBiomechanicsAnalyzer.analyze(SampleSwingSequence.capture(settings: settings))
+        XCTAssertEqual(report.metric(.hipTurnAtTop)?.isLowerBound, true)
+        XCTAssertNil(report.finding(.overRotatedHips))
+        XCTAssertTrue(report.notes.contains { $0.contains("hip turn reads") })
     }
 
     func testTempoAndHeadStability() throws {

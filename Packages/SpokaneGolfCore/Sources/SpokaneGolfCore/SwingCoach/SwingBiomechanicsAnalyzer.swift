@@ -113,10 +113,12 @@ public enum SwingBiomechanicsAnalyzer {
             notes.append("You chose \(cameraView.title.lowercased()), but this clip looks like \(detectedView.title.lowercased()), so the numbers may be off.")
         }
 
-        func turn(_ pair: (SwingJoint, SwingJoint), fallbackWidth: Double) -> SwingTurnMath.Reading? {
+        func turn(_ pair: (SwingJoint, SwingJoint), fallbackWidth: Double,
+                  saturationShare: Double = SwingTurnMath.saturationShare) -> SwingTurnMath.Reading? {
             switch cameraView {
             case .downTheLine:
-                return SwingTurnMath.downTheLine(frames: frames, pair: pair, aspect: aspect, keyframes: keyframes, fallbackWidth: fallbackWidth)
+                return SwingTurnMath.downTheLine(frames: frames, pair: pair, aspect: aspect, keyframes: keyframes, fallbackWidth: fallbackWidth,
+                                                 saturationShare: saturationShare)
             case .faceOn:
                 return SwingTurnMath.faceOn(frames: frames, pair: pair, aspect: aspect, keyframes: keyframes)
             }
@@ -158,18 +160,22 @@ public enum SwingBiomechanicsAnalyzer {
         case .faceOn:
             notes.append("Hip turn is not measured face on, because the camera barely sees the hips narrow. Film down the line to measure it.")
         case .downTheLine:
-            if let reading = turn(hipPair, fallbackWidth: trueHipWidth) {
+            if let reading = turn(hipPair, fallbackWidth: trueHipWidth, saturationShare: SwingTurnMath.hipSaturationShare) {
                 let value = reading.degrees
                 hipTurn = value
-                let metric = SwingMetric(kind: .hipTurnAtTop, value: value, unit: .degrees, phase: .top, reference: .hipTurn)
+                let metric = SwingMetric(kind: .hipTurnAtTop, value: value, unit: .degrees, phase: .top, reference: .hipTurn,
+                                         isLowerBound: reading.isLowerBound)
                 metrics.append(metric)
-                if value < TourReferenceRange.hipTurn.lower {
+                if reading.isLowerBound {
+                    notes.append("The hip line is as wide as this view can show it, so hip turn reads \"about \(Int(value.rounded()))° or more\" and is not judged against the tour range.")
+                }
+                if value < TourReferenceRange.hipTurn.lower, !reading.isLowerBound {
                     findings.append(SwingFinding(
                         fault: .shortHipTurn, title: "Short hip turn",
                         detail: "Your hips turn about \(metric.formattedValue) at the top. Tour players turn \(metric.formattedReference).",
                         severity: min(15, Int((TourReferenceRange.hipTurn.lower - value).rounded())),
                         phase: .top, overlays: [.skeleton, .turnAngles], drill: .drill(.turnInABarrel)))
-                } else if value > TourReferenceRange.hipTurn.upper {
+                } else if value > TourReferenceRange.hipTurn.upper, !reading.isLowerBound {
                     findings.append(SwingFinding(
                         fault: .overRotatedHips, title: "Hips over-turning",
                         detail: "Your hips turn about \(metric.formattedValue) at the top, past the tour \(metric.formattedReference). That makes it hard to lead the downswing with them.",
