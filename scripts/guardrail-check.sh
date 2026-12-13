@@ -72,6 +72,8 @@ check_scoped "Speech only in App/.../Voice"               'import[[:space:]]+Spe
 check_scoped "AVAudio and speech synthesis only in App/.../Voice" 'import[[:space:]]+AVFAudio|AVAudio|AVSpeechSynthesizer'
 # AVFoundation also reads video frames for Swing Coach (no audio), so that one folder may import it as well.
 check_scoped "AVFoundation only in App/.../Voice or SwingCoach" 'import[[:space:]]+AVFoundation' 'SwingCoach'
+# Photos and AVKit replay the golfer's own clip from the library by its saved identifier (Swing Coach only, no network).
+check_scoped "Photos and AVKit only in SwingCoach"       'import[[:space:]]+(Photos|AVKit)\b' 'SwingCoach'
 check_scoped "AppIntents only in App/.../Intents"         'import[[:space:]]+AppIntents|AppShortcutsProvider|AppIntent\b'
 # Phase 0 shared API (Dale-approved 2026-12-13): the iOS sync client may use URLSession and URLRequest, but only inside
 # App/Spokane19thHoleCaddie/Sync/. Everywhere else, including SpokaneGolfCore, they still fail. Web sockets, web views,
@@ -87,16 +89,16 @@ else
   echo "ok:   URLSession and URLRequest only in App/.../Sync"
 fi
 check_app  "no other network APIs in app code (Sync included)" 'import[[:space:]]+Network\b|WKWebView|import[[:space:]]+WebKit|openURL|(^|[^A-Za-z_])Link\(|NWConnection|URLSessionWebSocketTask|UIApplication\.shared\.open|NSURLConnection|CFNetwork'
-# Data(contentsOf:) can fetch a remote URL, so app code may use it only in the two core stores that read a local file URL
+# Data(contentsOf:) can fetch a remote URL, so app code may use it only in the core stores that read a local file URL
 # (ProfileStore and ShotJournal) and in unit tests that read a temporary file. Any other use fails.
 data_hits="$(grep -rInE "${CODE_INCLUDES[@]}" -e 'Data\(contentsOf' "${APP_PATHS[@]}" 2>/dev/null \
-  | grep -vE '^Packages/SpokaneGolfCore/Sources/SpokaneGolfCore/(Profile/ProfileStore|Journal/ShotJournal)\.swift:|^App/Spokane19thHoleCaddieTests/')"
+  | grep -vE '^Packages/SpokaneGolfCore/Sources/SpokaneGolfCore/(Profile/ProfileStore|Journal/ShotJournal|SwingCoach/SwingHistory)\.swift:|^App/Spokane19thHoleCaddieTests/')"
 if [ -n "$data_hits" ]; then
-  echo "FAIL: Data(contentsOf:) only on local file URLs in ProfileStore and ShotJournal"
+  echo "FAIL: Data(contentsOf:) only on local file URLs in ProfileStore, ShotJournal and SwingHistory"
   echo "$data_hits" | sed 's/^/  /'
   failures=$((failures + 1))
 else
-  echo "ok:   Data(contentsOf:) only on local file URLs in ProfileStore and ShotJournal"
+  echo "ok:   Data(contentsOf:) only on local file URLs in ProfileStore, ShotJournal and SwingHistory"
 fi
 # SQL and docs may say "no SQLite"; only real use (a .sqlite file, sqlite3 calls, import SQLite) fails.
 check_code "no SQLite"                            'import[[:space:]]+SQLite|sqlite3|\.sqlite\b|SQLite\.swift'

@@ -9,6 +9,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "SpokaneGolfCore"),
-        .testTarget(name: "SpokaneGolfCoreTests", dependencies: ["SpokaneGolfCore"]),
+        // Fixtures/ holds real-clip pose captures (JSON) that the tests read by file path, not as bundle resources.
+        .testTarget(name: "SpokaneGolfCoreTests", dependencies: ["SpokaneGolfCore"], exclude: ["Fixtures"]),
     ]
 )

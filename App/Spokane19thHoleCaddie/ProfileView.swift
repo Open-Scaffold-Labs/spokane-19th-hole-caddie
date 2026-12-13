@@ -16,6 +16,7 @@ struct ProfileView: View {
                 competitionCard
                 voiceCard
                 intentsCard
+                feedbackCard
                 setupCard
                 creditsCard
                 Text("Version \(Self.versionLabel). Your profile, shot log and rounds stay on this phone.")
@@ -194,6 +195,30 @@ struct ProfileView: View {
         }
     }
 
+    // MARK: Tee times and feedback
+
+    private var feedbackCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            CardTitle(text: "Tee times and feedback")
+            Text("Your saved tee times and what you tell us about booking, check-in and pace stay on this phone. Nothing is sent anywhere.")
+                .font(YardageBook.caption)
+                .foregroundStyle(YardageBook.quietInk)
+            Button("Tell us how booking went") {
+                session.inlineFlow = .bookingAttempt
+                session.selectedTab = .home
+            }
+            .buttonStyle(.yardage(.secondary, fillsWidth: true))
+            .accessibilityIdentifier("profile.bookingFeedback")
+            Button("Save your tee time") {
+                session.inlineFlow = .teeTimeEditor(id: nil)
+                session.selectedTab = .home
+            }
+            .buttonStyle(.yardage(.secondary, fillsWidth: true))
+            .accessibilityIdentifier("profile.saveTeeTime")
+        }
+        .sheetCard()
+    }
+
     // MARK: Setup
 
     private var setupCard: some View {
@@ -203,7 +228,7 @@ struct ProfileView: View {
                 .buttonStyle(.yardage(.secondary, fillsWidth: true))
                 .accessibilityIdentifier("profile.rerunOnboarding")
             if isConfirmingErase {
-                Text("This clears your profile, shot log and rounds from this phone. It cannot be undone.")
+                Text("This clears your profile, shot log, rounds and saved swings from this phone. It cannot be undone.")
                     .font(YardageBook.caption)
                     .foregroundStyle(YardageBook.now)
                 HStack(spacing: 8) {

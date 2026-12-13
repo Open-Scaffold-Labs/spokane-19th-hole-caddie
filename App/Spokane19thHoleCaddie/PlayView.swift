@@ -49,6 +49,7 @@ struct PlayView: View {
                 .sheetCard()
                 VoiceCaddieBar()
                 CaddieHoleCardContent(showsHeader: false)
+                PlayGuidanceCards()
             }
             .padding(16)
         }
