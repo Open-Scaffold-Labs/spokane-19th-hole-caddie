@@ -39,6 +39,25 @@ data class PendingScorePost(
     fun isBoundTo(serverUrl: String): Boolean = this.serverUrl == serverUrl
 }
 
+/**
+ * A score the server accepted, kept in the outbox file until the saved outing view provably holds it. The server cannot
+ * delete a score, so until then the phone must refuse to clear it. Written in the same save that removes the queued entry,
+ * so a crash can never leave neither. Absent in files from older versions, which read as no records.
+ */
+@Serializable
+data class DeliveredScore(
+    val outingCode: String,
+    val hole: Int,
+    val strokes: Int,
+    val golferId: String? = null,
+    val authorGolferId: String,
+    val tenantId: String,
+    val serverUrl: String,
+) {
+    /** The golfer whose scorecard holds this score on the server. */
+    val scoreOwner: String get() = golferId ?: authorGolferId
+}
+
 class ScoreOutboxException(message: String) : IllegalArgumentException(message)
 
 /**
@@ -46,7 +65,16 @@ class ScoreOutboxException(message: String) : IllegalArgumentException(message)
  * older one still waiting, so the queue never replays a stale number. Holds at most [CAPACITY] scores.
  */
 @Serializable
-class ScoreOutbox(private val items: MutableList<PendingScorePost> = mutableListOf()) {
+class ScoreOutbox(
+    private val items: MutableList<PendingScorePost> = mutableListOf(),
+    private val delivered: MutableList<DeliveredScore> = mutableListOf(),
+) {
+    /** A copy that can be changed and thrown away, for rolling back a save that failed. */
+    fun snapshot(): ScoreOutbox = ScoreOutbox(items.toMutableList(), delivered.toMutableList())
+
+    /** Accepted scores not yet seen in a saved outing view. */
+    val deliveredScores: List<DeliveredScore> get() = delivered.toList()
+
     val pending: List<PendingScorePost> get() = items.toList()
     val count: Int get() = items.size
     val isEmpty: Boolean get() = items.isEmpty()
@@ -70,7 +98,10 @@ class ScoreOutbox(private val items: MutableList<PendingScorePost> = mutableList
         // A newer number for a hole whose older number may be on the server inherits that doubt: clearing it would still
         // leave the older number there.
         val replaced = items.filter { it.outingCode == code && it.hole == hole && it.golferId == golferId && it.isAuthoredBy(authorGolferId, tenantId) && it.isBoundTo(serverUrl) }
-        val post = PendingScorePost(code, hole, strokes, golferId, authorGolferId, tenantId, nowMillis, serverUrl, possiblySent = replaced.any { it.maybeOnServer })
+        // Likewise for a number the server already accepted: the newer queued one carries that doubt from here on.
+        val acceptedBefore = isDelivered(code, hole, golferId, authorGolferId, tenantId, serverUrl)
+        val post = PendingScorePost(code, hole, strokes, golferId, authorGolferId, tenantId, nowMillis, serverUrl, possiblySent = acceptedBefore || replaced.any { it.maybeOnServer })
+        delivered.removeAll { it.matches(code, hole, golferId, authorGolferId, tenantId, serverUrl) }
         items.removeAll { it.outingCode == code && it.hole == hole && it.golferId == golferId && it.isAuthoredBy(authorGolferId, tenantId) && it.isBoundTo(serverUrl) }
         if (items.size >= CAPACITY) throw ScoreOutboxException("Too many scores are waiting to send. Connect to the internet to send them.")
         items += post
@@ -91,6 +122,7 @@ class ScoreOutbox(private val items: MutableList<PendingScorePost> = mutableList
     fun discard(golferId: String, tenantId: String, serverUrl: String): Int {
         val before = items.size
         items.removeAll { it.isAuthoredBy(golferId, tenantId) && it.isBoundTo(serverUrl) }
+        delivered.removeAll { it.authorGolferId == golferId && it.tenantId == tenantId && it.serverUrl == serverUrl }
         return before - items.size
     }
 
@@ -108,6 +140,40 @@ class ScoreOutbox(private val items: MutableList<PendingScorePost> = mutableList
         return items.any {
             it.outingCode == code && it.hole == hole && it.golferId == golferId && it.isAuthoredBy(authorGolferId, tenantId) && it.isBoundTo(serverUrl) && it.maybeOnServer
         }
+    }
+
+    private fun DeliveredScore.matches(code: String, hole: Int, golferId: String?, author: String, tenant: String, server: String) =
+        outingCode == code && this.hole == hole && this.golferId == golferId && authorGolferId == author && tenantId == tenant && serverUrl == server
+
+    /** True when the server accepted a score for this hole and no saved outing view has shown it yet. */
+    fun isDelivered(outingCode: String, hole: Int, golferId: String?, authorGolferId: String, tenantId: String, serverUrl: String): Boolean {
+        val code = OutingCode.normalizeForServer(outingCode) ?: return false
+        return delivered.any { it.matches(code, hole, golferId, authorGolferId, tenantId, serverUrl) }
+    }
+
+    /**
+     * The server accepted this queued score: removes it and records the delivery in one step, so one save holds both. When
+     * a newer score for the hole is already queued it carries the doubt, so no record is added.
+     */
+    fun markDelivered(post: PendingScorePost) {
+        items.remove(post)
+        val server = post.serverUrl ?: return
+        if (items.any { it.outingCode == post.outingCode && it.hole == post.hole && it.golferId == post.golferId && it.isAuthoredBy(post.authorGolferId, post.tenantId) && it.isBoundTo(server) }) return
+        delivered.removeAll { it.matches(post.outingCode, post.hole, post.golferId, post.authorGolferId, post.tenantId, server) }
+        delivered += DeliveredScore(post.outingCode, post.hole, post.strokes, post.golferId, post.authorGolferId, post.tenantId, server)
+        while (delivered.size > CAPACITY) delivered.removeAt(0)
+    }
+
+    /**
+     * Forgets the delivery records that [view]'s scores prove (same outing, golfer, hole and strokes). Once a saved view
+     * shows the score, the view itself keeps the card from clearing it. Returns how many were forgotten.
+     */
+    fun settleDelivered(serverUrl: String, outingCode: String, scores: List<OutingScore>): Int {
+        val before = delivered.size
+        delivered.removeAll { d ->
+            d.serverUrl == serverUrl && d.outingCode == outingCode && scores.any { it.golferId == d.scoreOwner && it.hole == d.hole && it.strokes == d.strokes }
+        }
+        return before - delivered.size
     }
 
     /** Swaps one exact entry for another, keeping its place in the queue. False when it is no longer queued. */
@@ -140,8 +206,8 @@ interface OutboxStore {
 }
 
 class InMemoryOutboxStore(private var outbox: ScoreOutbox = ScoreOutbox()) : OutboxStore {
-    @Synchronized override fun load(): ScoreOutbox = ScoreOutbox(outbox.pending.toMutableList())
-    @Synchronized override fun save(outbox: ScoreOutbox) { this.outbox = ScoreOutbox(outbox.pending.toMutableList()) }
+    @Synchronized override fun load(): ScoreOutbox = outbox.snapshot()
+    @Synchronized override fun save(outbox: ScoreOutbox) { this.outbox = outbox.snapshot() }
 }
 
 /**

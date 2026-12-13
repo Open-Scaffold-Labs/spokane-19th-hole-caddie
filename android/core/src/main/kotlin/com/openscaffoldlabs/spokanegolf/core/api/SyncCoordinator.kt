@@ -74,8 +74,6 @@ class SyncCoordinator(
      */
     private class Shared(store: OutboxStore) {
         val lock = Any()
-        /** Scores the server accepted. It cannot delete them, so they can no longer be cancelled. */
-        val delivered = mutableSetOf<ScoreKey>()
         /** Scores whose request is on the wire right now. After it ends, the saved possibly-sent flag on the queued score takes over. */
         val inFlight = mutableSetOf<ScoreKey>()
         var outbox: ScoreOutbox = store.load()
@@ -83,7 +81,6 @@ class SyncCoordinator(
 
     private val shared: Shared = synchronized(registry) { registry.getOrPut(store) { Shared(store) } }
     private val lock get() = shared.lock
-    private val delivered get() = shared.delivered
     private val inFlight get() = shared.inFlight
     private var outbox: ScoreOutbox
         get() = shared.outbox
@@ -123,13 +120,13 @@ class SyncCoordinator(
         val session = client.currentSession() ?: return false
         val server = client.baseUrl ?: return false
         synchronized(lock) {
-            val before = outbox.pending
+            val before = outbox.snapshot()
             try {
                 outbox.enqueue(outingCode, hole, strokes, golferId, session.golferId, session.tenantId, clock(), server)
                 store.save(outbox)
             } catch (e: Exception) {
                 // Not stored, so not queued: the in-memory queue always matches what is on disk.
-                outbox = ScoreOutbox(before.toMutableList())
+                outbox = before
                 throw e
             }
         }
@@ -148,14 +145,15 @@ class SyncCoordinator(
         val code = com.openscaffoldlabs.spokanegolf.core.OutingCode.normalizeForServer(outingCode) ?: return CancelResult.NOTHING_WAITING
         synchronized(lock) {
             val key = ScoreKey(code, hole, golferId, session.golferId, session.tenantId, server)
-            if (key in delivered || key in inFlight) return CancelResult.ALREADY_SENT
+            // Accepted scores are recorded in the saved queue itself, so this holds across a restart.
+            if (key in inFlight || outbox.isDelivered(outingCode, hole, golferId, session.golferId, session.tenantId, server)) return CancelResult.ALREADY_SENT
             if (outbox.isPossiblySent(outingCode, hole, golferId, session.golferId, session.tenantId, server)) return CancelResult.ALREADY_SENT
-            val before = outbox.pending
+            val before = outbox.snapshot()
             if (!outbox.cancel(outingCode, hole, golferId, session.golferId, session.tenantId, server)) return CancelResult.NOTHING_WAITING
             try {
                 store.save(outbox)
             } catch (e: Exception) {
-                outbox = ScoreOutbox(before.toMutableList())
+                outbox = before
                 throw e
             }
             return CancelResult.CANCELLED
@@ -210,12 +208,12 @@ class SyncCoordinator(
                     if (post !in outbox.pending) return@synchronized null
                     val flagged = if (post.possiblySent == true) post else post.copy(possiblySent = true)
                     if (flagged !== post) {
-                        val before = outbox.pending
+                        val before = outbox.snapshot()
                         outbox.replace(post, flagged)
                         try {
                             store.save(outbox)
                         } catch (e: Exception) {
-                            outbox = ScoreOutbox(before.toMutableList())
+                            outbox = before
                             claimError = true
                             return@synchronized null
                         }
@@ -231,8 +229,8 @@ class SyncCoordinator(
                 try {
                     latest = client.putScore(code, ScoreRequest(post.hole, post.strokes, post.golferId), using = session)
                     sent += 1
-                    synchronized(lock) { inFlight -= post.key(server); delivered += post.key(server) }
-                    finish(claimed)
+                    synchronized(lock) { inFlight -= post.key(server) }
+                    finishDelivered(claimed)
                     failures = 0
                     nextAttemptAtMillis = 0
                 } catch (e: ApiException) {
@@ -291,12 +289,37 @@ class SyncCoordinator(
     /** Puts a score back to how it was before its claim (never sent). If that cannot be saved the doubt stays, which is safe. */
     private fun settleBack(claimed: PendingScorePost, original: PendingScorePost) {
         synchronized(lock) {
-            val before = outbox.pending
+            val before = outbox.snapshot()
             if (!outbox.replace(claimed, original)) return
             try {
                 store.save(outbox)
             } catch (e: Exception) {
-                outbox = ScoreOutbox(before.toMutableList())
+                outbox = before
+            }
+        }
+    }
+
+    /** Dequeues an accepted score and records its delivery in one save, so a crash never leaves the score in neither place. */
+    private fun finishDelivered(post: PendingScorePost) {
+        synchronized(lock) {
+            outbox.markDelivered(post)
+            runCatching { store.save(outbox) }
+        }
+    }
+
+    /**
+     * Call after an outing view has been saved on the phone: delivery records that view proves are forgotten. Call it
+     * again at startup with the saved view, in case the app died between saving the view and this.
+     */
+    fun settleDelivered(view: OutingView) {
+        val server = serverUrl() ?: return
+        synchronized(lock) {
+            val before = outbox.snapshot()
+            if (outbox.settleDelivered(server, view.outing.code, view.scores) == 0) return
+            try {
+                store.save(outbox)
+            } catch (e: Exception) {
+                outbox = before // the records stay, which only keeps clears refused
             }
         }
     }

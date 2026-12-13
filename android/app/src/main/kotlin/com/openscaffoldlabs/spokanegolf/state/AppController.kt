@@ -120,6 +120,8 @@ class AppController(private val deps: AppDependencies) {
         )
         rebuildClient()
         sync?.storageProblem?.let { notice(it) }
+        // The app may have died after saving a view and before forgetting the deliveries it proves.
+        _state.value.shared?.view?.let { sync?.settleDelivered(it) }
     }
 
     private fun RoundState.sanitized(): RoundState {
@@ -494,6 +496,8 @@ class AppController(private val deps: AppDependencies) {
     private fun saveShared(value: SharedOutingState?) {
         deps.shared.save(value)
         _state.update { it.copy(shared = value) }
+        // Only after the view is saved: until then the outbox keeps the record that stops a clear of a delivered score.
+        value?.view?.let { sync?.settleDelivered(it) }
     }
 
     // ---- Phone-only scorecard --------------------------------------------------------------------------------------

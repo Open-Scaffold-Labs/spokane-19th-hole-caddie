@@ -113,4 +113,31 @@ class CrashSafetyTest {
         assertEquals(4, c.state.value.round.scores[7])
         assertEquals(0, h.outbox.load().count)
     }
+
+    // ---- (d) ---------------------------------------------------------------------------------------------------------
+
+    @Test fun d_aCrashBetweenDequeueAndSavingTheViewStillRefusesToClearTheScoreAfterReload() {
+        val h = harness()
+        val file = java.io.File.createTempFile("outbox", ".json").apply { deleteOnExit() }
+        val first = controller(h, h.roundStore, com.openscaffoldlabs.spokanegolf.core.api.FileOutboxStore(file))
+        assertTrue(first.signIn("dale@example.org", "correct horse battery"))
+        first.joinSharedOuting("K7M2PQ")
+        h.server.requests.clear()
+
+        // The send succeeds (the outbox file is saved), then the process dies before the returned view is stored.
+        h.sharedStore.beforeSave = { throw IllegalStateException("process died") }
+        first.setOwnScore(7, 4)
+        first.flushPending()
+        h.sharedStore.beforeSave = null
+        assertEquals(1, scorePuts(h).size)
+        assertTrue(h.outbox.load().isEmpty) // nothing was ever put in the in-memory store; the file is what survives
+
+        // Restart on what is on disk: the saved view still lacks hole 7 and the queue is empty.
+        val second = controller(h, h.roundStore, com.openscaffoldlabs.spokanegolf.core.api.FileOutboxStore(file))
+        assertEquals(0, second.state.value.pendingScores)
+        assertTrue(second.state.value.shared!!.view!!.scores.none { it.hole == 7 && it.golferId == me })
+        second.setOwnScore(7, null)
+        assertEquals(4, second.state.value.round.scores[7]) // refused: the server holds it
+        assertEquals(AppController.SHARED_SCORE_STAYS_MESSAGE, second.state.value.notice)
+    }
 }
