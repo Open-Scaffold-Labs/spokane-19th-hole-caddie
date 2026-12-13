@@ -9,8 +9,8 @@ settings:
     DEVELOPMENT_TEAM: 8P96A2SK8X
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY: "1"
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "2"
 packages:
   SpokaneGolfCore:
     path: Packages/SpokaneGolfCore
