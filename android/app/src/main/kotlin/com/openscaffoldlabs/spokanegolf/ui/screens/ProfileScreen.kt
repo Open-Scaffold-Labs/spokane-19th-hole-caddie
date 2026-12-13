@@ -5,11 +5,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
@@ -60,9 +63,21 @@ fun ProfileScreen(viewModel: AppViewModel, state: AppState) {
     )
 }
 
-/** A half-typed password lives in saved instance state, so rotation or a fold change does not wipe it. It is never written to disk by the app. */
+/**
+ * Holds a half-typed password in memory only. It lives in a [ViewModel], so rotation and fold changes keep it, and it is
+ * deliberately lost when the process dies. It is never put in a saved-instance-state Bundle (which the system may write
+ * to disk) or in any file.
+ */
+internal class PasswordDraft : ViewModel() {
+    val text: MutableState<String> = mutableStateOf("")
+
+    override fun onCleared() {
+        text.value = ""
+    }
+}
+
 @Composable
-internal fun rememberDraftPassword() = rememberSaveable { mutableStateOf("") }
+internal fun rememberDraftPassword(): MutableState<String> = viewModel<PasswordDraft>().text
 
 @Composable
 private fun AccountCard(viewModel: AppViewModel, state: AppState) {
