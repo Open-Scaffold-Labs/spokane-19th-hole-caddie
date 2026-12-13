@@ -27,7 +27,8 @@ check_code() {
   fi
 }
 
-check_code "no UIScreen.main"                     'UIScreen\.main'
+# XCUIScreen.main (the UI-test screenshot API) is allowed; app code must never size from UIScreen.main.
+check_code "no UIScreen.main"                     '(^|[^A-Za-z_])UIScreen\.main'
 check_code "no CoreLocation / CLLocation"         'CoreLocation|CLLocation'
 check_code "no URLSession"                        'URLSession'
 check_code "no SQLite"                            'SQLite|sqlite3'
