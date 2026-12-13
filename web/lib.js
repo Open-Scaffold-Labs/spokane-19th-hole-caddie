@@ -186,10 +186,13 @@ export function draftsFromGames(games) {
 /**
  * The PUT /games body from the form, or a plain message for the first stake that is not a valid amount.
  * A blank stake is $0.
+ * When [baseVersion] (the view's gamesVersion the draft is based on) is given it is sent along, so the server can refuse the
+ * save if someone else changed the games since.
  * @param {Record<string, GameDraft>} drafts
- * @returns {{ ok: true, body: { games: object[] } } | { ok: false, message: string, kind: string }}
+ * @param {string} [baseVersion]
+ * @returns {{ ok: true, body: { games: object[], baseVersion?: string } } | { ok: false, message: string, kind: string }}
  */
-export function gamesRequest(drafts) {
+export function gamesRequest(drafts, baseVersion) {
   const games = [];
   for (const g of GAMES) {
     const d = drafts[g.kind];
@@ -207,7 +210,7 @@ export function gamesRequest(drafts) {
     if (g.kind === "nassau") entry.nassauAutoPress = d.nassauAutoPress;
     games.push(entry);
   }
-  return { ok: true, body: { games } };
+  return { ok: true, body: typeof baseVersion === "string" && baseVersion !== "" ? { games, baseVersion } : { games } };
 }
 
 // ---- someone else changed the stakes -------------------------------------------------------------------------------
@@ -275,6 +278,20 @@ export function reconcileGameDrafts(base, drafts, server) {
     }
   }
   return { drafts: nextDrafts, base: nextBase, conflicts };
+}
+
+/**
+ * The server refused a save (409 games_changed) because the games changed after the draft's base. Compares the draft with
+ * the games the refusal carried, exactly as a poll would, so the golfer sees the same "Someone changed the stakes" choice.
+ * Whatever the outcome, the base now holds what the server has, so the next save is based on it only once no conflict is
+ * left. [version] is the version to send with that next save.
+ * @param {Record<string, GameDraft>} base @param {Record<string, GameDraft>} drafts
+ * @param {{ gameKind: string, stakeCents: number, enabled: boolean, skinsCarryover: boolean, nassauAutoPress: boolean }[]} games
+ * @param {string | undefined} version
+ */
+export function reconcileRefusedSave(base, drafts, games, version) {
+  const r = reconcileGameDrafts(base, drafts, draftsFromGames(games));
+  return { ...r, version: r.conflicts.length ? undefined : version };
 }
 
 /**

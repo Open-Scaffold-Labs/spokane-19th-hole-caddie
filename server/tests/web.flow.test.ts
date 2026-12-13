@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { CITY_TENANT, INTEGRATION_SKIPPED, startCluster, type TestCluster } from "./helpers/postgres.ts";
 import { call, startApi, type RunningApi } from "./helpers/http.ts";
-import { draftsFromGames, formatCents, gamesRequest, nameMap, normalizeOutingCode, parseDollarsToCents, transferSentences } from "../../web/lib.js";
+import { draftsFromGames, formatCents, gamesRequest, nameMap, normalizeOutingCode, parseDollarsToCents, reconcileRefusedSave, resolveGameConflicts, transferSentences } from "../../web/lib.js";
 
 // The exact API sequence the web client performs for two golfers, using the client's own helpers to build the requests
 // and read the answers, against a live Postgres 17 with RLS.
@@ -116,6 +116,50 @@ describe("web client flow for two golfers (live Postgres)", { skip }, () => {
     // Sign out revokes the token the page stored.
     assert.equal((await call(api, "POST", "/api/v1/auth/logout", { token: benToken })).status, 200);
     assert.equal((await call(api, "GET", `/api/v1/outings/${code}`, { token: benToken })).status, 401);
+  });
+
+  it("a save made on stale games is refused with a 409 and the client shows the stakes choice from its payload (T5)", async () => {
+    const stamp = Date.now();
+    const reg = async (name: string) => (await call(api, "POST", "/api/v1/auth/register", { body: { name, email: `${name.toLowerCase()}t5${stamp}@example.org`, password: "a long enough password" } })).body.data.token as string;
+    const anaToken = await reg("Ana");
+    const benToken = await reg("Ben");
+    const code = (await call(api, "POST", "/api/v1/outings", { token: anaToken, body: { courseSlug: "indian-canyon" } })).body.outingCode as string;
+    await call(api, "POST", `/api/v1/outings/${code}/join`, { token: benToken });
+    const first = (await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: anaToken, body: { games: [{ gameKind: "skins", stakeCents: 500 }] } })).body.data;
+
+    // Ben's page loads the view and he starts editing the Skins stake to $7.
+    const view = (await call(api, "GET", `/api/v1/outings/${code}`, { token: benToken })).body.data;
+    const base = draftsFromGames(view.games);
+    const drafts = draftsFromGames(view.games);
+    drafts.skins.stake = "7";
+    assert.equal(view.gamesVersion, first.gamesVersion);
+
+    // Ana saves $10 after Ben's last poll, before Ben presses save.
+    assert.equal((await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: anaToken, body: { games: [{ gameKind: "skins", stakeCents: 1000 }] } })).status, 200);
+
+    const req = gamesRequest(drafts, view.gamesVersion);
+    assert.ok(req.ok);
+    if (!req.ok) return;
+    const refused = await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: benToken, body: req.body });
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.error.code, "games_changed");
+    const after = (await call(api, "GET", `/api/v1/outings/${code}`, { token: benToken })).body.data;
+    assert.equal(after.games.find((g: any) => g.gameKind === "skins").stakeCents, 1000, "Ben's stale save wrote nothing");
+
+    // The page turns the 409 payload into the "Someone changed the stakes" choice.
+    const r = reconcileRefusedSave(base, drafts, refused.body.error.games, refused.body.error.gamesVersion);
+    assert.equal(r.conflicts.length, 1);
+    assert.match(r.conflicts[0].sentence, /Skins, stake: you have \$7, now \$10/);
+    assert.equal(r.version, undefined);
+
+    // Ben chooses to keep his edit; the save is now based on what he saw and goes through.
+    const chosen = resolveGameConflicts(r.base, r.drafts, draftsFromGames(refused.body.error.games), "mine");
+    const again = gamesRequest(chosen.drafts, refused.body.error.gamesVersion);
+    assert.ok(again.ok);
+    if (!again.ok) return;
+    const saved = await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: benToken, body: again.body });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.body.data.games.find((g: any) => g.gameKind === "skins").stakeCents, 700);
   });
 
   it("a signed-out golfer opening a join link is turned away with a plain message, and a bad code looks the same as a missing one", async () => {

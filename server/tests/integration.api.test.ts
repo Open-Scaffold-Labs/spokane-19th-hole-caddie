@@ -383,6 +383,57 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
       assert.equal(await put([]), 400);
     });
 
+    describe("a games save names the settings it was based on (T5)", () => {
+      const putGames = (token: string, games: unknown[], baseVersion?: unknown) =>
+        call(api, "PUT", `/api/v1/outings/${code}/games`, { token, body: { games, ...(baseVersion === undefined ? {} : { baseVersion }) } });
+      const skins = (stakeCents: number) => ({ gameKind: "skins", stakeCents });
+
+      it("the view carries a version that changes exactly when a game setting changes", async () => {
+        const a = await putGames(ben.token, [skins(111)]);
+        const again = await putGames(ben.token, [skins(111)]);
+        assert.equal(typeof a.body.data.gamesVersion, "string");
+        assert.equal(again.body.data.gamesVersion, a.body.data.gamesVersion);
+        const b = await putGames(ben.token, [skins(222)]);
+        assert.notEqual(b.body.data.gamesVersion, a.body.data.gamesVersion);
+        const read = await call(api, "GET", `/api/v1/outings/${code}`, { token: ana.token });
+        assert.equal(read.body.data.gamesVersion, b.body.data.gamesVersion);
+      });
+
+      it("a save based on the current version succeeds; one based on a stale version is refused with the current games and saves nothing", async () => {
+        const seen = (await putGames(ben.token, [skins(300)])).body.data.gamesVersion as string;
+        // Ana saves after Ben's view was read.
+        const anas = await putGames(ana.token, [skins(400)], seen);
+        assert.equal(anas.status, 200);
+        const stale = await putGames(ben.token, [skins(999)], seen);
+        assert.equal(stale.status, 409);
+        assert.equal(stale.body.error.code, "games_changed");
+        assert.equal(stale.body.error.gamesVersion, anas.body.data.gamesVersion);
+        assert.deepEqual(stale.body.error.games.map((g: any) => [g.gameKind, g.stakeCents]), [["skins", 400]]);
+        const read = await call(api, "GET", `/api/v1/outings/${code}`, { token: ben.token });
+        assert.equal(read.body.data.games.find((g: any) => g.gameKind === "skins").stakeCents, 400);
+        // Choosing again against the version the refusal gave goes through.
+        assert.equal((await putGames(ben.token, [skins(999)], stale.body.error.gamesVersion)).status, 200);
+      });
+
+      it("a save without a version still works, and a malformed version is a 400", async () => {
+        assert.equal((await putGames(ben.token, [skins(500)])).status, 200);
+        assert.equal((await putGames(ben.token, [skins(500)], 5)).status, 400);
+        assert.equal((await putGames(ben.token, [skins(500)], "x".repeat(65))).status, 400);
+      });
+
+      it("two saves based on the same version at the same moment: exactly one wins, the other gets the 409 with the winner's games", async () => {
+        const seen = (await putGames(ben.token, [skins(600)])).body.data.gamesVersion as string;
+        const [one, two] = await Promise.all([putGames(ben.token, [skins(610)], seen), putGames(ana.token, [skins(620)], seen)]);
+        assert.deepEqual([one.status, two.status].sort(), [200, 409]);
+        const winner = one.status === 200 ? one : two;
+        const loser = one.status === 200 ? two : one;
+        assert.equal(loser.body.error.code, "games_changed");
+        assert.equal(loser.body.error.gamesVersion, winner.body.data.gamesVersion);
+        const read = await call(api, "GET", `/api/v1/outings/${code}`, { token: ben.token });
+        assert.equal(read.body.data.games.find((g: any) => g.gameKind === "skins").stakeCents, loser.body.error.games[0].stakeCents);
+      });
+    });
+
     it("any player configures all six game kinds, and the settle-the-tab shows integer cents that sum to zero", async () => {
       const games = [
         { gameKind: "nassau", stakeCents: 500 }, { gameKind: "skins", stakeCents: 200 }, { gameKind: "matchPlay", stakeCents: 1000 },

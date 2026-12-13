@@ -1,4 +1,5 @@
-import { SCORING_BASIS, SCORING_BASIS_LABEL, type GameKind } from "./games.ts";
+import { createHash } from "node:crypto";
+import { GAME_KINDS, SCORING_BASIS, SCORING_BASIS_LABEL, type GameKind } from "./games.ts";
 import { grossLeaderboard } from "./leaderboard.ts";
 import { combineNet, settleOuting, tabTransfers, type GameConfig, type GameSettlement, type Pars, type Scores } from "./settlement.ts";
 
@@ -25,6 +26,18 @@ export interface OutingData {
 }
 
 export const SCHEMA_VERSION = 1;
+
+/**
+ * A fingerprint of an outing's game settings (kind, stake in cents, switches), in a fixed order. It changes exactly when
+ * a game setting changes, so a client can say which settings its edit was based on and the server can refuse the save
+ * if someone else changed them since. Derived from the rows, so it needs no stored column.
+ */
+export function gamesVersion(games: GameConfig[]): string {
+  const rows = [...games]
+    .sort((a, b) => GAME_KINDS.indexOf(a.gameKind) - GAME_KINDS.indexOf(b.gameKind))
+    .map((g) => [g.gameKind, g.stakeCents, g.enabled, g.skinsCarryover, g.nassauAutoPress]);
+  return createHash("sha256").update(JSON.stringify(rows)).digest("hex").slice(0, 32);
+}
 
 /** ISO-8601 with whole seconds (Swift's .iso8601 decoder does not read fractions). */
 export function iso(d: Date): string {
@@ -85,6 +98,7 @@ export function buildOutingView(data: OutingData) {
     games: data.games.map((g) => ({
       gameKind: g.gameKind, stakeCents: g.stakeCents, enabled: g.enabled, skinsCarryover: g.skinsCarryover, nassauAutoPress: g.nassauAutoPress,
     })),
+    gamesVersion: gamesVersion(data.games),
     leaderboard: grossLeaderboard(data.players, scores, data.pars).map((r) => ({
       rank: r.rank, golferId: r.golferId, name: r.name, thru: r.thru, grossStrokes: r.grossStrokes, toPar: r.toPar, isTied: r.isTied,
     })),
