@@ -131,7 +131,8 @@ final class SwingCoachTests: XCTestCase {
 
     func testTempoAndHeadStability() throws {
         let good = try SwingBiomechanicsAnalyzer.analyze(clean)
-        XCTAssertEqual(try XCTUnwrap(good.metric(.tempoRatio)).value, 3.0, accuracy: 0.35)
+        // Tempo now starts at the takeaway, not Address, so the sample's slow smoothstep start reads a little under 3.
+        XCTAssertEqual(try XCTUnwrap(good.metric(.tempoRatio)).value, 3.0, accuracy: 0.5)
         XCTAssertLessThan(try XCTUnwrap(good.metric(.headVerticalTravel)).value, 2)
 
         let bad = try SwingBiomechanicsAnalyzer.analyze(faulted)
@@ -157,7 +158,8 @@ final class SwingCoachTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(good.swingScore, 90)
         XCTAssertLessThanOrEqual(bad.swingScore, 65)
         XCTAssertTrue(good.findings.isEmpty)
-        XCTAssertEqual(bad.swingScore, 100 - bad.findings.map(\.severity).reduce(0, +))
+        // A fault's severity is the points it costs the weighted score (each rounded to a whole point).
+        XCTAssertEqual(Double(bad.swingScore), Double(100 - bad.findings.map(\.severity).reduce(0, +)), accuracy: Double(bad.findings.count))
         XCTAssertTrue((0...100).contains(bad.swingScore))
     }
 

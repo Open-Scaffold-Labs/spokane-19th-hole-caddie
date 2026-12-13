@@ -24,6 +24,7 @@ import Foundation
 ///    A slow takeaway counts as backswing (not address), and so does anything before it that is not still.
 ///    Then the pick is settled against the rest position (`settleOnRest`): the last frame still within half a
 ///    threshold of where the hands rested, so a slow takeaway does not move Address a third of the way into the swing.
+///    Tempo does not start at Address but at the takeaway (`takeaway`), so a long creep or waggle is not backswing.
 /// 8. Finish is the highest hand point of the follow-through, searched for eight Top-to-Impact times after Impact
 ///    (at least two seconds), so the golfer lowering the club or walking off later in the clip is not the finish.
 public enum SwingKeyframeDetector {
@@ -56,6 +57,8 @@ public enum SwingKeyframeDetector {
     /// The pick only moves when it sits farther than this many thresholds from rest (the real coarse and dense clips that
     /// settle and waggle before the swing sit at 0.7 to 1.1; the slow takeaway sits at 1.8).
     static let slowTakeawayThresholds = 1.5
+    /// Takeaway (tempo start): the hands are still within this share of the Address-to-Top distance of rest.
+    static let takeawayShare = 0.03
     /// Impact is the first frame the hands have dropped this share of the way from Top to their lowest point.
     static let impactShareOfDrop = 0.95
     /// The finish is searched for this long after Impact: this many Top-to-Impact times, and never less than this.
@@ -207,6 +210,17 @@ public enum SwingKeyframeDetector {
             distance(track[$0], rest) <= restDisplacementShare * threshold
         }) else { return address }
         return min(address, found)
+    }
+
+    /// Where the backswing starts for tempo: walking back from Top, the last frame whose hands are still within
+    /// `takeawayShare` of the Address-to-Top distance (never less than one movement threshold) of the Address hands.
+    /// A long creep or waggle after Address is not backswing; Address itself stays the display keyframe.
+    static func takeaway(track: [NormalizedPoint], keyframes k: SwingKeyframes, frames: [SwingPoseFrame], aspectRatio: Double) -> Int {
+        let threshold = movementThreshold(frames, aspectRatio: aspectRatio)
+        let limit = max(threshold, takeawayShare * distance(track[k.address], track[k.top]))
+        var q = k.top
+        while q > k.address, distance(track[q], track[k.address]) > limit { q -= 1 }
+        return q
     }
 
     static func movementThreshold(_ frames: [SwingPoseFrame], aspectRatio: Double) -> Double {

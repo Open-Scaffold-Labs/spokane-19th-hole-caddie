@@ -175,12 +175,14 @@ public struct TourReferenceRange: Codable, Equatable, Sendable {
     public static let shoulderTurn = TourReferenceRange(lower: 85, upper: 105, label: "Tour range")
     /// Hip turn at the top of the backswing, degrees.
     public static let hipTurn = TourReferenceRange(lower: 40, upper: 55, label: "Tour range")
-    /// Backswing time divided by downswing time. Tour players cluster around 3.0 to 1.
-    public static let tempo = TourReferenceRange(lower: 2.7, upper: 3.3, label: "Tour range, about 3 to 1")
+    /// Backswing time divided by downswing time. Tour players cluster around 3.0 to 1; the band is the range a swing
+    /// is not flagged for (the same band the quick and slow tempo findings use). The lower edge sits below 3 because
+    /// the ratio starts at the takeaway: on the 11 real clips that reads about 0.2 lower than from Address.
+    public static let tempo = TourReferenceRange(lower: 2.3, upper: 3.5, label: "Target, about 3 to 1")
     /// Hip movement toward the ball between Address and Impact, inches. More than this is early extension.
     public static let hipShiftTowardBall = TourReferenceRange(lower: -2, upper: 2, label: "Target")
-    /// Head travel up or down between Address and Impact, inches.
-    public static let headVerticalTravel = TourReferenceRange(lower: 0, upper: 2, label: "Target")
+    /// Head travel up or down between Address and Impact, inches. More than this is flagged.
+    public static let headVerticalTravel = TourReferenceRange(lower: 0, upper: 2.5, label: "Target")
     /// Face on only: hip center slide toward the target between Address and Impact, inches. There is no published
     /// benchmark for this, so the band is only a sanity range: a few inches of slide is normal.
     public static let hipSlideTowardTarget = TourReferenceRange(lower: 0, upper: 8, label: "Typical")
@@ -214,6 +216,19 @@ public enum SwingMetricStatus: String, Codable, Sendable {
     case inRange, below, above
 }
 
+/// Whether a reading can be trusted enough to judge and score. An informational reading is likely a measurement
+/// artifact (a saturated turn, an impossible tempo, an angled camera): it is shown grey with a reason, raises no
+/// finding and is left out of the score.
+public enum SwingMetricReliability: String, Codable, Sendable {
+    case measured, informational
+}
+
+/// How the screen paints a metric: green in range, red out of range, grey informational. Never red for a reading
+/// that is not measured.
+public enum SwingMetricDisplayState: String, Codable, Sendable {
+    case inRange, outOfRange, informational
+}
+
 public struct SwingMetric: Codable, Equatable, Sendable {
     public let kind: SwingMetricKind
     public let value: Double
@@ -223,21 +238,73 @@ public struct SwingMetric: Codable, Equatable, Sendable {
     /// True when the camera view cannot tell how far past `value` the measurement went, so it reads "about this much
     /// or more" (a full shoulder turn, for example). Nil on reports saved before this field existed.
     public let isLowerBound: Bool?
+    /// `.informational` readings are shown grey, never judged and never scored. Reports saved before this field existed
+    /// read as `.measured`.
+    public let reliability: SwingMetricReliability
+    /// One plain-language line saying why a reading is informational. Nil when it is measured.
+    public let reliabilityNote: String?
 
     public init(kind: SwingMetricKind, value: Double, unit: SwingMetricUnit, phase: SwingKeyframePhase,
-                reference: TourReferenceRange, isLowerBound: Bool? = nil) {
+                reference: TourReferenceRange, isLowerBound: Bool? = nil,
+                reliability: SwingMetricReliability = .measured, reliabilityNote: String? = nil) {
         self.kind = kind
         self.value = value
         self.unit = unit
         self.phase = phase
         self.reference = reference
         self.isLowerBound = isLowerBound
+        self.reliability = reliability
+        self.reliabilityNote = reliabilityNote
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case kind, value, unit, phase, reference, isLowerBound, reliability, reliabilityNote
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decode(SwingMetricKind.self, forKey: .kind)
+        value = try c.decode(Double.self, forKey: .value)
+        unit = try c.decode(SwingMetricUnit.self, forKey: .unit)
+        phase = try c.decode(SwingKeyframePhase.self, forKey: .phase)
+        reference = try c.decode(TourReferenceRange.self, forKey: .reference)
+        isLowerBound = try c.decodeIfPresent(Bool.self, forKey: .isLowerBound)
+        reliability = try c.decodeIfPresent(SwingMetricReliability.self, forKey: .reliability) ?? .measured
+        reliabilityNote = try c.decodeIfPresent(String.self, forKey: .reliabilityNote)
+    }
+
+    /// The value exactly as `formattedValue` shows it: whole degrees, or one decimal for inches and ratios.
+    public var displayedValue: Double {
+        switch unit {
+        case .degrees: return Double(Int(value.rounded()))
+        case .inches, .ratio: return Double(String(format: "%.1f", value)) ?? value
+        }
+    }
+
+    /// Where the number on screen sits against the band, both band edges inclusive. A value that shows as exactly the
+    /// band edge is in range, so the colour always matches the number.
     public var status: SwingMetricStatus {
-        if value < reference.lower { return .below }
-        if value > reference.upper { return .above }
+        let shown = displayedValue
+        if shown < reference.lower { return .below }
+        if shown > reference.upper { return .above }
         return .inRange
+    }
+
+    /// A lower-bound reading ("90°+") settles the question only for shoulder turn that already sits inside the band:
+    /// a full turn is the expected case and the view cannot say how much bigger it was. Any other lower bound cannot
+    /// be judged.
+    private var lowerBoundIsConclusive: Bool { kind == .shoulderTurnAtTop && status == .inRange }
+
+    public var displayState: SwingMetricDisplayState {
+        if reliability == .informational { return .informational }
+        if isLowerBound == true, !lowerBoundIsConclusive { return .informational }
+        return status == .inRange ? .inRange : .outOfRange
+    }
+
+    /// Plain-language reason a reading is informational. Nil for judged readings.
+    public var informationalReason: String? {
+        guard displayState == .informational else { return nil }
+        return reliabilityNote ?? "The camera cannot show more than this, so it is not judged or scored."
     }
 
     /// For example "72°", "4.5 in" or "2.4:1". A lower-bound reading adds a plus: "90°+".
@@ -359,7 +426,8 @@ public struct SwingFinding: Codable, Equatable, Sendable {
     public let fault: SwingFaultKind
     public let title: String
     public let detail: String
-    /// Points subtracted from 100. Findings are ranked by this, highest first.
+    /// Points this fault costs the swing score (its share of the weighted shortfall). Findings are ranked by this,
+    /// highest first.
     public let severity: Int
     public let phase: SwingKeyframePhase
     public let overlays: [SwingOverlayKind]
@@ -374,6 +442,10 @@ public struct SwingFinding: Codable, Equatable, Sendable {
         self.phase = phase
         self.overlays = overlays
         self.drill = drill
+    }
+
+    func withSeverity(_ severity: Int) -> SwingFinding {
+        SwingFinding(fault: fault, title: title, detail: detail, severity: severity, phase: phase, overlays: overlays, drill: drill)
     }
 }
 
