@@ -60,7 +60,9 @@ Release builds allow HTTPS only. A real device needs an `https://` address.
 Layout follows the width of the window, never the physical screen. Below 760 dp there is one pane. At 760 dp and up there
 are two panes with a 40 dp strip in the middle that holds no controls; when the device reports a vertical fold, the strip
 follows the fold. All touch targets are at least 48 dp. The rules live in `ui/layout/FoldLayoutRules.kt` and are unit
-tested. The activity handles size changes itself, so folding, unfolding and rotating do not reset the screen.
+tested. The activity handles size changes itself, so folding, unfolding and rotating do not reset the screen. Both panes are
+composed once and moved between the one-column and two-column arrangements (`movableContentOf`), so half-typed text in a
+field survives a fold or unfold (`TwoPaneStateTest`).
 
 ## What is in the MVP
 
@@ -75,6 +77,11 @@ tested. The activity handles size changes itself, so folding, unfolding and rota
 ## Honest limits
 
 * The session token is kept in the app's private no-backup folder as plain JSON. A hardware-backed keystore would be better and is a later step.
+* A shared outing is tied to one course. If the Play card is switched to another course, its scores stay on the phone and are never sent to the outing; the app says so.
+* The server has no way to delete a score. A score that has been sent to the group cannot be removed: the app hides "Clear this hole" for it and explains why, and it can only be changed to another number. A score that is still waiting to send is cancelled when you clear it.
+* Every waiting score and every pending sign-out is tied to the exact server address it was made for (scheme and host in lower case, no trailing slash). They are only ever sent there. After the address changes they stay on the phone, are not dropped, and are listed in Profile as held until that address is used again. A waiting score saved by an older build has no recorded server, so it is kept and never sent.
+* If the saved score queue cannot be decoded it is moved aside to `score-outbox.json.corrupt-<time>` in the app's files and the app says so; if it cannot be read at all it is left untouched and new scores stay on the phone only until the app is restarted. Queue files are replaced atomically.
+* A clear of a score that is in the middle of being sent at that exact moment cannot be recalled; it lands on the server like any sent score.
 * Stroke indexes are not published yet, so every game is gross (the label "Gross (stroke index pending)" is shown wherever games or leaderboards appear).
 * Esmeralda has no published pars and almost no mapped greens, so it shows no distances for those holes and Stableford waits.
 * The QR encoder supports up to 213 bytes (version 10, level M). A join link longer than that is shared but not drawn.
