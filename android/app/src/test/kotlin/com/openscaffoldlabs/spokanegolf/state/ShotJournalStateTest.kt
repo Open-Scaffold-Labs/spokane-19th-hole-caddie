@@ -132,6 +132,14 @@ class VoiceSetupBagTest {
         assertEquals("Estimated distances updated for your new range. Your own distances for 3 clubs were kept.", note)
     }
 
+    @Test fun g3_aDriverHeardWithNoRangeAppliesTheDriverOnTheDefaultRangeAndSaysSo() {
+        val c = Harness().controller()
+        assertNull(c.state.value.profile.handicapRange)
+        val note = c.applyVoiceIntake(OnboardingIntake(driverYards = 250))
+        assertEquals(250, c.state.value.profile.bag.first { it.club == Club.DRIVER }.carryYards)
+        assertEquals("Driver set to 250 yards, other estimates updated for the 11 to 15 range until you set your handicap.", note)
+    }
+
     @Test fun f3_nothingHeardAboutTheBagLeavesItAndSaysNothing() {
         val c = Harness().controller()
         val before = c.state.value.profile.bag

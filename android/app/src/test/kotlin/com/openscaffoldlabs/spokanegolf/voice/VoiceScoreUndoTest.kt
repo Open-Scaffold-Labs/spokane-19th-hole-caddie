@@ -1,5 +1,7 @@
 package com.openscaffoldlabs.spokanegolf.voice
 
+import com.openscaffoldlabs.spokanegolf.core.journal.JournalKind
+import com.openscaffoldlabs.spokanegolf.core.journal.ShotJournal
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -64,5 +66,44 @@ class VoiceScoreUndoTest {
         c.submit("redo")
         assertEquals(5, host.scores[3])
         assertEquals(1, host.journal.activeEntries().size)
+    }
+
+    @Test fun g1_aNoteSaidAfterAPendingScoreIsJournaledAfterItAndUndoReversesTheNoteFirst() {
+        val host = FakeVoiceHost().apply { deferScores = true }
+        val c = controller(host)
+        c.log("hole 3 I made a five")
+        c.log("note: pin was back left")
+        assertTrue("nothing written yet", host.journal.isEmpty)
+        host.completeNextWrite()
+        assertEquals(listOf(JournalKind.SCORE, JournalKind.NOTE), host.journal.activeEntries().map { it.kind })
+        c.submit("undo")
+        assertEquals(listOf(JournalKind.SCORE), host.journal.activeEntries().map { it.kind })
+        assertEquals(5, host.scores[3])
+    }
+
+    @Test fun g2_undoOfAScoreAcrossANewRoundTouchesNothingAndDoesNotThrow() {
+        val host = FakeVoiceHost()
+        val c = controller(host)
+        c.log("hole 3 I made a five")
+        host.deferScores = true
+        c.submit("undo")
+        host.journal = ShotJournal() // new round clears the journal while the write is pending
+        host.completeNextWrite()
+        assertTrue(host.journal.isEmpty)
+        assertEquals(VoiceCaddieController.ROUND_CHANGED, c.lastReply?.text)
+        assertFalse(c.statusLine.contains("Undone"))
+    }
+
+    @Test fun g2_redoOfAScoreAcrossANewRoundDoesNotRestoreTheOldJournal() {
+        val host = FakeVoiceHost()
+        val c = controller(host)
+        c.log("hole 3 I made a five")
+        c.submit("undo")
+        host.deferScores = true
+        c.submit("redo")
+        host.journal = ShotJournal()
+        host.completeNextWrite()
+        assertTrue(host.journal.isEmpty)
+        assertEquals(VoiceCaddieController.ROUND_CHANGED, c.lastReply?.text)
     }
 }

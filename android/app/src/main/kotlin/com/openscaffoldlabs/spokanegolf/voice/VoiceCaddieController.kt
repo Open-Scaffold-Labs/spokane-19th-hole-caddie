@@ -291,21 +291,33 @@ class VoiceCaddieController(
                 recordScore(hole, strokes, staged)
                 return
             }
-            is ParsedVoiceCommand.Shot -> host.saveJournal(host.journal.appendShot(command.draft, now()).journal)
-            is ParsedVoiceCommand.Note -> host.saveJournal(host.journal.appendNote(host.currentHole, command.text, now()).journal)
-            is ParsedVoiceCommand.EditLastClub -> {
-                val edited = host.journal.editLastShotClub(command.club, now())
+            is ParsedVoiceCommand.Shot, is ParsedVoiceCommand.Note, is ParsedVoiceCommand.EditLastClub -> {
+                // Same lane as score writes, so the journal keeps the order things were said, and so does undo.
+                val hole = host.currentHole
                 draft = null
                 clearPending()
-                if (edited == null) return present(VoiceReply(NO_SHOT_TO_CHANGE, ReplyHaptic.SHORT_TAP))
-                host.saveJournal(edited.journal)
+                recordJournalLine(command, hole, staged)
             }
             else -> return
         }
-        draft = null
-        clearPending()
-        statusLine = "Logged."
-        present(VoiceCaddieReplyBuilder.loggedReply(staged.command))
+    }
+
+    private fun recordJournalLine(command: ParsedVoiceCommand, hole: Int, staged: VoiceDraft) = enqueueScoreWork { finish ->
+        val journal = host.journal
+        val change = when (command) {
+            is ParsedVoiceCommand.Shot -> journal.appendShot(command.draft, now())
+            is ParsedVoiceCommand.Note -> journal.appendNote(hole, command.text, now())
+            is ParsedVoiceCommand.EditLastClub -> journal.editLastShotClub(command.club, now())
+            else -> null
+        }
+        if (change == null) {
+            present(VoiceReply(NO_SHOT_TO_CHANGE, ReplyHaptic.SHORT_TAP))
+        } else {
+            host.saveJournal(change.journal)
+            statusLine = "Logged."
+            present(VoiceCaddieReplyBuilder.loggedReply(staged.command))
+        }
+        finish()
     }
 
     /** The journal line and the reply come only after the app has committed the score, with the value it replaced. */
@@ -350,7 +362,15 @@ class VoiceCaddieController(
             present(VoiceReply("Nothing to undo.", ReplyHaptic.SHORT_TAP))
             return@enqueueScoreWork finish()
         }
-        val afterUndo = { host.saveJournal(host.journal.undoEntry(target.id, now()).journal); statusLine = "Undone."; present(VoiceCaddieReplyBuilder.loggedReply(ParsedVoiceCommand.Undo)) }
+        // The round may change while a score write is pending; then the target is gone and nothing is touched.
+        val afterUndo = {
+            val change = host.journal.undoEntry(target.id, now())
+            if (change == null) roundChanged() else {
+                host.saveJournal(change.journal)
+                statusLine = "Undone."
+                present(VoiceCaddieReplyBuilder.loggedReply(ParsedVoiceCommand.Undo))
+            }
+        }
         if (target.kind != JournalKind.SCORE) {
             afterUndo()
             return@enqueueScoreWork finish()
@@ -360,6 +380,11 @@ class VoiceCaddieController(
             if (result.applied) afterUndo() else refuse(result)
             finish()
         }
+    }
+
+    private fun roundChanged() {
+        statusLine = ROUND_CHANGED
+        present(VoiceReply(ROUND_CHANGED, ReplyHaptic.SHORT_TAP))
     }
 
     private fun refuse(result: ScoreResult) {
@@ -375,7 +400,13 @@ class VoiceCaddieController(
             return@enqueueScoreWork finish()
         }
         val target = change.entry
-        val afterRedo = { host.saveJournal(host.journal.restoreEntry(target.id, now())?.journal ?: change.journal); present(VoiceCaddieReplyBuilder.loggedReply(ParsedVoiceCommand.Redo)) }
+        val afterRedo = {
+            val restored = host.journal.restoreEntry(target.id, now())
+            if (restored == null) roundChanged() else {
+                host.saveJournal(restored.journal)
+                present(VoiceCaddieReplyBuilder.loggedReply(ParsedVoiceCommand.Redo))
+            }
+        }
         if (target.kind != JournalKind.SCORE) {
             afterRedo()
             return@enqueueScoreWork finish()
@@ -413,6 +444,7 @@ class VoiceCaddieController(
         const val IDLE_STATUS = "Hold to talk, or type below."
         const val AUTO_COMMIT_SECONDS = 5
         const val SCORE_NOT_SAVED = "That score could not be saved."
+        const val ROUND_CHANGED = "That round has changed, so nothing was changed in the new one."
         const val NO_SHOT_TO_CHANGE = "There is no logged shot to change yet."
         const val CONFIRM_OFF_BY_TAP = "Tap the Competition Mode badge to confirm turning it off."
     }

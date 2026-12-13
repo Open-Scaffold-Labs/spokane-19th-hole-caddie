@@ -284,7 +284,9 @@ class AppController(private val deps: AppDependencies) {
         var profile = before
         intake.handicapRange?.let { profile = profile.copy(handicapRange = it) }
         intake.typicalMiss?.let { profile = profile.copy(typicalMiss = it) }
-        val range = profile.handicapRange
+        // A driver distance with no range yet builds the bag on the range the My Bag screen starts from.
+        val range = profile.handicapRange ?: DEFAULT_ASSUMED_RANGE.takeIf { intake.driverYards != null }
+        val assumedRange = profile.handicapRange == null && range != null
         // A new range alone refreshes the estimates only around a driver distance the golfer typed or said before.
         val enteredDriver = before.bag.firstOrNull { it.club == Club.DRIVER }?.takeIf { !it.isEstimate }?.carryYards
         val driver = intake.driverYards ?: enteredDriver.takeIf { intake.handicapRange != null }
@@ -294,7 +296,8 @@ class AppController(private val deps: AppDependencies) {
             profile = profile.copy(bag = merged.bag)
             val own = merged.keptOwn
             val kept = when (own) { 0 -> ""; 1 -> " Your own distance for 1 club was kept."; else -> " Your own distances for $own clubs were kept." }
-            bagNote = (if (intake.driverYards != null) "Driver set to ${driver.coerceIn(DefaultBag.DRIVER_RANGE)} yards, other estimates updated." else "Estimated distances updated for your new range.") + kept
+            bagNote = (if (intake.driverYards != null) "Driver set to ${driver.coerceIn(DefaultBag.DRIVER_RANGE)} yards, other estimates updated" +
+                (if (assumedRange) " for the ${range!!.displayName} range until you set your handicap." else ".") else "Estimated distances updated for your new range.") + kept
         }
         if (profile != before) update(profile = profile)
         intake.course?.let { setHomeCourse(it.slug) }
@@ -611,6 +614,8 @@ class AppController(private val deps: AppDependencies) {
     fun gameKindsInOrder(): List<GameKind> = GameKind.entries
 
     companion object {
+        /** The range assumed for a spoken driver distance when no handicap range is known; the same one My Bag starts from. */
+        private val DEFAULT_ASSUMED_RANGE = HandicapRange.ELEVEN_TO_FIFTEEN
         const val SHARED_SCORE_STAYS_MESSAGE =
             "This score is already shared with your group and cannot be removed once it is sent. Change it with the stepper instead."
     }

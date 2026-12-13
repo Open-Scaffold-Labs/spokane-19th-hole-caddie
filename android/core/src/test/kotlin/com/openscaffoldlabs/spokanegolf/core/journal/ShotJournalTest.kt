@@ -140,4 +140,10 @@ class ShotJournalTest {
         val j = ShotJournal().appendNote(1, "a".repeat(300), at(0)).journal
         assertEquals(140, j.entries.first().text!!.length)
     }
+
+    @Test fun g2_undoOrRestoreOfAnIdTheJournalDoesNotHaveReturnsNullInsteadOfThrowing() {
+        val empty = ShotJournal()
+        assertEquals(null, empty.undoEntry("gone", at(0)))
+        assertEquals(null, empty.restoreEntry("gone", at(0)))
+    }
 }

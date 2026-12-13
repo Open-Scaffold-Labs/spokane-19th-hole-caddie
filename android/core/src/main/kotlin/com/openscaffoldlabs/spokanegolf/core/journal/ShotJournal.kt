@@ -65,16 +65,19 @@ data class ShotJournal(val entries: List<JournalEntry> = emptyList()) {
         return voidEntry(target, at)
     }
 
-    /** Appends a reversal for the entry [id], whichever is still active; the journal itself when it is not active. */
-    fun undoEntry(id: String, at: Long): JournalChange {
-        val target = activeEntries().firstOrNull { it.id == id } ?: entries.first { it.id == id }
+    /**
+     * Appends a reversal for the entry [id]; the journal itself when it is already undone. Null when this journal has no
+     * such undoable entry (for example it was cleared by a new round), so a stale id is never an error.
+     */
+    fun undoEntry(id: String, at: Long): JournalChange? {
+        val target = entries.firstOrNull { it.id == id && it.isUndoable } ?: return null
         return if (target.id in undoneIds) JournalChange(this, target) else voidEntry(target, at)
     }
 
     /** Appends a restore for the undone entry [id]; null when it is not undone. */
     fun restoreEntry(id: String, at: Long): JournalChange? {
         if (id !in undoneIds) return null
-        val target = entries.first { it.id == id }
+        val target = entries.firstOrNull { it.id == id } ?: return null
         val restore = JournalEntry(newId(), at, JournalKind.RESTORED, targetId = id)
         return JournalChange(copy(entries = entries + restore), target)
     }
