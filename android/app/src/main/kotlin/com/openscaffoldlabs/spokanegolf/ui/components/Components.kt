@@ -37,7 +37,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -231,26 +235,30 @@ fun TwoPane(
     left: @Composable ColumnScope.() -> Unit,
     right: @Composable ColumnScope.() -> Unit,
 ) {
+    // The two panes are composed once and moved between the single-column and two-column arrangements, so anything a
+    // pane remembers (half-typed text, a scroll position inside it) survives folding and unfolding the device.
+    val latestLeft by rememberUpdatedState(left)
+    val latestRight by rememberUpdatedState(right)
+    val leftPane = remember { movableContentOf<ColumnScope> { scope -> latestLeft(scope) } }
+    val rightPane = remember { movableContentOf<ColumnScope> { scope -> latestRight(scope) } }
     when (val layout = LocalFoldLayout.current) {
         is FoldLayoutRules.Layout.SinglePane -> Column(
             modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            left()
-            right()
+            leftPane(this)
+            rightPane(this)
         }
         is FoldLayoutRules.Layout.TwoPane -> Row(modifier.fillMaxSize()) {
             Column(
                 Modifier.width(layout.leftWidthDp.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                content = left,
-            )
+            ) { leftPane(this) }
             Spacer(Modifier.width(layout.gutterWidthDp.dp).fillMaxSize())
             Column(
                 Modifier.width(layout.rightWidthDp.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                content = right,
-            )
+            ) { rightPane(this) }
         }
     }
 }
