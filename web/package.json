@@ -1,0 +1,6 @@
+{
+  "name": "spokane-19th-hole-web",
+  "private": true,
+  "type": "module",
+  "description": "Static mobile web client for The 19th Hole. No build step and no runtime dependencies; served by server/."
+}
