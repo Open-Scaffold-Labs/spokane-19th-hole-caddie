@@ -9,8 +9,16 @@ Native Postgres tables for Spokane 19th Hole & Caddie, schema `spokane_golf`.
 
 Rules:
 
-- **Forward-only.** Never edit a shipped migration and never write a down migration. Fix or extend with the next number (`0003_...`).
+- **Forward-only.** Never edit a shipped migration and never write a down migration. Fix or extend with the next number (`0003_...`). (`0001` has not been applied to any live database yet; the CTO STD-63 Round 1 fixes were made in place before its first deploy.)
+- **Migration owner.** Run migrations as a superuser or a BYPASSRLS role. The SECURITY DEFINER RLS helpers it owns must read past FORCE RLS, and the first preflight refuses any other owner. The second preflight refuses to continue if `spokane_golf_app` already exists with SUPERUSER or BYPASSRLS.
 - **Per-tenant RLS keyed on the signed session.** The API server verifies the golfer's signed session token and then, inside each transaction, runs `set_config('app.tenant_id', ..., true)` and `set_config('app.golfer_id', ..., true)`. With no context, every policy returns no rows. `spokane_golf_app` has no BYPASSRLS, and FORCE makes the table owner obey RLS too (the seed sets the City tenant's context for that reason).
+- **Authorization at the database boundary.**
+  - `SELECT` policies are separate from `INSERT` / `UPDATE` / `DELETE` policies on every golfer table. No golfer table has a `FOR ALL` policy.
+  - Cross-table checks go through `is_round_owner`, `is_round_participant` and `is_round_open`. These are SECURITY DEFINER, use `SET search_path = ''`, and answer only for the caller's own session context. EXECUTE is revoked from PUBLIC.
+  - Only the round owner adds, changes or removes players.
+  - A golfer writes only their own scores; the owner may correct any score. `entered_by_golfer_id` is always the caller.
+  - Game sides and tab parties must be players in the round. Composite FKs to `golfer_round_players (tenant_id, round_id, golfer_id)` and the Nassau sides trigger enforce this.
+  - A `final` round, a `final` or `void` game and a settled tab line are immutable. RLS hides them from writes, and BEFORE triggers raise `55000` for any session, even one that bypasses RLS.
 - **Course lock.** `spokane_courses.slug` has `CHECK (slug IN ('downriver', 'esmeralda', 'indian-canyon', 'creek-at-qualchan'))`. The app role can only read course data.
 - **Money is integer cents** (`bigint`): `stake_cents`, `skin_value_cents`, `amount_cents`.
 - **No SQLite, no snapshot blobs.** JSONB is used only for OpenStreetMap hole-line geometry and source provenance.

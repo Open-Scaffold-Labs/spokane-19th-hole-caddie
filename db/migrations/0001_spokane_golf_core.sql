@@ -11,16 +11,38 @@
 --     Missing context means no rows (fail closed). The app role has no BYPASSRLS.
 --   * Money is integer cents (bigint), never numeric/float.
 --   * Courses are locked to the four City of Spokane municipal courses by CHECK constraint.
+--   * Round membership, score writes, games and the tab are authorized at the database boundary, not in the app:
+--     only a round's owner adds or removes players; a golfer writes only their own scores (the owner may correct any);
+--     a finalized round, a finalized or voided game and a settled tab line can never be changed or deleted
+--     (RLS USING clauses plus BEFORE triggers that raise, so even a session that bypasses RLS cannot do it).
+--   * Cross-table RLS checks go through small SECURITY DEFINER helpers (SET search_path = '', schema-qualified,
+--     EXECUTE revoked from PUBLIC) so policies never recurse. Those helpers must read past FORCE ROW LEVEL SECURITY,
+--     so this migration must run as a superuser or a BYPASSRLS role; the preflight below refuses anything else.
 
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE SCHEMA IF NOT EXISTS spokane_golf;
 
+-- Preflight 1: the migration owner owns the SECURITY DEFINER RLS helpers, which must see past FORCE RLS.
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'spokane_golf_app') THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_user AND (rolsuper OR rolbypassrls)) THEN
+    RAISE EXCEPTION 'spokane_golf migrations must run as a superuser or BYPASSRLS role (current_user %)', current_user;
+  END IF;
+END $$;
+
+-- Preflight 2: the app role. Create it without BYPASSRLS; if it already exists, refuse to continue when it is a
+-- superuser or has BYPASSRLS, because row level security would silently not apply to it.
+DO $$
+DECLARE v_role record;
+BEGIN
+  SELECT rolsuper, rolbypassrls INTO v_role FROM pg_roles WHERE rolname = 'spokane_golf_app';
+  IF NOT FOUND THEN
     CREATE ROLE spokane_golf_app NOLOGIN NOINHERIT NOBYPASSRLS;
+  ELSIF v_role.rolsuper OR v_role.rolbypassrls THEN
+    RAISE EXCEPTION 'spokane_golf_app must not be SUPERUSER or BYPASSRLS (rolsuper=%, rolbypassrls=%)',
+      v_role.rolsuper, v_role.rolbypassrls;
   END IF;
 END $$;
 
@@ -133,6 +155,7 @@ CREATE TABLE spokane_golf.golfer_profiles (
   UNIQUE (tenant_id, id)
 );
 
+-- A round is 'open' while it is being played and 'final' once the owner closes it. A final round is immutable.
 CREATE TABLE spokane_golf.golfer_rounds (
   id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id         uuid NOT NULL,
@@ -142,13 +165,16 @@ CREATE TABLE spokane_golf.golfer_rounds (
   tee               text CHECK (tee IN ('blue', 'white', 'short-white', 'red')),
   competition_mode  boolean NOT NULL DEFAULT false,
   title             text NOT NULL DEFAULT '' CHECK (length(title) <= 120),
+  status            text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'final')),
+  finalized_at      timestamptz,
   created_at        timestamptz NOT NULL DEFAULT now(),
   UNIQUE (tenant_id, id),
+  CHECK ((status = 'final') = (finalized_at IS NOT NULL)),
   FOREIGN KEY (tenant_id, course_id) REFERENCES spokane_golf.spokane_courses(tenant_id, id),
   FOREIGN KEY (tenant_id, owner_golfer_id) REFERENCES spokane_golf.golfer_profiles(tenant_id, id)
 );
 
--- Who is playing in a round. Its policy never reads golfer_rounds, so policies cannot recurse.
+-- Who is playing in a round. Only the round owner adds, changes or removes players (see player_* policies).
 CREATE TABLE spokane_golf.golfer_round_players (
   tenant_id            uuid NOT NULL,
   round_id             uuid NOT NULL,
@@ -156,6 +182,8 @@ CREATE TABLE spokane_golf.golfer_round_players (
   added_by_golfer_id   uuid NOT NULL,
   course_handicap      integer NOT NULL DEFAULT 0 CHECK (course_handicap BETWEEN -10 AND 54),
   PRIMARY KEY (round_id, golfer_id),
+  -- Target for the composite "is a player in this round" foreign keys below.
+  UNIQUE (tenant_id, round_id, golfer_id),
   FOREIGN KEY (tenant_id, round_id) REFERENCES spokane_golf.golfer_rounds(tenant_id, id) ON DELETE CASCADE,
   FOREIGN KEY (tenant_id, golfer_id) REFERENCES spokane_golf.golfer_profiles(tenant_id, id),
   FOREIGN KEY (tenant_id, added_by_golfer_id) REFERENCES spokane_golf.golfer_profiles(tenant_id, id)
@@ -170,27 +198,33 @@ CREATE TABLE spokane_golf.golfer_hole_scores (
   entered_by_golfer_id uuid NOT NULL,
   entered_at           timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (round_id, golfer_id, hole_number),
-  FOREIGN KEY (round_id, golfer_id) REFERENCES spokane_golf.golfer_round_players(round_id, golfer_id) ON DELETE CASCADE,
-  FOREIGN KEY (tenant_id, round_id) REFERENCES spokane_golf.golfer_rounds(tenant_id, id) ON DELETE CASCADE
+  FOREIGN KEY (tenant_id, round_id, golfer_id)
+    REFERENCES spokane_golf.golfer_round_players(tenant_id, round_id, golfer_id) ON DELETE CASCADE,
+  FOREIGN KEY (tenant_id, round_id) REFERENCES spokane_golf.golfer_rounds(tenant_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (tenant_id, entered_by_golfer_id) REFERENCES spokane_golf.golfer_profiles(tenant_id, id)
 );
 
 -- ---------------------------------------------------------------- 19th Hole games and the tab
+-- Game status: 'open' while playing; 'final' and 'void' are terminal and immutable.
 CREATE TABLE spokane_golf.nassau_matches (
   id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id              uuid NOT NULL,
   round_id               uuid NOT NULL,
   created_by_golfer_id   uuid NOT NULL,
-  side_a_golfer_ids      uuid[] NOT NULL CHECK (cardinality(side_a_golfer_ids) BETWEEN 1 AND 2),
-  side_b_golfer_ids      uuid[] NOT NULL CHECK (cardinality(side_b_golfer_ids) BETWEEN 1 AND 2),
+  -- Every side member must be a player in the round (validated by spokane_golf.nassau_matches_guard()).
+  side_a_golfer_ids      uuid[] NOT NULL CHECK (cardinality(side_a_golfer_ids) BETWEEN 1 AND 2 AND array_ndims(side_a_golfer_ids) = 1),
+  side_b_golfer_ids      uuid[] NOT NULL CHECK (cardinality(side_b_golfer_ids) BETWEEN 1 AND 2 AND array_ndims(side_b_golfer_ids) = 1),
   stake_cents            bigint NOT NULL CHECK (stake_cents BETWEEN 0 AND 100000),
   use_net                boolean NOT NULL DEFAULT true,
   auto_press             boolean NOT NULL DEFAULT false,
   status                 text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'final', 'void')),
   created_at             timestamptz NOT NULL DEFAULT now(),
   FOREIGN KEY (tenant_id, round_id) REFERENCES spokane_golf.golfer_rounds(tenant_id, id) ON DELETE CASCADE,
-  FOREIGN KEY (tenant_id, created_by_golfer_id) REFERENCES spokane_golf.golfer_profiles(tenant_id, id)
+  FOREIGN KEY (tenant_id, round_id, created_by_golfer_id)
+    REFERENCES spokane_golf.golfer_round_players(tenant_id, round_id, golfer_id)
 );
 
+-- Skins is played by every player in the round, so it has no participant list of its own.
 CREATE TABLE spokane_golf.skins_games (
   id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id              uuid NOT NULL,
@@ -202,9 +236,11 @@ CREATE TABLE spokane_golf.skins_games (
   status                 text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'final', 'void')),
   created_at             timestamptz NOT NULL DEFAULT now(),
   FOREIGN KEY (tenant_id, round_id) REFERENCES spokane_golf.golfer_rounds(tenant_id, id) ON DELETE CASCADE,
-  FOREIGN KEY (tenant_id, created_by_golfer_id) REFERENCES spokane_golf.golfer_profiles(tenant_id, id)
+  FOREIGN KEY (tenant_id, round_id, created_by_golfer_id)
+    REFERENCES spokane_golf.golfer_round_players(tenant_id, round_id, golfer_id)
 );
 
+-- A tab line is between two players of the round. Once settled_at is set it can never change or be deleted.
 CREATE TABLE spokane_golf.tab_settlements (
   id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id          uuid NOT NULL,
@@ -218,21 +254,237 @@ CREATE TABLE spokane_golf.tab_settlements (
   created_at         timestamptz NOT NULL DEFAULT now(),
   CHECK (payer_golfer_id <> payee_golfer_id),
   FOREIGN KEY (tenant_id, round_id) REFERENCES spokane_golf.golfer_rounds(tenant_id, id) ON DELETE CASCADE,
-  FOREIGN KEY (tenant_id, payer_golfer_id) REFERENCES spokane_golf.golfer_profiles(tenant_id, id),
-  FOREIGN KEY (tenant_id, payee_golfer_id) REFERENCES spokane_golf.golfer_profiles(tenant_id, id)
+  FOREIGN KEY (tenant_id, round_id, payer_golfer_id)
+    REFERENCES spokane_golf.golfer_round_players(tenant_id, round_id, golfer_id),
+  FOREIGN KEY (tenant_id, round_id, payee_golfer_id)
+    REFERENCES spokane_golf.golfer_round_players(tenant_id, round_id, golfer_id)
 );
 
 CREATE INDEX ON spokane_golf.golfer_rounds (tenant_id, owner_golfer_id, played_on DESC);
+CREATE INDEX ON spokane_golf.golfer_rounds (tenant_id, course_id);
 CREATE INDEX ON spokane_golf.golfer_round_players (tenant_id, golfer_id);
 CREATE INDEX ON spokane_golf.golfer_hole_scores (tenant_id, golfer_id);
+CREATE INDEX ON spokane_golf.golfer_hole_scores (tenant_id, round_id, golfer_id);
+CREATE INDEX ON spokane_golf.nassau_matches (tenant_id, round_id);
+CREATE INDEX ON spokane_golf.skins_games (tenant_id, round_id);
+CREATE INDEX ON spokane_golf.tab_settlements (tenant_id, round_id);
 CREATE INDEX ON spokane_golf.tab_settlements (tenant_id, payer_golfer_id);
 CREATE INDEX ON spokane_golf.tab_settlements (tenant_id, payee_golfer_id);
+
+-- ---------------------------------------------------------------- RLS helpers (SECURITY DEFINER, no recursion)
+-- Each answers only for the caller's own signed session context (app.tenant_id / app.golfer_id), so they cannot be
+-- used to probe other golfers or tenants. NULL context means false (fail closed).
+CREATE FUNCTION spokane_golf.is_round_owner(p_tenant_id uuid, p_round_id uuid) RETURNS boolean
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
+  AS $fn$
+    SELECT EXISTS (
+      SELECT 1 FROM spokane_golf.golfer_rounds r
+      WHERE r.id = p_round_id AND r.tenant_id = p_tenant_id
+        AND r.tenant_id = spokane_golf.app_tenant_id()
+        AND r.owner_golfer_id = spokane_golf.app_golfer_id())
+  $fn$;
+
+CREATE FUNCTION spokane_golf.is_round_participant(p_tenant_id uuid, p_round_id uuid) RETURNS boolean
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
+  AS $fn$
+    SELECT EXISTS (
+      SELECT 1 FROM spokane_golf.golfer_round_players p
+      WHERE p.round_id = p_round_id AND p.tenant_id = p_tenant_id
+        AND p.tenant_id = spokane_golf.app_tenant_id()
+        AND p.golfer_id = spokane_golf.app_golfer_id())
+  $fn$;
+
+-- True only for an open round the caller can see (owner or player) in the caller's tenant.
+CREATE FUNCTION spokane_golf.is_round_open(p_tenant_id uuid, p_round_id uuid) RETURNS boolean
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
+  AS $fn$
+    SELECT EXISTS (
+      SELECT 1 FROM spokane_golf.golfer_rounds r
+      WHERE r.id = p_round_id AND r.tenant_id = p_tenant_id
+        AND r.tenant_id = spokane_golf.app_tenant_id()
+        AND r.status = 'open'
+        AND (r.owner_golfer_id = spokane_golf.app_golfer_id()
+             OR EXISTS (SELECT 1 FROM spokane_golf.golfer_round_players p
+                        WHERE p.round_id = r.id AND p.tenant_id = r.tenant_id
+                          AND p.golfer_id = spokane_golf.app_golfer_id())))
+  $fn$;
+
+-- Internal, for triggers only (no EXECUTE for the app): a round's status regardless of session context.
+-- NULL when the round row is gone (a cascade from deleting an open round) or never existed.
+CREATE FUNCTION spokane_golf.round_status_for_guard(p_tenant_id uuid, p_round_id uuid) RETURNS text
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
+  AS $fn$ SELECT r.status FROM spokane_golf.golfer_rounds r WHERE r.id = p_round_id AND r.tenant_id = p_tenant_id $fn$;
+
+-- ---------------------------------------------------------------- immutability and participant triggers
+-- These fire for every role (including the migration owner and anything that bypasses RLS).
+CREATE FUNCTION spokane_golf.golfer_rounds_guard() RETURNS trigger
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
+  AS $fn$
+  BEGIN
+    IF OLD.status = 'final' THEN
+      RAISE EXCEPTION 'cannot modify or delete finalized round' USING ERRCODE = 'object_not_in_prerequisite_state';
+    END IF;
+    IF TG_OP = 'DELETE' THEN
+      RETURN OLD;
+    END IF;
+    IF NEW.id IS DISTINCT FROM OLD.id OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+       OR NEW.owner_golfer_id IS DISTINCT FROM OLD.owner_golfer_id OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+      RAISE EXCEPTION 'round id, tenant, owner and created_at cannot change' USING ERRCODE = 'object_not_in_prerequisite_state';
+    END IF;
+    IF NEW.status = 'final' THEN
+      NEW.finalized_at := now();
+    END IF;
+    RETURN NEW;
+  END
+  $fn$;
+CREATE TRIGGER golfer_rounds_guard BEFORE UPDATE OR DELETE ON spokane_golf.golfer_rounds
+  FOR EACH ROW EXECUTE FUNCTION spokane_golf.golfer_rounds_guard();
+
+CREATE FUNCTION spokane_golf.golfer_round_players_guard() RETURNS trigger
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
+  AS $fn$
+  DECLARE v_row record; v_status text;
+  BEGIN
+    IF TG_OP = 'DELETE' THEN v_row := OLD; ELSE v_row := NEW; END IF;
+    IF TG_OP = 'UPDATE' AND (NEW.tenant_id IS DISTINCT FROM OLD.tenant_id OR NEW.round_id IS DISTINCT FROM OLD.round_id
+       OR NEW.golfer_id IS DISTINCT FROM OLD.golfer_id OR NEW.added_by_golfer_id IS DISTINCT FROM OLD.added_by_golfer_id) THEN
+      RAISE EXCEPTION 'round player tenant, round, golfer and added_by cannot change' USING ERRCODE = 'object_not_in_prerequisite_state';
+    END IF;
+    v_status := spokane_golf.round_status_for_guard(v_row.tenant_id, v_row.round_id);
+    IF v_status IS NULL THEN
+      -- INSERT: the round foreign key rejects it. DELETE: cascade from deleting an open round.
+      IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+      RETURN NEW;
+    END IF;
+    IF v_status = 'final' THEN
+      RAISE EXCEPTION 'cannot change players on a finalized round' USING ERRCODE = 'object_not_in_prerequisite_state';
+    END IF;
+    IF TG_OP = 'DELETE' THEN
+      IF EXISTS (SELECT 1 FROM spokane_golf.nassau_matches m
+                 WHERE m.tenant_id = OLD.tenant_id AND m.round_id = OLD.round_id
+                   AND OLD.golfer_id = ANY (m.side_a_golfer_ids || m.side_b_golfer_ids)) THEN
+        RAISE EXCEPTION 'golfer % is on a Nassau side in this round; remove the match first', OLD.golfer_id
+          USING ERRCODE = 'foreign_key_violation';
+      END IF;
+      RETURN OLD;
+    END IF;
+    RETURN NEW;
+  END
+  $fn$;
+CREATE TRIGGER golfer_round_players_guard BEFORE INSERT OR UPDATE OR DELETE ON spokane_golf.golfer_round_players
+  FOR EACH ROW EXECUTE FUNCTION spokane_golf.golfer_round_players_guard();
+
+CREATE FUNCTION spokane_golf.golfer_hole_scores_guard() RETURNS trigger
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
+  AS $fn$
+  DECLARE v_row record; v_status text;
+  BEGIN
+    IF TG_OP = 'DELETE' THEN v_row := OLD; ELSE v_row := NEW; END IF;
+    IF TG_OP = 'UPDATE' AND (NEW.tenant_id IS DISTINCT FROM OLD.tenant_id OR NEW.round_id IS DISTINCT FROM OLD.round_id
+       OR NEW.golfer_id IS DISTINCT FROM OLD.golfer_id OR NEW.hole_number IS DISTINCT FROM OLD.hole_number) THEN
+      RAISE EXCEPTION 'score tenant, round, golfer and hole cannot change' USING ERRCODE = 'object_not_in_prerequisite_state';
+    END IF;
+    v_status := spokane_golf.round_status_for_guard(v_row.tenant_id, v_row.round_id);
+    IF v_status = 'final' THEN
+      RAISE EXCEPTION 'cannot modify scores on a finalized round' USING ERRCODE = 'object_not_in_prerequisite_state';
+    END IF;
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+  END
+  $fn$;
+CREATE TRIGGER golfer_hole_scores_guard BEFORE INSERT OR UPDATE OR DELETE ON spokane_golf.golfer_hole_scores
+  FOR EACH ROW EXECUTE FUNCTION spokane_golf.golfer_hole_scores_guard();
+
+-- Shared by nassau_matches and skins_games: terminal games are immutable; games on a finalized round are frozen.
+CREATE FUNCTION spokane_golf.game_status_guard() RETURNS trigger
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
+  AS $fn$
+  DECLARE v_row record; v_status text;
+  BEGIN
+    IF TG_OP IN ('UPDATE', 'DELETE') AND OLD.status IN ('final', 'void') THEN
+      RAISE EXCEPTION 'cannot modify or delete finalized game' USING ERRCODE = 'object_not_in_prerequisite_state';
+    END IF;
+    IF TG_OP = 'DELETE' THEN v_row := OLD; ELSE v_row := NEW; END IF;
+    IF TG_OP = 'UPDATE' AND (NEW.id IS DISTINCT FROM OLD.id OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+       OR NEW.round_id IS DISTINCT FROM OLD.round_id OR NEW.created_by_golfer_id IS DISTINCT FROM OLD.created_by_golfer_id) THEN
+      RAISE EXCEPTION 'game id, tenant, round and creator cannot change' USING ERRCODE = 'object_not_in_prerequisite_state';
+    END IF;
+    v_status := spokane_golf.round_status_for_guard(v_row.tenant_id, v_row.round_id);
+    IF v_status = 'final' THEN
+      RAISE EXCEPTION 'cannot create, modify or delete games on a finalized round' USING ERRCODE = 'object_not_in_prerequisite_state';
+    END IF;
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+  END
+  $fn$;
+
+-- Nassau sides: no NULLs, no golfer twice (within or across sides), and every golfer is a player in the round.
+CREATE FUNCTION spokane_golf.nassau_sides_guard() RETURNS trigger
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
+  AS $fn$
+  DECLARE v_all uuid[]; v_missing uuid;
+  BEGIN
+    v_all := NEW.side_a_golfer_ids || NEW.side_b_golfer_ids;
+    IF cardinality(NEW.side_a_golfer_ids) = 0 OR cardinality(NEW.side_b_golfer_ids) = 0 THEN
+      RAISE EXCEPTION 'each Nassau side needs at least one golfer' USING ERRCODE = 'check_violation';
+    END IF;
+    IF array_position(v_all, NULL) IS NOT NULL THEN
+      RAISE EXCEPTION 'Nassau sides cannot contain NULL golfers' USING ERRCODE = 'check_violation';
+    END IF;
+    IF (SELECT count(DISTINCT g) FROM unnest(v_all) AS g) <> cardinality(v_all) THEN
+      RAISE EXCEPTION 'a golfer can appear only once across both Nassau sides' USING ERRCODE = 'check_violation';
+    END IF;
+    SELECT g INTO v_missing FROM unnest(v_all) AS g
+     WHERE NOT EXISTS (SELECT 1 FROM spokane_golf.golfer_round_players p
+                       WHERE p.tenant_id = NEW.tenant_id AND p.round_id = NEW.round_id AND p.golfer_id = g)
+     LIMIT 1;
+    IF FOUND THEN
+      RAISE EXCEPTION 'Nassau side golfer % is not a player in round %', v_missing, NEW.round_id
+        USING ERRCODE = 'foreign_key_violation';
+    END IF;
+    RETURN NEW;
+  END
+  $fn$;
+
+CREATE TRIGGER nassau_matches_status_guard BEFORE INSERT OR UPDATE OR DELETE ON spokane_golf.nassau_matches
+  FOR EACH ROW EXECUTE FUNCTION spokane_golf.game_status_guard();
+CREATE TRIGGER nassau_matches_sides_guard BEFORE INSERT OR UPDATE ON spokane_golf.nassau_matches
+  FOR EACH ROW EXECUTE FUNCTION spokane_golf.nassau_sides_guard();
+CREATE TRIGGER skins_games_status_guard BEFORE INSERT OR UPDATE OR DELETE ON spokane_golf.skins_games
+  FOR EACH ROW EXECUTE FUNCTION spokane_golf.game_status_guard();
+
+-- Tab lines: settled lines are immutable; on an unsettled line only the note and settled_at may change
+-- (to fix an amount or parties, delete the unsettled line and enter a new one).
+CREATE FUNCTION spokane_golf.tab_settlements_guard() RETURNS trigger
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
+  AS $fn$
+  BEGIN
+    IF OLD.settled_at IS NOT NULL THEN
+      RAISE EXCEPTION 'cannot modify or delete settled tab' USING ERRCODE = 'object_not_in_prerequisite_state';
+    END IF;
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    IF NEW.id IS DISTINCT FROM OLD.id OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+       OR NEW.round_id IS DISTINCT FROM OLD.round_id OR NEW.payer_golfer_id IS DISTINCT FROM OLD.payer_golfer_id
+       OR NEW.payee_golfer_id IS DISTINCT FROM OLD.payee_golfer_id OR NEW.amount_cents IS DISTINCT FROM OLD.amount_cents
+       OR NEW.source_game IS DISTINCT FROM OLD.source_game OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+      RAISE EXCEPTION 'tab line amount, parties and round cannot change' USING ERRCODE = 'object_not_in_prerequisite_state';
+    END IF;
+    RETURN NEW;
+  END
+  $fn$;
+CREATE TRIGGER tab_settlements_guard BEFORE UPDATE OR DELETE ON spokane_golf.tab_settlements
+  FOR EACH ROW EXECUTE FUNCTION spokane_golf.tab_settlements_guard();
 
 -- ---------------------------------------------------------------- privileges
 REVOKE ALL ON SCHEMA spokane_golf FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA spokane_golf FROM PUBLIC;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA spokane_golf FROM PUBLIC;
 GRANT USAGE ON SCHEMA spokane_golf TO spokane_golf_app;
-GRANT EXECUTE ON FUNCTION spokane_golf.app_tenant_id(), spokane_golf.app_golfer_id() TO spokane_golf_app;
+-- The app may call only the session-context helpers and the three policy helpers. Trigger functions and
+-- round_status_for_guard() are not callable by the app.
+GRANT EXECUTE ON FUNCTION spokane_golf.app_tenant_id(), spokane_golf.app_golfer_id(),
+  spokane_golf.is_round_owner(uuid, uuid), spokane_golf.is_round_participant(uuid, uuid),
+  spokane_golf.is_round_open(uuid, uuid) TO spokane_golf_app;
 -- Course reference data is written only by migrations.
 GRANT SELECT ON spokane_golf.golf_tenants, spokane_golf.spokane_courses, spokane_golf.spokane_course_tees,
   spokane_golf.spokane_course_holes, spokane_golf.spokane_course_hole_yardages TO spokane_golf_app;
@@ -283,62 +535,127 @@ CREATE POLICY profile_update ON spokane_golf.golfer_profiles FOR UPDATE
   USING (tenant_id = spokane_golf.app_tenant_id() AND id = spokane_golf.app_golfer_id())
   WITH CHECK (tenant_id = spokane_golf.app_tenant_id() AND id = spokane_golf.app_golfer_id());
 
--- Round players: you see rows for yourself or rows you added. (Self-contained: reads no other RLS table.)
-CREATE POLICY player_read ON spokane_golf.golfer_round_players FOR SELECT
-  USING (tenant_id = spokane_golf.app_tenant_id()
-         AND (golfer_id = spokane_golf.app_golfer_id() OR added_by_golfer_id = spokane_golf.app_golfer_id()));
-CREATE POLICY player_write ON spokane_golf.golfer_round_players FOR ALL
-  USING (tenant_id = spokane_golf.app_tenant_id() AND added_by_golfer_id = spokane_golf.app_golfer_id())
-  WITH CHECK (tenant_id = spokane_golf.app_tenant_id() AND added_by_golfer_id = spokane_golf.app_golfer_id());
-
--- Rounds: the owner, or any golfer listed as a player in the round.
+-- Rounds: the owner or a listed player reads; only the owner writes, and only while the round is open.
 CREATE POLICY round_read ON spokane_golf.golfer_rounds FOR SELECT
   USING (tenant_id = spokane_golf.app_tenant_id()
          AND (owner_golfer_id = spokane_golf.app_golfer_id()
-              OR EXISTS (SELECT 1 FROM spokane_golf.golfer_round_players p
-                         WHERE p.round_id = golfer_rounds.id AND p.golfer_id = spokane_golf.app_golfer_id())));
+              OR spokane_golf.is_round_participant(tenant_id, id)));
 CREATE POLICY round_insert ON spokane_golf.golfer_rounds FOR INSERT
-  WITH CHECK (tenant_id = spokane_golf.app_tenant_id() AND owner_golfer_id = spokane_golf.app_golfer_id());
+  WITH CHECK (tenant_id = spokane_golf.app_tenant_id() AND owner_golfer_id = spokane_golf.app_golfer_id()
+              AND status = 'open');
 CREATE POLICY round_update ON spokane_golf.golfer_rounds FOR UPDATE
-  USING (tenant_id = spokane_golf.app_tenant_id() AND owner_golfer_id = spokane_golf.app_golfer_id())
+  USING (tenant_id = spokane_golf.app_tenant_id() AND owner_golfer_id = spokane_golf.app_golfer_id() AND status = 'open')
   WITH CHECK (tenant_id = spokane_golf.app_tenant_id() AND owner_golfer_id = spokane_golf.app_golfer_id());
 CREATE POLICY round_delete ON spokane_golf.golfer_rounds FOR DELETE
-  USING (tenant_id = spokane_golf.app_tenant_id() AND owner_golfer_id = spokane_golf.app_golfer_id());
+  USING (tenant_id = spokane_golf.app_tenant_id() AND owner_golfer_id = spokane_golf.app_golfer_id() AND status = 'open');
 
--- Hole scores: visible and writable for anyone who can see the round (rounds policy applies inside EXISTS).
-CREATE POLICY score_all ON spokane_golf.golfer_hole_scores FOR ALL
+-- Round players: you see your own row, and every row of a round you own or play in.
+-- Only the round owner adds, changes or removes players, and only while the round is open (S1-1: no self-enrollment).
+CREATE POLICY player_read ON spokane_golf.golfer_round_players FOR SELECT
   USING (tenant_id = spokane_golf.app_tenant_id()
-         AND EXISTS (SELECT 1 FROM spokane_golf.golfer_rounds r WHERE r.id = golfer_hole_scores.round_id))
+         AND (golfer_id = spokane_golf.app_golfer_id()
+              OR spokane_golf.is_round_owner(tenant_id, round_id)
+              OR spokane_golf.is_round_participant(tenant_id, round_id)));
+CREATE POLICY player_insert ON spokane_golf.golfer_round_players FOR INSERT
+  WITH CHECK (tenant_id = spokane_golf.app_tenant_id()
+              AND added_by_golfer_id = spokane_golf.app_golfer_id()
+              AND spokane_golf.is_round_owner(tenant_id, round_id)
+              AND spokane_golf.is_round_open(tenant_id, round_id));
+CREATE POLICY player_update ON spokane_golf.golfer_round_players FOR UPDATE
+  USING (tenant_id = spokane_golf.app_tenant_id()
+         AND spokane_golf.is_round_owner(tenant_id, round_id)
+         AND spokane_golf.is_round_open(tenant_id, round_id))
+  WITH CHECK (tenant_id = spokane_golf.app_tenant_id()
+              AND spokane_golf.is_round_owner(tenant_id, round_id)
+              AND spokane_golf.is_round_open(tenant_id, round_id));
+CREATE POLICY player_delete ON spokane_golf.golfer_round_players FOR DELETE
+  USING (tenant_id = spokane_golf.app_tenant_id()
+         AND spokane_golf.is_round_owner(tenant_id, round_id)
+         AND spokane_golf.is_round_open(tenant_id, round_id));
+
+-- Hole scores: every player (and the owner) of the round reads them. A golfer writes only their own score and the
+-- owner may correct anyone's; entered_by is always the caller; nothing changes once the round is final (S1-2).
+CREATE POLICY score_read ON spokane_golf.golfer_hole_scores FOR SELECT
+  USING (tenant_id = spokane_golf.app_tenant_id()
+         AND (spokane_golf.is_round_owner(tenant_id, round_id)
+              OR spokane_golf.is_round_participant(tenant_id, round_id)));
+CREATE POLICY score_insert ON spokane_golf.golfer_hole_scores FOR INSERT
   WITH CHECK (tenant_id = spokane_golf.app_tenant_id()
               AND entered_by_golfer_id = spokane_golf.app_golfer_id()
-              AND EXISTS (SELECT 1 FROM spokane_golf.golfer_rounds r WHERE r.id = golfer_hole_scores.round_id));
+              AND ((golfer_id = spokane_golf.app_golfer_id() AND spokane_golf.is_round_participant(tenant_id, round_id))
+                   OR spokane_golf.is_round_owner(tenant_id, round_id))
+              AND spokane_golf.is_round_open(tenant_id, round_id));
+CREATE POLICY score_update ON spokane_golf.golfer_hole_scores FOR UPDATE
+  USING (tenant_id = spokane_golf.app_tenant_id()
+         AND ((golfer_id = spokane_golf.app_golfer_id() AND spokane_golf.is_round_participant(tenant_id, round_id))
+              OR spokane_golf.is_round_owner(tenant_id, round_id))
+         AND spokane_golf.is_round_open(tenant_id, round_id))
+  WITH CHECK (tenant_id = spokane_golf.app_tenant_id()
+              AND entered_by_golfer_id = spokane_golf.app_golfer_id()
+              AND ((golfer_id = spokane_golf.app_golfer_id() AND spokane_golf.is_round_participant(tenant_id, round_id))
+                   OR spokane_golf.is_round_owner(tenant_id, round_id))
+              AND spokane_golf.is_round_open(tenant_id, round_id));
+CREATE POLICY score_delete ON spokane_golf.golfer_hole_scores FOR DELETE
+  USING (tenant_id = spokane_golf.app_tenant_id()
+         AND ((golfer_id = spokane_golf.app_golfer_id() AND spokane_golf.is_round_participant(tenant_id, round_id))
+              OR spokane_golf.is_round_owner(tenant_id, round_id))
+         AND spokane_golf.is_round_open(tenant_id, round_id));
 
+-- Games: round players read; the creator (a round player) writes only while the game and the round are open (S1-3).
 CREATE POLICY nassau_read ON spokane_golf.nassau_matches FOR SELECT
   USING (tenant_id = spokane_golf.app_tenant_id()
-         AND EXISTS (SELECT 1 FROM spokane_golf.golfer_rounds r WHERE r.id = nassau_matches.round_id));
-CREATE POLICY nassau_write ON spokane_golf.nassau_matches FOR ALL
-  USING (tenant_id = spokane_golf.app_tenant_id() AND created_by_golfer_id = spokane_golf.app_golfer_id())
+         AND (spokane_golf.is_round_owner(tenant_id, round_id)
+              OR spokane_golf.is_round_participant(tenant_id, round_id)));
+CREATE POLICY nassau_insert ON spokane_golf.nassau_matches FOR INSERT
   WITH CHECK (tenant_id = spokane_golf.app_tenant_id() AND created_by_golfer_id = spokane_golf.app_golfer_id()
-              AND EXISTS (SELECT 1 FROM spokane_golf.golfer_rounds r WHERE r.id = nassau_matches.round_id));
+              AND status = 'open' AND spokane_golf.is_round_open(tenant_id, round_id));
+CREATE POLICY nassau_update ON spokane_golf.nassau_matches FOR UPDATE
+  USING (tenant_id = spokane_golf.app_tenant_id() AND created_by_golfer_id = spokane_golf.app_golfer_id()
+         AND status = 'open' AND spokane_golf.is_round_open(tenant_id, round_id))
+  WITH CHECK (tenant_id = spokane_golf.app_tenant_id() AND created_by_golfer_id = spokane_golf.app_golfer_id()
+              AND spokane_golf.is_round_open(tenant_id, round_id));
+CREATE POLICY nassau_delete ON spokane_golf.nassau_matches FOR DELETE
+  USING (tenant_id = spokane_golf.app_tenant_id() AND created_by_golfer_id = spokane_golf.app_golfer_id()
+         AND status = 'open' AND spokane_golf.is_round_open(tenant_id, round_id));
 
 CREATE POLICY skins_read ON spokane_golf.skins_games FOR SELECT
   USING (tenant_id = spokane_golf.app_tenant_id()
-         AND EXISTS (SELECT 1 FROM spokane_golf.golfer_rounds r WHERE r.id = skins_games.round_id));
-CREATE POLICY skins_write ON spokane_golf.skins_games FOR ALL
-  USING (tenant_id = spokane_golf.app_tenant_id() AND created_by_golfer_id = spokane_golf.app_golfer_id())
+         AND (spokane_golf.is_round_owner(tenant_id, round_id)
+              OR spokane_golf.is_round_participant(tenant_id, round_id)));
+CREATE POLICY skins_insert ON spokane_golf.skins_games FOR INSERT
   WITH CHECK (tenant_id = spokane_golf.app_tenant_id() AND created_by_golfer_id = spokane_golf.app_golfer_id()
-              AND EXISTS (SELECT 1 FROM spokane_golf.golfer_rounds r WHERE r.id = skins_games.round_id));
+              AND status = 'open' AND spokane_golf.is_round_open(tenant_id, round_id));
+CREATE POLICY skins_update ON spokane_golf.skins_games FOR UPDATE
+  USING (tenant_id = spokane_golf.app_tenant_id() AND created_by_golfer_id = spokane_golf.app_golfer_id()
+         AND status = 'open' AND spokane_golf.is_round_open(tenant_id, round_id))
+  WITH CHECK (tenant_id = spokane_golf.app_tenant_id() AND created_by_golfer_id = spokane_golf.app_golfer_id()
+              AND spokane_golf.is_round_open(tenant_id, round_id));
+CREATE POLICY skins_delete ON spokane_golf.skins_games FOR DELETE
+  USING (tenant_id = spokane_golf.app_tenant_id() AND created_by_golfer_id = spokane_golf.app_golfer_id()
+         AND status = 'open' AND spokane_golf.is_round_open(tenant_id, round_id));
 
--- The tab: payer and payee see and settle their own lines; round players can read the round's tab.
+-- The tab: round players read the round's tab. Payer or payee enters a line (both must be round players, by FK) and
+-- either may settle it; a settled line can never be changed, un-settled or deleted (S1-3). Lines may be entered after
+-- the round is final, because settling up happens at the 19th hole.
 CREATE POLICY tab_read ON spokane_golf.tab_settlements FOR SELECT
   USING (tenant_id = spokane_golf.app_tenant_id()
          AND (payer_golfer_id = spokane_golf.app_golfer_id() OR payee_golfer_id = spokane_golf.app_golfer_id()
-              OR EXISTS (SELECT 1 FROM spokane_golf.golfer_rounds r WHERE r.id = tab_settlements.round_id)));
-CREATE POLICY tab_write ON spokane_golf.tab_settlements FOR ALL
-  USING (tenant_id = spokane_golf.app_tenant_id()
-         AND (payer_golfer_id = spokane_golf.app_golfer_id() OR payee_golfer_id = spokane_golf.app_golfer_id()))
+              OR spokane_golf.is_round_owner(tenant_id, round_id)
+              OR spokane_golf.is_round_participant(tenant_id, round_id)));
+CREATE POLICY tab_insert ON spokane_golf.tab_settlements FOR INSERT
   WITH CHECK (tenant_id = spokane_golf.app_tenant_id()
               AND (payer_golfer_id = spokane_golf.app_golfer_id() OR payee_golfer_id = spokane_golf.app_golfer_id())
-              AND EXISTS (SELECT 1 FROM spokane_golf.golfer_rounds r WHERE r.id = tab_settlements.round_id));
+              AND spokane_golf.is_round_participant(tenant_id, round_id));
+CREATE POLICY tab_update ON spokane_golf.tab_settlements FOR UPDATE
+  USING (tenant_id = spokane_golf.app_tenant_id()
+         AND (payer_golfer_id = spokane_golf.app_golfer_id() OR payee_golfer_id = spokane_golf.app_golfer_id())
+         AND settled_at IS NULL)
+  WITH CHECK (tenant_id = spokane_golf.app_tenant_id()
+              AND (payer_golfer_id = spokane_golf.app_golfer_id() OR payee_golfer_id = spokane_golf.app_golfer_id())
+              AND spokane_golf.is_round_participant(tenant_id, round_id));
+CREATE POLICY tab_delete ON spokane_golf.tab_settlements FOR DELETE
+  USING (tenant_id = spokane_golf.app_tenant_id()
+         AND (payer_golfer_id = spokane_golf.app_golfer_id() OR payee_golfer_id = spokane_golf.app_golfer_id())
+         AND settled_at IS NULL);
 
 COMMIT;
