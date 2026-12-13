@@ -7,6 +7,13 @@ Native SwiftUI golfer app for iPhone and iPhone Duo for City of Spokane municipa
 
 See `TEAM.md` for the engineering charter and guardrails. Internal TestFlight only.
 
+## v0.2.0 (build 4): App Store readiness
+
+- `PrivacyInfo.xcprivacy`: no tracking, no collected data, UserDefaults declared with reason CA92.1 (the app's own settings).
+- Profile shows a "Course data" card with the OpenStreetMap credit the ODbL requires, plus City of Spokane and USGS credits and the privacy policy address.
+- The Profile version label reads the installed build from the bundle instead of a fixed string.
+- Privacy policy and support pages: `openscaffoldlabs.com/apps/spokane-19th-hole-caddie/privacy/` and `/support/`.
+
 ## v0.2.0 (build 2): native product UX and on-device Voice Caddie
 
 - **Onboarding, "Tell me about your game":** welcome, then Name and Pass ID, handicap range, home course (the four Spokane courses only), bag and typical miss (an auto-built 13 to 14 club bag you can tweak), favorite games, and a summary. Skippable with defaults, re-runnable from Profile. An inline "Or just tell me about your game" voice button fills handicap, course, driver yards and miss. The name and the optional Spokane Course Pass ID are stored on the phone only and never validated online.
