@@ -1,7 +1,7 @@
 // The 19th Hole web client. Vanilla ES modules, same-origin /api/v1 only, no queued writes, no innerHTML for server text (every
 // string from the server, including player names, goes in as text).
 import {
-  canEnterScore, draftsFromGames, reconcileGameDrafts, resolveGameConflicts, formatCents, formatToPar, gameLabel, gamesRequest, GAMES, joinLink, looksLikeEmail, MIN_PASSWORD,
+  canEnterScore, draftsFromGames, reconcileGameDrafts, reconcileRefusedSave, resolveGameConflicts, formatCents, formatToPar, gameLabel, gamesRequest, GAMES, joinLink, looksLikeEmail, MIN_PASSWORD,
   createViewClock, gameStatusLine, gamesFormPlan, nameMap, normalizeOutingCode, routeFromPath, SCORING_BASIS_LABEL, scoreGrid, spacedCode, statusWords, transferSentences,
 } from "./lib.js";
 import { encodeQr, qrPath } from "./qr.js";
@@ -22,17 +22,20 @@ const state = {
   drafts: null,
   draftBase: null, // the server's game values the drafts started from, to spot changes made by someone else
   conflicts: [],
+  draftVersion: undefined, // the games version the drafts are based on; sent with a save so the server can refuse a stale one
+  latestGames: null, // the newest games the server is known to hold: { games, version }, from a poll or a refused save
 };
 let outingParts = null;
 let pollTimer = null;
 const viewClock = createViewClock();
 
 class ApiError extends Error {
-  constructor(status, code, message, games) {
+  constructor(status, code, message, games, gamesVersion) {
     super(message);
     this.status = status;
     this.code = code;
     this.games = games;
+    this.gamesVersion = gamesVersion;
   }
 }
 
@@ -88,7 +91,7 @@ async function api(method, path, body, { auth = true } = {}) {
   }
   if (!res.ok) {
     const e = json && json.error;
-    const err = new ApiError(res.status, (e && e.code) || "error", (e && e.message) || "Something went wrong. Please try again.", e && e.games);
+    const err = new ApiError(res.status, (e && e.code) || "error", (e && e.message) || "Something went wrong. Please try again.", e && e.games, e && e.gamesVersion);
     if (res.status === 401 && auth && state.token) sessionEnded();
     throw err;
   }
@@ -358,6 +361,8 @@ function resetDrafts(games) {
   state.drafts = draftsFromGames(games);
   state.draftBase = draftsFromGames(games);
   state.conflicts = [];
+  state.latestGames = { games: state.view.games, version: state.view.gamesVersion };
+  state.draftVersion = state.view.gamesVersion;
 }
 
 /** Puts the draft values into the inputs that are on screen, leaving a field alone when it already shows the value. */
@@ -386,9 +391,10 @@ function renderConflicts() {
     return;
   }
   const choose = (choice) => {
-    const r = resolveGameConflicts(state.draftBase, state.drafts, draftsFromGames(state.view.games), choice);
+    const r = resolveGameConflicts(state.draftBase, state.drafts, draftsFromGames(state.latestGames.games), choice);
     adoptDrafts(r.drafts);
     state.draftBase = r.base;
+    state.draftVersion = state.latestGames.version; // the golfer has now seen, and chosen against, these settings
     state.conflicts = [];
     syncGameInputs();
     renderConflicts();
@@ -407,10 +413,12 @@ function updateGames(final) {
   const plan = gamesFormPlan({ final, dirty: state.gamesDirty, focused: parts.games.contains(document.activeElement) });
   if (plan.action === "keep-edits") {
     // Keep what a golfer is typing, but show what the server says about each game and what someone else changed.
+    state.latestGames = { games: state.view.games, version: state.view.gamesVersion };
     const r = reconcileGameDrafts(state.draftBase, state.drafts, draftsFromGames(state.view.games));
     adoptDrafts(r.drafts);
     state.draftBase = r.base;
     state.conflicts = r.conflicts;
+    if (!r.conflicts.length) state.draftVersion = state.view.gamesVersion;
     syncGameInputs();
     renderConflicts();
     for (const g of GAMES) {
@@ -459,7 +467,7 @@ function drawGames(final) {
       err.hidden = false;
       return;
     }
-    const req = gamesRequest(state.drafts);
+    const req = gamesRequest(state.drafts, state.draftVersion);
     if (!req.ok) {
       err.textContent = req.message;
       err.hidden = false;
@@ -478,6 +486,23 @@ function drawGames(final) {
       notify("Games saved.", true);
     } catch (ex) {
       save.disabled = false;
+      if (ex.status === 409 && ex.code === "games_changed" && Array.isArray(ex.games)) {
+        // Someone saved after the settings this draft is based on. Nothing was saved; show the same choice a poll would.
+        viewClock.wrote(); // a poll that started before this refusal holds older games than the golfer has now seen
+        state.latestGames = { games: ex.games, version: ex.gamesVersion };
+        const r = reconcileRefusedSave(state.draftBase, state.drafts, ex.games, ex.gamesVersion);
+        adoptDrafts(r.drafts);
+        state.draftBase = r.base;
+        state.conflicts = r.conflicts;
+        state.draftVersion = r.version;
+        syncGameInputs();
+        renderConflicts();
+        err.textContent = r.conflicts.length
+          ? "Someone changed the stakes. Nothing was saved. Choose Keep my edits or Use theirs first."
+          : "Someone else saved changes to the games at the same moment. Nothing was saved. Check the values and save again.";
+        err.hidden = false;
+        return;
+      }
       err.textContent = ex.message;
       err.hidden = false;
     }

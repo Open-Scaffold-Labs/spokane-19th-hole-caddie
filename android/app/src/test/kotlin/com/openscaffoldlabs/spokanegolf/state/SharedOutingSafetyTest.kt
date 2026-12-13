@@ -231,6 +231,38 @@ class SharedOutingSafetyTest {
         assertNull(c.state.value.shared)
     }
 
+    @Test fun t3_anAddressChangeCannotInterleaveBetweenTheStaleCheckAndSavingTheView() {
+        val (h, c) = joined()
+        c.setOwnScore(6, 4)
+        val inside = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        // Hold the send's result inside its save: it has already passed the "is this still the current server" check.
+        h.sharedStore.beforeSave = { value ->
+            if (value != null) {
+                inside.countDown()
+                check(release.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            }
+        }
+        val sending = java.util.concurrent.Executors.newSingleThreadExecutor()
+        var change: Thread? = null
+        try {
+            val flush = sending.submit { c.flushPending() }
+            assertTrue(inside.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            change = Thread { c.setApiBaseUrl("https://other.example.org") }.also { it.start() }
+            // Either the change already finished (nothing orders it) or it is waiting for the send to finish applying.
+            val deadline = System.nanoTime() + 10_000_000_000L
+            while (change.isAlive && change.state != Thread.State.BLOCKED && System.nanoTime() < deadline) Thread.sleep(1)
+            release.countDown()
+            flush.get(10, java.util.concurrent.TimeUnit.SECONDS)
+            change.join(10_000)
+        } finally {
+            release.countDown()
+            sending.shutdownNow()
+        }
+        assertNull(h.sharedStore.load())
+        assertNull(c.state.value.shared)
+    }
+
     @Test fun p2_aTimeoutAfterTheServerCommittedKeepsTheCardAndTheServerInAgreement() {
         val (h, c) = joined()
         h.server.downBeforeSend = false // the request went out; the answer never came back
