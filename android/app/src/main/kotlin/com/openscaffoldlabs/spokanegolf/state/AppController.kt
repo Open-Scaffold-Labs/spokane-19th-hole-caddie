@@ -316,7 +316,8 @@ class AppController(private val deps: AppDependencies) {
      * Saves the golfer's own score on this phone, in the phone-only card too, and queues it when in a shared outing
      * played on the same course as this card. A card for another course is kept on the phone only. A score the group
      * already has cannot be removed (the server has no delete), so clearing it is refused; a clear of a score that is
-     * still waiting to send also cancels that waiting write.
+     * still waiting to send also cancels that waiting write. A score that is being sent right now counts as sent: the clear is
+     * refused, so the card never shows a hole as cleared while the group has it.
      */
     fun setOwnScore(hole: Int, strokes: Int?) {
         changeOwnScore(hole, strokes)
@@ -340,6 +341,18 @@ class AppController(private val deps: AppDependencies) {
             notice(SHARED_SCORE_STAYS_MESSAGE)
             return ScoreResult(false, previous, SHARED_SCORE_STAYS_MESSAGE)
         }
+        // Cancel the waiting write first, so the card is only cleared once the score can no longer reach the server.
+        if (strokes == null && before.shared != null && before.signedIn && !before.sharedCourseMismatch) {
+            when (cancelQueuedScore(before.shared.code, hole)) {
+                SyncCoordinator.CancelResult.ALREADY_SENT -> {
+                    notice(SHARED_SCORE_STAYS_MESSAGE)
+                    return ScoreResult(false, previous, SHARED_SCORE_STAYS_MESSAGE)
+                }
+                // The waiting write could not be cancelled, so the card is left as it is; the notice says why.
+                null -> return ScoreResult(false, previous, _state.value.notice ?: CLEAR_NOT_POSSIBLE_NOW)
+                else -> Unit
+            }
+        }
         val round = before.round
         update(round = round.copy(scores = if (strokes == null) round.scores - hole else round.scores + (hole to strokes)))
         _state.value.localOuting?.let { local ->
@@ -353,7 +366,7 @@ class AppController(private val deps: AppDependencies) {
             if (strokes != null) notice(courseMismatchMessage(shared))
             return applied
         }
-        if (strokes != null) queueScore(shared.code, hole, strokes) else cancelQueuedScore(shared.code, hole)
+        if (strokes != null) queueScore(shared.code, hole, strokes)
         return applied
     }
 
@@ -363,11 +376,11 @@ class AppController(private val deps: AppDependencies) {
         return "Your shared outing is at $outingCourse, but this card is for $cardCourse. Scores on this card stay on this phone and are not sent to the outing."
     }
 
-    private fun cancelQueuedScore(code: String, hole: Int) {
-        val coordinator = sync ?: return
-        guarded {
-            coordinator.cancelQueued(code, hole)
-            refreshCounts()
+    /** Null when it could not be done (the notice says why); [SyncCoordinator.CancelResult.NOTHING_WAITING] when there is no sharing to cancel. */
+    private fun cancelQueuedScore(code: String, hole: Int): SyncCoordinator.CancelResult? {
+        val coordinator = sync ?: return SyncCoordinator.CancelResult.NOTHING_WAITING
+        return guarded {
+            coordinator.cancelQueued(code, hole).also { refreshCounts() }
         }
     }
 
@@ -632,6 +645,7 @@ class AppController(private val deps: AppDependencies) {
     companion object {
         /** The range assumed for a spoken driver distance when no handicap range is known; the same one My Bag starts from. */
         private val DEFAULT_ASSUMED_RANGE = HandicapRange.ELEVEN_TO_FIFTEEN
+        const val CLEAR_NOT_POSSIBLE_NOW = "That score could not be cleared right now, so it is left as it is. Try again in a moment."
         const val SHARED_SCORE_STAYS_MESSAGE =
             "This score is already shared with your group and cannot be removed once it is sent. Change it with the stepper instead."
     }

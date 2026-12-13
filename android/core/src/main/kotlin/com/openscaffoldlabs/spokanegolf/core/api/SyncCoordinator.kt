@@ -47,7 +47,28 @@ class SyncCoordinator(
         val latestView: OutingView? = null,
     )
 
+    /** What [cancelQueued] did. */
+    enum class CancelResult {
+        /** Nothing for that hole was waiting. */
+        NOTHING_WAITING,
+
+        /** A waiting score was removed and will never be sent. */
+        CANCELLED,
+
+        /** The score is on its way to the server or already there, so it cannot be recalled. Nothing was changed. */
+        ALREADY_SENT,
+    }
+
+    /** One golfer's score for one hole of one outing on one server. */
+    private data class ScoreKey(val code: String, val hole: Int, val target: String?, val author: String, val tenant: String, val server: String)
+
+    private fun PendingScorePost.key(server: String) = ScoreKey(outingCode, hole, golferId, authorGolferId, tenantId, server)
+
     private val lock = Any()
+    /** Scores the server accepted. It cannot delete them, so they can no longer be cancelled. */
+    private val delivered = mutableSetOf<ScoreKey>()
+    /** Scores being sent right now. They may land at any moment, so they cannot be cancelled either. */
+    private val inFlight = mutableSetOf<ScoreKey>()
     private var outbox: ScoreOutbox = store.load()
     private var flushing = false
     private var failures = 0
@@ -99,21 +120,26 @@ class SyncCoordinator(
 
     /**
      * Drops the signed-in golfer's own waiting score for a hole so it is never sent. This cannot recall a score the
-     * server already has; the API has no way to delete one. True when a waiting score was removed.
+     * server already has or is receiving right now; the API has no way to delete one, so that case is reported as
+     * [CancelResult.ALREADY_SENT] and nothing is changed. The check and the removal happen under one lock, and a send
+     * claims its score under the same lock, so a score is either cancelled before it leaves or refused, never both.
      */
-    fun cancelQueued(outingCode: String, hole: Int, golferId: String? = null): Boolean {
-        val session = client?.currentSession() ?: return false
-        val server = client.baseUrl ?: return false
+    fun cancelQueued(outingCode: String, hole: Int, golferId: String? = null): CancelResult {
+        val session = client?.currentSession() ?: return CancelResult.NOTHING_WAITING
+        val server = client.baseUrl ?: return CancelResult.NOTHING_WAITING
+        val code = com.openscaffoldlabs.spokanegolf.core.OutingCode.normalizeForServer(outingCode) ?: return CancelResult.NOTHING_WAITING
         synchronized(lock) {
+            val key = ScoreKey(code, hole, golferId, session.golferId, session.tenantId, server)
+            if (key in delivered || key in inFlight) return CancelResult.ALREADY_SENT
             val before = outbox.pending
-            if (!outbox.cancel(outingCode, hole, golferId, session.golferId, session.tenantId, server)) return false
+            if (!outbox.cancel(outingCode, hole, golferId, session.golferId, session.tenantId, server)) return CancelResult.NOTHING_WAITING
             try {
                 store.save(outbox)
             } catch (e: Exception) {
                 outbox = ScoreOutbox(before.toMutableList())
                 throw e
             }
-            return true
+            return CancelResult.CANCELLED
         }
     }
 
@@ -158,13 +184,21 @@ class SyncCoordinator(
                     finish(post)
                     continue
                 }
+                // Claim the score for sending. A clear that won the lock first removed it from the queue; skip it.
+                val claimed = synchronized(lock) {
+                    (post in outbox.pending).also { if (it) inFlight += post.key(server) }
+                }
+                if (!claimed) continue
                 try {
                     latest = client.putScore(code, ScoreRequest(post.hole, post.strokes, post.golferId), using = session)
                     sent += 1
+                    synchronized(lock) { inFlight -= post.key(server); delivered += post.key(server) }
                     finish(post)
                     failures = 0
                     nextAttemptAtMillis = 0
                 } catch (e: ApiException) {
+                    // The server did not take it, so it is a waiting score again and may still be cancelled.
+                    synchronized(lock) { inFlight -= post.key(server) }
                     if (e.isPermanentRejection) {
                         dropped += Dropped(post, e.message)
                         finish(post)

@@ -31,7 +31,7 @@ body {
   line-height: 1.45;
   padding-bottom: env(safe-area-inset-bottom);
 }
-h1, h2, h3 { margin: 0; line-height: 1.2; font-weight: 650; }
+h1, h2, h3 { margin: 0; line-height: 1.2; font-weight: 650; overflow-wrap: anywhere; min-width: 0; }
 h1 { font-size: 1.5rem; }
 h2 { font-size: 1.15rem; }
 h3 { font-size: 1rem; }
@@ -57,7 +57,8 @@ p { margin: 0; }
   justify-content: space-between;
   min-height: 56px;
 }
-.brand { display: flex; align-items: center; gap: 10px; color: var(--blue); font-weight: 700; text-decoration: none; min-height: 44px; }
+#signout { flex: none; white-space: nowrap; }
+.brand { min-width: 0; display: flex; align-items: center; gap: 10px; color: var(--blue); font-weight: 700; text-decoration: none; min-height: 44px; }
 .brand img { border-radius: 8px; }
 
 .wrap { max-width: 1080px; margin: 0 auto; padding: 20px 16px 48px; }
@@ -131,7 +132,9 @@ table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nu
 th, td { padding: 8px 6px; text-align: left; border-bottom: 1px solid var(--rule); }
 th { font-weight: 650; font-size: 0.875rem; color: var(--quiet); }
 td.num, th.num { text-align: right; }
-.board td:nth-child(2) { max-width: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board th { white-space: nowrap; }
+.board th, .board td { padding-left: 4px; padding-right: 4px; }
+.board td:nth-child(2) { max-width: 7rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card th, .card td { text-align: center; padding: 2px; }
 .card th:first-child, .card td:first-child { position: sticky; left: 0; background: var(--sheet); text-align: left; padding-left: 6px; min-width: 56px; }
 .card th.player { min-width: 64px; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

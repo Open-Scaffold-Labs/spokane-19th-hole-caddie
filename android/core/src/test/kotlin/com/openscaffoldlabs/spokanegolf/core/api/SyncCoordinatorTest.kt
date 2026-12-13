@@ -201,4 +201,53 @@ class SyncCoordinatorTest {
         try { box.enqueue("K7M2PQ", 1, 4, golferId = "extra", authorGolferId = "a", tenantId = "t", nowMillis = 1, serverUrl = "http://api.test"); fail() } catch (e: ScoreOutboxException) { }
         assertEquals(OutingCode.parse("K7M2PQ")!!.value, box.pending.first().outingCode)
     }
+
+    /** A transport whose send waits on a latch, so a test can act while a score is on its way. */
+    private class Gated(val reply: Pair<Int, String>) : HttpTransport {
+        val started = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        override fun send(request: HttpRequest): HttpResponse {
+            started.countDown()
+            check(release.await(10, java.util.concurrent.TimeUnit.SECONDS)) { "test never released the send" }
+            return HttpResponse(reply.first, reply.second.toByteArray())
+        }
+    }
+
+    @Test fun s2_4_aClearThatOverlapsAnInFlightSendIsRefusedAndTheScoreStaysSent() {
+        val gate = Gated(200 to outingJson)
+        val sync = SyncCoordinator(SpokaneApiClient("http://api.test", tokens.also { it.save(StoredSession("tokA", "golferA", "tenant1")) }, gate), store) { now }
+        sync.enqueue("K7M2PQ", 3, 5)
+        val sending = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            val report = sending.submit<SyncCoordinator.Report> { sync.flush(force = true) }
+            assertTrue(gate.started.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            // The request is on the wire: the clear must not pretend it can stop it.
+            assertEquals(SyncCoordinator.CancelResult.ALREADY_SENT, sync.cancelQueued("K7M2PQ", 3))
+            gate.release.countDown()
+            assertEquals(1, report.get(10, java.util.concurrent.TimeUnit.SECONDS).sent)
+            // After it landed it still cannot be removed.
+            assertEquals(SyncCoordinator.CancelResult.ALREADY_SENT, sync.cancelQueued("K7M2PQ", 3))
+        } finally {
+            gate.release.countDown()
+            sending.shutdownNow()
+        }
+    }
+
+    @Test fun s2_4_aClearThatWinsBeforeTheSendKeepsTheScoreOffTheWire() {
+        val script = Script(mutableListOf(200 to outingJson))
+        val sync = setup(script)
+        sync.enqueue("K7M2PQ", 3, 5)
+        assertEquals(SyncCoordinator.CancelResult.CANCELLED, sync.cancelQueued("K7M2PQ", 3))
+        val report = sync.flush(force = true)
+        assertEquals(0, report.sent)
+        assertTrue(script.requests.none { it.url.endsWith("/scores") })
+        assertEquals(SyncCoordinator.CancelResult.NOTHING_WAITING, sync.cancelQueued("K7M2PQ", 3))
+    }
+
+    @Test fun s2_4_aFailedSendLeavesTheScoreCancellable() {
+        val sync = setup(Script(mutableListOf(null)))
+        sync.queueScore("K7M2PQ", 3, 5)
+        assertEquals(1, sync.pendingCount)
+        assertEquals(SyncCoordinator.CancelResult.CANCELLED, sync.cancelQueued("K7M2PQ", 3))
+    }
 }

@@ -142,14 +142,13 @@ android_check "android: no Play billing or in-app purchase"          'com\.andro
 android_check "android: no Firebase, Crashlytics, analytics or Play services SDKs" 'com\.google\.firebase|firebase-|crashlytics|com\.google\.android\.gms|play-services|google-services|com\.google\.android\.play|mixpanel|amplitude|segment\.analytics|appcenter|sentry|bugsnag|datadog|com\.facebook\.|appsflyer|adjust\.sdk|FirebaseAnalytics'
 android_check "android: no SQLite or Room"                           'androidx\.room|androidx\.sqlite|SQLiteOpenHelper|SQLiteDatabase|android\.database\.sqlite|sqlite3|\.sqlite\b|room-runtime|room-compiler|sqldelight'
 
-# Phase 2 (Dale-approved): Android speech and camera APIs stay inside their own app folders. Speech recognition and text to
-# speech live only in the app voice package, CameraX only in the app swing package, and LiteRT (the pose interpreter) only
-# in the app swing package. The core module, which holds no Android code, may use none of them.
-android_scoped_check() {
-  local label="$1" pattern="$2" allowed_dir="$3" hits
-  hits="$(grep -rInE --include='*.kt' --include='*.java' --exclude-dir=build --exclude-dir=.gradle -e "$pattern" android 2>/dev/null \
-    | grep -vE '\.(kt|java):[0-9]+:[[:space:]]*(//|\*|/\*)' \
-    | grep -vE "^android/app/src/(main|test|androidTest)/kotlin/com/openscaffoldlabs/spokanegolf/${allowed_dir}/")"
+# Android network APIs (S3-6). Raw network code may live only in android/core/src/main/kotlin/**/core/api/. Tests under
+# android/core/src/test may use local fakes (com.sun.net.httpserver). To scope another family of APIs (speech, camera) the
+# same way, add one more android_scoped call with its own pattern and allowed-path regex.
+android_scoped() {
+  local label="$1" pattern="$2" allowed="$3" hits
+  hits="$(grep -rInE --include='*.kt' --include='*.kts' --include='*.java' --exclude-dir=build --exclude-dir=.gradle --exclude-dir=node_modules -e "$pattern" android 2>/dev/null \
+    | grep -vE '\.(kts?|java):[0-9]+:[[:space:]]*(//|\*|/\*)' | grep -vE "$allowed")"
   if [ -n "$hits" ]; then
     echo "FAIL: $label"
     echo "$hits" | sed 's/^/  /'
@@ -158,9 +157,16 @@ android_scoped_check() {
     echo "ok:   $label"
   fi
 }
-android_scoped_check "android: SpeechRecognizer, RecognizerIntent and TextToSpeech only in the app voice package" 'android\.speech\.|SpeechRecognizer|RecognizerIntent|TextToSpeech' 'voice'
-android_scoped_check "android: androidx.camera only in the app swing package"                                'androidx\.camera' 'swing'
-android_scoped_check "android: LiteRT and TFLite interpreter only in the app swing package"                   'com\.google\.ai\.edge\.litert|org\.tensorflow\.lite|\bInterpreter\b|litert' 'swing'
+ANDROID_NET_PATTERN='HttpURLConnection|HttpsURLConnection|java\.net\.(URL|URLConnection|Socket|ServerSocket|DatagramSocket|http)\b|(^|[^A-Za-z_.])URL\(|\.toURL\(|(^|[^A-Za-z_])(Server|Datagram|SSL)?Socket(Factory)?\(|javax\.net\.|okhttp|OkHttp|android\.net\.http|java\.net\.http|HttpClient|retrofit|ktor|io\.ktor'
+ANDROID_NET_ALLOWED='^android/core/src/main/kotlin/[^:]*/core/api/[^:/]*\.kt:|^android/core/src/test/'
+android_scoped "android: network APIs only in core/src/main/.../core/api (tests may use local fakes)" "$ANDROID_NET_PATTERN" "$ANDROID_NET_ALLOWED"
+# Phase 2 (Dale-approved): Android speech and camera APIs stay inside their own app folders. Speech recognition and text to
+# speech live only in the app voice package, CameraX and LiteRT (the pose interpreter) only in the app swing package. The core
+# module, which holds no Android code, may use none of them. Gradle build files (.kts) may name the dependencies.
+ANDROID_APP_PKG='^android/app/src/(main|test|androidTest)/kotlin/com/openscaffoldlabs/spokanegolf'
+android_scoped "android: SpeechRecognizer, RecognizerIntent and TextToSpeech only in the app voice package" 'android\.speech\.|SpeechRecognizer|RecognizerIntent|TextToSpeech' "$ANDROID_APP_PKG/voice/|\.kts:"
+android_scoped "android: androidx.camera only in the app swing package"                                'androidx\.camera' "$ANDROID_APP_PKG/swing/|\.kts:"
+android_scoped "android: LiteRT and TFLite interpreter only in the app swing package"                   'com\.google\.ai\.edge\.litert|org\.tensorflow\.lite|\bInterpreter\b|litert' "$ANDROID_APP_PKG/swing/|\.kts:"
 
 # Brand names are checked everywhere in the repo (code, docs, data, CI), not only in code paths.
 brand_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude-dir=node_modules --exclude-dir=dist --exclude=guardrail-check.sh -e "$BRAND_PATTERN" . 2>/dev/null | drop_generated)"
