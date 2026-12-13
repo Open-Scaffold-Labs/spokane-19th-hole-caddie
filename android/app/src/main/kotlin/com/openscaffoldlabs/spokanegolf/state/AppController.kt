@@ -99,7 +99,7 @@ class AppController(private val deps: AppDependencies) {
     val state: StateFlow<AppState> = _state.asStateFlow()
 
     private var client: SpokaneApiClient? = null
-    private var sync: SyncCoordinator? = null
+    @Volatile private var sync: SyncCoordinator? = null
     private var builtFor: String? = null
 
     init {
@@ -289,7 +289,12 @@ class AppController(private val deps: AppDependencies) {
         }
     }
 
-    private fun afterSync(report: SyncCoordinator.Report) {
+    private fun afterSync(report: SyncCoordinator.Report, from: SyncCoordinator) {
+        // The address changed while this send ran: its outing view and refusals belong to the old server. Drop them.
+        if (sync !== from) {
+            refreshCounts()
+            return
+        }
         report.latestView?.let { view -> saveShared(SharedOutingState(view.outing.code, view)) }
         _state.update { it.copy(notice = report.dropped.firstOrNull()?.message ?: it.notice) }
         refreshCounts()
@@ -298,7 +303,7 @@ class AppController(private val deps: AppDependencies) {
     /** Sends anything waiting. Safe to call often; it backs off by itself while offline. */
     fun flushPending() {
         val coordinator = sync ?: return
-        guarded { afterSync(coordinator.flush()) }
+        guarded { afterSync(coordinator.flush(), coordinator) }
     }
 
     // ---- Account ---------------------------------------------------------------------------------------------------

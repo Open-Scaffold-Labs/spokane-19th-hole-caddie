@@ -201,4 +201,46 @@ class SharedOutingSafetyTest {
         assertEquals(1, h.outbox.load().count)
         assertEquals("http://api.test", h.outbox.load().pending.single().serverUrl)
     }
+
+    @Test fun p3_aSendFinishingAfterTheAddressChangedCannotRestoreTheOldOuting() {
+        val (h, c) = joined()
+        val reachable = h.server.route
+        val started = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        h.server.route = { r ->
+            if (r.url.endsWith("/scores")) {
+                started.countDown()
+                check(release.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            }
+            reachable(r)
+        }
+        c.setOwnScore(6, 4)
+        val sending = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            val flush = sending.submit { c.flushPending() }
+            assertTrue(started.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            c.setApiBaseUrl("https://other.example.org")
+            assertNull(c.state.value.shared)
+            release.countDown()
+            flush.get(10, java.util.concurrent.TimeUnit.SECONDS)
+        } finally {
+            release.countDown()
+            sending.shutdownNow()
+        }
+        assertNull(h.sharedStore.load())
+        assertNull(c.state.value.shared)
+    }
+
+    @Test fun p2_aTimeoutAfterTheServerCommittedKeepsTheCardAndTheServerInAgreement() {
+        val (h, c) = joined()
+        h.server.downBeforeSend = false // the request went out; the answer never came back
+        h.server.route = { null }
+        c.setOwnScore(8, 4)
+        c.flushPending()
+        h.server.route = server().route
+        c.setOwnScore(8, null)
+        assertEquals(4, c.state.value.round.scores[8])
+        assertEquals(AppController.SHARED_SCORE_STAYS_MESSAGE, c.state.value.notice)
+        assertEquals(1, c.state.value.pendingScores) // still queued; the next send settles it
+    }
 }
