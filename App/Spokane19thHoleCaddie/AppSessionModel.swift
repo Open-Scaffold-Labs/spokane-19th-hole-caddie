@@ -9,7 +9,10 @@ import SpokaneGolfCore
 final class AppSessionModel {
     /// Launch argument used by UI tests to start from the default state (Caddie pane, hole 1) with no saved scene state.
     static let uiTestingResetArgument = "--uitesting-reset"
-    static var isUITestingReset: Bool { ProcessInfo.processInfo.arguments.contains(uiTestingResetArgument) }
+    static var isUITestingReset: Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.contains(uiTestingResetArgument) || arguments.contains(GolferSession.uiTestResetArgument)
+    }
     /// Launch argument for UI tests and screenshots (`xcrun simctl launch … --launch-swing-coach`): opens The Caddie
     /// on the Swing Coach. Only applied together with a fresh start, never over a restored session.
     static let launchSwingCoachArgument = "--launch-swing-coach"

@@ -1,0 +1,67 @@
+import SpokaneGolfCore
+import SwiftUI
+
+/// Window geometry in points. Read from the window's own layout, never from `UIScreen`.
+private struct WindowMetrics: Hashable {
+    var width: Double
+    var leadingInset: Double
+    var trailingInset: Double
+}
+
+/// The one view above the layout switch. It reads the window size, picks single pane or two panes with
+/// `DuoLayoutRules`, and shows onboarding or the main tabs. All state lives in `AppSessionModel` and `GolferSession`,
+/// so folding and unfolding the iPhone Duo never loses anything.
+struct AppRootView: View {
+    @Environment(AppSessionModel.self) private var model
+    @Environment(GolferSession.self) private var session
+    @Environment(\.scenePhase) private var scenePhase
+    @SceneStorage("spokane.session") private var sessionData = Data()
+    @State private var didRestore = false
+
+    var body: some View {
+        GeometryReader { proxy in
+            // The reader sits inside the safe area, so add the insets back to get the full window width.
+            let metrics = WindowMetrics(
+                width: Double(proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing),
+                leadingInset: Double(proxy.safeAreaInsets.leading),
+                trailingInset: Double(proxy.safeAreaInsets.trailing)
+            )
+            let mode = DuoLayoutRules.layoutMode(
+                forWindowWidth: metrics.width,
+                trailingSafeInset: metrics.trailingInset,
+                leadingSafeInset: metrics.leadingInset
+            )
+            Group {
+                if session.showsOnboarding {
+                    OnboardingFlowView(mode: mode)
+                } else {
+                    MainTabView(mode: mode, windowWidth: proxy.size.width)
+                }
+            }
+            .onChange(of: metrics, initial: true) { _, new in
+                model.handleWindowResize(width: new.width, trailingSafeInset: new.trailingInset, leadingSafeInset: new.leadingInset)
+            }
+        }
+        .background(YardageBook.paper.ignoresSafeArea())
+        .onAppear {
+            guard !didRestore else { return }
+            didRestore = true
+            if AppSessionModel.isUITestingReset {
+                // The scene's saved session is the only app-model state to clear; the golfer session resets itself.
+                sessionData = Data()
+                model.applyLaunchArguments()
+            } else if !sessionData.isEmpty {
+                model.restore(from: sessionData)
+            } else {
+                model.applyLaunchArguments()
+            }
+            session.handleBecameActive()
+        }
+        .onChange(of: model.state) { _, _ in
+            sessionData = model.encodedState()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { session.handleBecameActive() }
+        }
+    }
+}

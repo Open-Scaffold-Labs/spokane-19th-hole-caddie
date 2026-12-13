@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# mac-verify-v1.sh — Mac verification pass for the Spokane 19th Hole & Caddie v1 slice.
+# mac-verify-v0.2.sh — Mac verification pass for Spokane 19th Hole & Caddie v0.2.0 (build 2).
 # Run from the repo root on macOS:
-#   bash scripts/mac-verify-v1.sh
+#   bash scripts/mac-verify-v0.2.sh
 # Needs an Xcode with the iOS 27.1+ SDK. If the selected Xcode is older, the script picks the newest
 # /Applications/Xcode*.app that has iOS 27.1+ (or honor DEVELOPER_DIR if you set it yourself).
 # Idempotent: safe to re-run. Regenerates the git-ignored .xcodeproj, reuses or creates one iPhone 16 simulator
-# (393 x 852 pt) on an iOS 27.1+ runtime, and overwrites ./screenshots-local/. Nothing is pushed or uploaded.
+# (393 x 852 pt) on an iOS 27.1+ runtime, and overwrites ./screenshots-local/ plus docs/screenshots/v0.2/. Nothing is pushed
+# or uploaded. The flow UI test attaches onboarding, home, play-voice-caddie, nineteenth-hole, my-bag and profile screenshots;
+# this script exports them as docs/screenshots/v0.2/iphone16-<name>.png and duo-closed-<name>.png.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -107,7 +109,7 @@ fi
 say "4. Generate the Xcode project"
 if ! command -v xcodegen >/dev/null 2>&1; then
   echo "xcodegen is not installed. Install it with:  brew install xcodegen"
-  echo "Then re-run:  bash scripts/mac-verify-v1.sh"
+  echo "Then re-run:  bash scripts/mac-verify-v0.2.sh"
   exit 2
 fi
 xcodegen generate 2>&1 | tee "$LOGS/xcodegen.log"
@@ -133,31 +135,50 @@ say "5. Build and test in the simulators"
 if [ -n "$IPHONE_UDID" ]; then run_tests "$IPHONE_UDID" "$IPHONE_NAME" iphone; else fail "No iPhone simulator on iOS $MIN_IOS+ found."; fi
 if [ -n "$DUO_UDID" ]; then run_tests "$DUO_UDID" "$DUO_NAME" duo; else warn "No iPhone Duo simulator found; skipping the Duo test run."; fi
 
-# The iPhone UI tests rotate to landscape (852 pt wide, two panes) and attach a screenshot named two-pane-landscape.
-if [ -d "$LOGS/iphone.xcresult" ]; then
-  rm -rf "$LOGS/attachments" && mkdir -p "$LOGS/attachments"
-  if xcrun xcresulttool export attachments --path "$LOGS/iphone.xcresult" --output-path "$LOGS/attachments" >/dev/null 2>&1; then
-    # attachment name prefix -> screenshot file. Landscape captures are turned upright below.
-    for pair in "two-pane-landscape:phone-landscape-two-pane-852x393.png" "swing-coach-landscape:swing-coach-landscape-852x393.png" \
-        "hole-card-competition-off:hole-card-competition-off-393x852.png" "hole-card-competition-on:hole-card-competition-on-393x852.png"; do
-      NAME="${pair%%:*}"; FILE="${pair#*:}"
-      SHOT="$(/usr/bin/python3 -c 'import json,sys
+# The flow UI test attaches one screenshot per screen. Export them into docs/screenshots/v0.2 with a device prefix.
+SHOTS="$ROOT/docs/screenshots/v0.2"
+mkdir -p "$SHOTS"
+FLOW_NAMES="onboarding home play-voice-caddie nineteenth-hole my-bag profile"
+# export_flow_shots XCRESULT PREFIX
+export_flow_shots() {
+  local xcresult="$1" prefix="$2" dir name file
+  [ -d "$xcresult" ] || { warn "no $xcresult to export screenshots from"; return; }
+  dir="$LOGS/attachments-$prefix"
+  rm -rf "$dir" && mkdir -p "$dir"
+  if ! xcrun xcresulttool export attachments --path "$xcresult" --output-path "$dir" >/dev/null 2>&1; then
+    warn "could not export attachments from $xcresult"; return
+  fi
+  for name in $FLOW_NAMES; do
+    file="$(/usr/bin/python3 -c 'import json,sys
 for t in json.load(open(sys.argv[1])):
     for a in t["attachments"]:
         if a["suggestedHumanReadableName"].startswith(sys.argv[2]):
-            print(a["exportedFileName"]); sys.exit()' "$LOGS/attachments/manifest.json" "$NAME" 2>/dev/null)"
-      if [ -n "$SHOT" ]; then
-        DEST="$OUT/$FILE"
-        cp "$LOGS/attachments/$SHOT" "$DEST"
-        # XCUIScreen captures the raw portrait framebuffer; turn landscape captures upright (landscape-left content).
-        # Portrait captures (file names ending in -393x852) are already upright.
-        W="$(sips -g pixelWidth "$DEST" | awk '/pixelWidth/ {print $2}')"; H="$(sips -g pixelHeight "$DEST" | awk '/pixelHeight/ {print $2}')"
-        case "$FILE" in *-852x393.png) if [ "$W" -lt "$H" ]; then sips -r 270 "$DEST" >/dev/null; fi ;; esac
-        echo "saved $DEST"
-      else
-        warn "no '$NAME' screenshot attachment in the iPhone test results"
-      fi
-    done
+            print(a["exportedFileName"]); sys.exit()' "$dir/manifest.json" "$name" 2>/dev/null)"
+    if [ -n "$file" ]; then
+      cp "$dir/$file" "$SHOTS/$prefix-$name.png"
+      echo "saved docs/screenshots/v0.2/$prefix-$name.png"
+    else
+      fail "no '$name' screenshot attachment in $xcresult (did the flow test run?)"
+    fi
+  done
+}
+export_flow_shots "$LOGS/iphone.xcresult" iphone16
+export_flow_shots "$LOGS/duo.xcresult" duo-closed
+
+# The two-pane layout picture comes from the iPhone landscape fold-band test (852 pt wide). XCUIScreen captures the raw
+# portrait framebuffer, so turn it upright.
+if [ -f "$LOGS/attachments-iphone16/manifest.json" ]; then
+  PANE="$(/usr/bin/python3 -c 'import json,sys
+for t in json.load(open(sys.argv[1])):
+    for a in t["attachments"]:
+        if a["suggestedHumanReadableName"].startswith("two-pane-landscape"):
+            print(a["exportedFileName"]); sys.exit()' "$LOGS/attachments-iphone16/manifest.json" 2>/dev/null)"
+  if [ -n "$PANE" ]; then
+    cp "$LOGS/attachments-iphone16/$PANE" "$OUT/phone-landscape-two-pane-852x393.png"
+    W="$(sips -g pixelWidth "$OUT/phone-landscape-two-pane-852x393.png" | awk '/pixelWidth/ {print $2}')"
+    H="$(sips -g pixelHeight "$OUT/phone-landscape-two-pane-852x393.png" | awk '/pixelHeight/ {print $2}')"
+    if [ "$W" -lt "$H" ]; then sips -r 270 "$OUT/phone-landscape-two-pane-852x393.png" >/dev/null; fi
+    echo "saved $OUT/phone-landscape-two-pane-852x393.png"
   fi
 fi
 
@@ -174,7 +195,7 @@ launch_fresh() {
   xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1 || true
   xcrun simctl terminate "$udid" "$BUNDLE_ID" >/dev/null 2>&1 || true
   [ -n "$APP" ] && xcrun simctl install "$udid" "$APP" >/dev/null 2>&1
-  xcrun simctl launch "$udid" "$BUNDLE_ID" --uitesting-reset "$@" >/dev/null 2>&1
+  xcrun simctl launch "$udid" "$BUNDLE_ID" -uiTestReset -uiTestSkipOnboarding "$@" >/dev/null 2>&1
   sleep 4
 }
 
@@ -219,15 +240,14 @@ fi
 cat <<'EOF'
 
 Check each screenshot:
-  phone-393x852.png, duo-closed-466x678.png: single pane, course selector and The Caddie | The 19th Hole switch.
-  swing-coach-phone-393x852.png: Swing Coach with sample label, keyframes, privacy badge; lighter Hole card | Swing Coach tabs.
-  swing-coach-landscape-852x393.png: Swing Coach in two panes (frame left, coach right).
-  hole-card-competition-off/on-393x852.png: hole card scrolled to Elevation, Plays like and the Competition Mode toggle.
-  phone-landscape-two-pane-852x393.png, duo-open-951x669.png: two panes, blank gutter on the window center,
-  nothing tappable or text within 40 pt either side of the center (x = 435..515 on the 951 pt Duo),
-  nothing hidden under the trailing system rail.
+  docs/screenshots/v0.2/iphone16-*.png and duo-closed-*.png: onboarding, home, play-voice-caddie (the confirmation chip with
+  Log / Edit / Undo), nineteenth-hole, my-bag, profile. Yardage Book look, no emoji, no frosted glass.
+  phone-393x852.png, duo-closed-466x678.png: Home in a single pane with the bottom tab bar.
+  swing-coach-phone-393x852.png: Swing Coach with sample label, keyframes, privacy badge.
+  phone-landscape-two-pane-852x393.png, duo-open-951x669.png: two panes (sidebar left, section right), blank gutter on the
+  window center, nothing tappable or text within 40 pt either side of the center (x = 435..515 on the 951 pt Duo).
 EOF
 
 say "Result"
-if [ "$FAILURES" -eq 0 ]; then echo "mac-verify-v1: all automated steps passed"; exit 0; fi
-echo "mac-verify-v1: $FAILURES step(s) failed; see $LOGS"; exit 1
+if [ "$FAILURES" -eq 0 ]; then echo "mac-verify-v0.2: all automated steps passed"; exit 0; fi
+echo "mac-verify-v0.2: $FAILURES step(s) failed; see $LOGS"; exit 1

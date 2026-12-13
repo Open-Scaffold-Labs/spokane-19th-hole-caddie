@@ -1,7 +1,7 @@
 name: CI
 
 # STD-41 checks for the Spokane 19th Hole & Caddie repo. Linux only: the SwiftUI app and Vision layer build on a Mac
-# (scripts/mac-verify-v1.sh); here we run the SpokaneGolfCore package tests, the guardrail scan and the STD-63
+# (scripts/mac-verify-v0.2.sh); here we run the SpokaneGolfCore package tests, the guardrail scan and the STD-63
 # Postgres 17 migration / row-level-security checks.
 on:
   pull_request:
