@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "data": {
+    "golferId": "55555555-5555-4555-8555-555555555555",
+    "email": "dale@example.org",
+    "name": "Dale",
+    "coursePassID": "SPK-1234",
+    "tenantId": "829bfee1-c64a-53c9-89b4-8a7d8513adef"
+  }
+}

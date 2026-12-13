@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "data": {
+    "courses": [
+      {
+        "slug": "downriver",
+        "name": "Downriver Golf Course",
+        "displayName": "Downriver",
+        "par": 71,
+        "yards": 6130,
+        "address": "3225 N. Columbia Circle, Spokane, WA 99205",
+        "proShopPhone": "509.327.5269",
+        "cityPageUrl": "https://my.spokanecity.org/golf/downriver/"
+      }
+    ]
+  }
+}

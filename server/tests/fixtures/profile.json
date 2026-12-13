@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "data": {
+    "name": "Dale",
+    "coursePassID": "SPK-1234",
+    "handicapRange": "sixToTen",
+    "homeCourse": "indian-canyon",
+    "bag": [
+      {
+        "club": "driver",
+        "carryYards": 250,
+        "isEstimate": false
+      },
+      {
+        "club": "iron7",
+        "carryYards": 150,
+        "brandModel": "Example 7",
+        "isEstimate": true
+      },
+      {
+        "club": "putter",
+        "isEstimate": false
+      }
+    ]
+  }
+}
