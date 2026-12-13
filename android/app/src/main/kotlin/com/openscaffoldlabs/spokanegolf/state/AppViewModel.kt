@@ -46,9 +46,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    /** Swing Coach results live here, in memory only, so they survive tab changes, rotation and folding. */
+    val swingCoach = com.openscaffoldlabs.spokanegolf.swing.SwingCoachModel()
+
     private val lanes = WorkLanes(viewModelScope, localThread, netThread, controller)
 
     val state: StateFlow<AppState> get() = controller.state
+
+    /** For work that must stop when the screen's owner goes away, such as analyzing a clip. */
+    val scope get() = viewModelScope
 
     /** A quick local change (never touches the network). */
     fun local(block: AppController.() -> Unit) { lanes.local(block) }
