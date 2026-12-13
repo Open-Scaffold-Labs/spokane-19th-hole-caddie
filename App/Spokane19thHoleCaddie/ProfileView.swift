@@ -17,7 +17,8 @@ struct ProfileView: View {
                 voiceCard
                 intentsCard
                 setupCard
-                Text("Version 0.2.0 (2). Your profile, shot log and rounds stay on this phone.")
+                creditsCard
+                Text("Version \(Self.versionLabel). Your profile, shot log and rounds stay on this phone.")
                     .font(YardageBook.caption)
                     .foregroundStyle(YardageBook.quietInk)
                     .accessibilityIdentifier("profile.version")
@@ -27,6 +28,35 @@ struct ProfileView: View {
         .scrollIndicators(.hidden)
         .floatingTabBarClearance()
         .screenRoot("profile.root")
+    }
+
+    /// "0.2.0 (4)" from the bundle, so the label always matches the build installed from TestFlight.
+    static var versionLabel: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(version) (\(build))"
+    }
+
+    // MARK: Credits
+
+    /// Where the course data comes from. OpenStreetMap's ODbL licence requires this credit to be visible in the app.
+    private var creditsCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            CardTitle(text: "Course data")
+            Text("Map data © OpenStreetMap contributors, available under the Open Database License (openstreetmap.org/copyright).")
+                .font(YardageBook.caption)
+                .foregroundStyle(YardageBook.quietInk)
+                .accessibilityIdentifier("profile.osmCredit")
+            Text("Course par, yardage totals and ratings: City of Spokane Parks & Recreation. Elevation: U.S. Geological Survey, 3D Elevation Program.")
+                .font(YardageBook.caption)
+                .foregroundStyle(YardageBook.quietInk)
+            Text("Privacy policy: openscaffoldlabs.com/apps/spokane-19th-hole-caddie/privacy")
+                .font(YardageBook.caption)
+                .foregroundStyle(YardageBook.quietInk)
+                .textSelection(.enabled)
+        }
+        .sheetCard()
     }
 
     // MARK: Identity
