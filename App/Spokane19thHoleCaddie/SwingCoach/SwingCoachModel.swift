@@ -14,6 +14,8 @@ final class SwingCoachModel {
     private(set) var session = SwingCoachSessionState()
     private(set) var answer: SwingCoachAnswer?
     private(set) var stills: [SwingKeyframePhase: SwingKeyframeStill] = [:]
+    /// The camera view the golfer picked, or nil for Auto (detected from the clip). Reset to Auto for every new clip.
+    private(set) var cameraViewChoice: SwingCameraView?
     private(set) var isAnalyzing = false
     private(set) var errorMessage: String?
     /// The clip import in flight, if any, so it can be cancelled when the sample is restored or Competition Mode locks Swing Coach.
@@ -33,6 +35,28 @@ final class SwingCoachModel {
         guard let report else { return nil }
         let index = report.keyframes.index(for: phase)
         return capture.frames.indices.contains(index) ? capture.frames[index] : nil
+    }
+
+    /// "Camera: Face on (auto)" or "Camera: Face on (set by you)", shown beside the frame.
+    var cameraBadge: String? {
+        guard let report, let view = report.cameraView else { return nil }
+        return "Camera: \(view.title) (\(report.cameraViewSource == .manual ? "set by you" : "auto"))"
+    }
+
+    /// Re-analyzes the clip already in memory as the chosen view (nil = Auto). No re-import: the poses are kept, so
+    /// this is instant. Keyframes do not depend on the camera view, so the stills normally stay valid; any phase whose
+    /// frame did move loses its still and is drawn on the plain sheet. The coach answer and marks are reset because
+    /// the numbers behind them changed.
+    func setCameraView(_ view: SwingCameraView?) {
+        guard view != cameraViewChoice, !isAnalyzing,
+              let newReport = try? SwingBiomechanicsAnalyzer.analyze(capture, cameraView: view) else { return }
+        if let old = report?.keyframes, old != newReport.keyframes {
+            stills = stills.filter { old.index(for: $0.key) == newReport.keyframes.index(for: $0.key) }
+        }
+        cameraViewChoice = view
+        report = newReport
+        session.reset()
+        answer = nil
     }
 
     func select(_ phase: SwingKeyframePhase) {
@@ -111,6 +135,7 @@ final class SwingCoachModel {
         self.capture = capture
         self.report = report ?? (try? SwingBiomechanicsAnalyzer.analyze(capture))
         self.stills = stills
+        cameraViewChoice = nil
         session.reset()
         answer = nil
         errorMessage = nil

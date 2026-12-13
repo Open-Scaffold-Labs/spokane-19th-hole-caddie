@@ -77,7 +77,7 @@ struct SwingCoachView: View {
 
     private var studyColumn: some View {
         VStack(alignment: .leading, spacing: 14) {
-            YardageHeader(title: "Swing Coach", subtitle: "The Caddie · down-the-line view")
+            YardageHeader(title: "Swing Coach", subtitle: "The Caddie · down-the-line or face-on view")
             CaddieModeSwitcher()
             importBar
             if coach.isSample {
@@ -99,6 +99,7 @@ struct SwingCoachView: View {
                     .font(YardageBook.caption)
                     .foregroundStyle(YardageBook.now)
             }
+            cameraControls
             frameView
             SegmentedButtons(
                 label: "Keyframe",
@@ -106,6 +107,31 @@ struct SwingCoachView: View {
                 selection: Binding(get: { coach.session.selectedPhase }, set: { coach.select($0) })
             )
             overlayToggles
+        }
+    }
+
+    /// Which camera view the numbers were read as, plus Auto / Down the line / Face on to change it.
+    private var cameraControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let badge = coach.cameraBadge {
+                Text(badge)
+                    .font(.system(.caption, weight: .semibold))
+                    .foregroundStyle(YardageBook.ink)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(YardageBook.hairline, lineWidth: 1))
+                    .accessibilityIdentifier("swingCoach.cameraBadge")
+            }
+            SegmentedButtons(
+                label: "Camera view",
+                options: [
+                    (value: Optional<SwingCameraView>.none, title: "Auto"),
+                    (value: Optional(SwingCameraView.downTheLine), title: "Down the line"),
+                    (value: Optional(SwingCameraView.faceOn), title: "Face on"),
+                ],
+                selection: Binding(get: { coach.cameraViewChoice }, set: { coach.setCameraView($0) })
+            )
+            .disabled(coach.isAnalyzing)
         }
     }
 
@@ -302,7 +328,7 @@ struct SwingCoachView: View {
                     .foregroundStyle(YardageBook.quietInk)
                     .fixedSize(horizontal: false, vertical: true)
                 if let view = report.cameraView {
-                    Text("Camera: \(view.title), detected from your address position")
+                    Text("Camera: \(view.title), \(report.cameraViewSource == .manual ? "set by you" : "detected from your address position")")
                         .font(YardageBook.caption)
                         .foregroundStyle(YardageBook.quietInk)
                         .accessibilityIdentifier("swingCoach.cameraView")

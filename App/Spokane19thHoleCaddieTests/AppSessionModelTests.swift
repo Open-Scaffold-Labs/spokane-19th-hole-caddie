@@ -86,6 +86,31 @@ final class AppSessionModelTests: XCTestCase {
         XCTAssertEqual(SampleSwingSequence.label, "Sample swing — import a video clip to analyze your own swing")
     }
 
+    func testSwingCoachCameraViewOverrideReanalyzesInMemoryAndResetsTheAnswer() {
+        let coach = AppSessionModel().swingCoach
+        XCTAssertEqual(coach.report?.cameraView, .downTheLine)
+        XCTAssertEqual(coach.cameraBadge, "Camera: Down the line (auto)")
+        coach.ask(.drillCue)
+        XCTAssertNotNil(coach.answer)
+        let keyframes = coach.report?.keyframes
+
+        coach.setCameraView(.faceOn)
+        XCTAssertEqual(coach.report?.cameraView, .faceOn)
+        XCTAssertEqual(coach.cameraViewChoice, .faceOn)
+        XCTAssertEqual(coach.cameraBadge, "Camera: Face on (set by you)")
+        XCTAssertNil(coach.answer, "the answer is reset because the numbers behind it changed")
+        XCTAssertEqual(coach.session, SwingCoachSessionState())
+        XCTAssertEqual(coach.report?.keyframes, keyframes, "keyframes do not depend on the camera view")
+
+        coach.setCameraView(nil)
+        XCTAssertEqual(coach.report?.cameraView, .downTheLine)
+        XCTAssertEqual(coach.cameraBadge, "Camera: Down the line (auto)")
+
+        coach.setCameraView(.faceOn)
+        coach.showSample()
+        XCTAssertNil(coach.cameraViewChoice, "a new clip goes back to Auto")
+    }
+
     // MARK: Swing Coach lock (USGA Rule 4.3a)
 
     func testSwingCoachIsLockedWhileCompetitionModeIsOn() {
