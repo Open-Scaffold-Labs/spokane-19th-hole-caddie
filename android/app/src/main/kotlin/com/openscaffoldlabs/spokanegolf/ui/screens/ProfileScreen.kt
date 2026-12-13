@@ -60,11 +60,15 @@ fun ProfileScreen(viewModel: AppViewModel, state: AppState) {
     )
 }
 
+/** A half-typed password lives in saved instance state, so rotation or a fold change does not wipe it. It is never written to disk by the app. */
+@Composable
+internal fun rememberDraftPassword() = rememberSaveable { mutableStateOf("") }
+
 @Composable
 private fun AccountCard(viewModel: AppViewModel, state: AppState) {
     var creating by rememberSaveable { mutableStateOf(false) }
     var email by rememberSaveable { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
+    var password by rememberDraftPassword()
     var name by rememberSaveable { mutableStateOf("") }
     var passId by rememberSaveable { mutableStateOf("") }
     val scope = rememberCoroutineScope()
