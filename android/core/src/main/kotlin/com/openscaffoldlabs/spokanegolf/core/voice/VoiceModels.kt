@@ -3,8 +3,10 @@ package com.openscaffoldlabs.spokanegolf.core.voice
 import com.openscaffoldlabs.spokanegolf.core.Club
 import com.openscaffoldlabs.spokanegolf.core.HandicapRange
 import com.openscaffoldlabs.spokanegolf.core.SpokaneCourse
+import kotlinx.serialization.Serializable
 
 /** One shot spoken by the golfer. Every field is optional except the hole; the parser fills what it heard. */
+@Serializable
 data class ShotDraft(
     val hole: Int,
     val club: Club? = null,
