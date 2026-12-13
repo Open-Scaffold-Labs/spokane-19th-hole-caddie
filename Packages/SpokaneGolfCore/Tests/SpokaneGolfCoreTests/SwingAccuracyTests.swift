@@ -142,6 +142,15 @@ final class SwingAccuracyTests: XCTestCase {
         XCTAssertFalse(same.notes.contains { $0.contains("You chose") })
     }
 
+    func testBothViewsAnalyzeTheSampleTheAppShowsFirst() throws {
+        // The Swing Coach screen starts on this sample and lets the golfer switch the view without re-importing.
+        for view in [nil, SwingCameraView.downTheLine, .faceOn] {
+            let report = try SwingBiomechanicsAnalyzer.analyze(SampleSwingSequence.preview, cameraView: view)
+            XCTAssertTrue(report.keyframes.isStrictlyOrdered)
+            XCTAssertEqual(report.cameraView, view ?? .downTheLine)
+        }
+    }
+
     // MARK: Keyframes ignore a setup waggle
 
     func testKeyframesIgnoreAWaggleBeforeTheSwing() throws {
