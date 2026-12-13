@@ -23,6 +23,8 @@ public struct RoundSessionState: Codable, Equatable, Sendable {
     public var leaderboardMode: LeaderboardMode
     /// Hole card or Swing Coach inside The Caddie. Older saved sessions have no value and restore as the hole card.
     public var caddieMode: CaddieMode
+    /// Rules-of-Golf competition mode: hides elevation and plays-like. Older saved sessions restore as off.
+    public var competitionMode: Bool
 
     public init(
         selectedCourseID: SpokaneCourse = .downriver,
@@ -31,7 +33,8 @@ public struct RoundSessionState: Codable, Equatable, Sendable {
         enteredScores: [String: [String: [Int: Int]]] = [:],
         selectedPane: SessionPane = .caddie,
         leaderboardMode: LeaderboardMode = .net,
-        caddieMode: CaddieMode = .holeCard
+        caddieMode: CaddieMode = .holeCard,
+        competitionMode: Bool = false
     ) {
         self.selectedCourseID = selectedCourseID
         self.activeRoundID = activeRoundID
@@ -40,10 +43,11 @@ public struct RoundSessionState: Codable, Equatable, Sendable {
         self.selectedPane = selectedPane
         self.leaderboardMode = leaderboardMode
         self.caddieMode = caddieMode
+        self.competitionMode = competitionMode
     }
 
     private enum CodingKeys: String, CodingKey {
-        case selectedCourseID, activeRoundID, selectedHole, enteredScores, selectedPane, leaderboardMode, caddieMode
+        case selectedCourseID, activeRoundID, selectedHole, enteredScores, selectedPane, leaderboardMode, caddieMode, competitionMode
     }
 
     public init(from decoder: Decoder) throws {
@@ -55,6 +59,7 @@ public struct RoundSessionState: Codable, Equatable, Sendable {
         selectedPane = try c.decode(SessionPane.self, forKey: .selectedPane)
         leaderboardMode = try c.decodeIfPresent(LeaderboardMode.self, forKey: .leaderboardMode) ?? .net
         caddieMode = try c.decodeIfPresent(CaddieMode.self, forKey: .caddieMode) ?? .holeCard
+        competitionMode = try c.decodeIfPresent(Bool.self, forKey: .competitionMode) ?? false
     }
 }
 
@@ -125,6 +130,10 @@ public final class RoundSessionStore {
         state.caddieMode = mode
     }
 
+    public func setCompetitionMode(_ on: Bool) {
+        state.competitionMode = on
+    }
+
     public func selectLeaderboardMode(_ mode: LeaderboardMode) {
         state.leaderboardMode = mode
     }
@@ -154,11 +163,35 @@ public final class RoundSessionStore {
 
     public var availableRounds: [Round] { FictionalSpokaneRounds.rounds(for: state.selectedCourseID) }
 
+    /// Net once the selected course publishes stroke indexes; gross, labeled as pending, until then.
+    public var scoringBasis: ScoringBasis { ScoringBasis.forCourse(state.selectedCourseID) }
+
+    /// The leaderboard mode actually shown: the saved choice when net is possible, otherwise gross. The saved choice
+    /// is kept, so it comes back once the course's stroke indexes are published.
+    public var effectiveLeaderboardMode: LeaderboardMode {
+        scoringBasis.usesNet ? state.leaderboardMode : .gross
+    }
+
+    /// Plays-like calculator for the current competition mode setting.
+    public var playsLikeCalculator: PlaysLikeCalculator { PlaysLikeCalculator(competitionMode: state.competitionMode) }
+
+    /// playerID -> handicap strokes not applied because stroke indexes are pending. Empty when nothing is pending.
+    public var pendingHandicapStrokes: [String: Int] {
+        guard let round = activeRound else { return [:] }
+        var result: [String: Int] = [:]
+        for player in round.players {
+            let pending = round.scorecard(for: player).pendingHandicapStrokes
+            if pending > 0 { result[player.id] = pending }
+        }
+        return result
+    }
+
+    /// Nassau on net strokes when stroke indexes are published, otherwise on gross strokes (see `scoringBasis`).
     public func nassau() -> NassauResult? {
         guard let round = activeRound, let sides = round.defaultNassauSides,
               let config = try? NassauConfig(sideA: sides.a, sideB: sides.b, stakeCents: Self.nassauStakeCents)
         else { return nil }
-        return GameEngine.settleNassau(config, scores: round.effectiveScores(net: true))
+        return GameEngine.settleNassau(config, scores: round.effectiveScores(net: scoringBasis.usesNet))
     }
 
     public func skins() -> SkinsResult? {

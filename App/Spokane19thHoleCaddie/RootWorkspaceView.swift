@@ -38,8 +38,11 @@ struct RootWorkspaceView: View {
             if AppSessionModel.isUITestingReset {
                 // The app keeps no UserDefaults state; the scene's saved session is the only thing to clear.
                 sessionData = Data()
+                model.applyLaunchArguments()
             } else if !sessionData.isEmpty {
                 model.restore(from: sessionData)
+            } else {
+                model.applyLaunchArguments()
             }
         }
         .onChange(of: model.state) { _, _ in

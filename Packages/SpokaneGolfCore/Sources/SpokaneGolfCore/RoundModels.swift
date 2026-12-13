@@ -175,6 +175,12 @@ public struct Scorecard: Equatable, Sendable {
         course.hasPublishedStrokeIndexes ? 0 : max(0, handicap) % 18
     }
 
+    /// Every handicap stroke this player is owed but that the app does not apply, because Nassau and the leaderboard
+    /// fall back to gross until the course publishes stroke indexes. 0 once stroke indexes are published.
+    public var pendingHandicapStrokes: Int {
+        ScoringBasis(hasPublishedStrokeIndexes: course.hasPublishedStrokeIndexes).pendingStrokes(handicap: handicap)
+    }
+
     public func net(onHole hole: Int) -> Int? {
         strokes[hole].map { $0 - strokesReceived(onHole: hole) }
     }
@@ -191,6 +197,44 @@ public struct Scorecard: Equatable, Sendable {
 
     private func sum(_ range: ClosedRange<Int>) -> Int {
         range.reduce(0) { $0 + (strokes[$1] ?? 0) }
+    }
+}
+
+/// How handicap games are actually scored for a course. Net needs a published stroke index on every hole; until then
+/// games are settled gross and labeled that way, so a gross result is never shown as "net".
+public enum ScoringBasis: String, Codable, Sendable {
+    case net
+    case grossStrokeIndexPending
+
+    public init(hasPublishedStrokeIndexes: Bool) {
+        self = hasPublishedStrokeIndexes ? .net : .grossStrokeIndexPending
+    }
+
+    public static func forCourse(_ course: SpokaneCourse) -> ScoringBasis {
+        ScoringBasis(hasPublishedStrokeIndexes: course.hasPublishedStrokeIndexes)
+    }
+
+    /// Handicap strokes left unapplied under this basis: all of them while gross is the fallback, none when net.
+    public func pendingStrokes(handicap: Int) -> Int {
+        usesNet ? 0 : max(0, handicap)
+    }
+
+    public var usesNet: Bool { self == .net }
+
+    /// Plain label for Nassau and the leaderboard.
+    public var label: String {
+        switch self {
+        case .net: return "Net strokes"
+        case .grossStrokeIndexPending: return "Gross (stroke index pending)"
+        }
+    }
+
+    public static let pendingExplanation = "Handicap strokes pending official scorecard stroke index"
+
+    /// "10 strokes pending", or nil when nothing is pending.
+    public static func pendingLine(strokes: Int) -> String? {
+        guard strokes > 0 else { return nil }
+        return "\(strokes) \(strokes == 1 ? "stroke" : "strokes") pending"
     }
 }
 

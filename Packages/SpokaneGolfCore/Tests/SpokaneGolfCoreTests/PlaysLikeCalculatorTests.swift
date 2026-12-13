@@ -21,8 +21,10 @@ final class PlaysLikeCalculatorTests: XCTestCase {
         XCTAssertEqual(calc.playsLikeYards(elevationDeltaFeet: 90), 0)
         XCTAssertEqual(calc.playsLikeYards(yards: 432, elevationDeltaFeet: 89.6), 432)
         let hole = SpokaneCourse.indianCanyon.hole(18)!
-        XCTAssertEqual(calc.adjustment(for: hole), 0)
+        XCTAssertNil(calc.adjustment(for: hole), "competition mode must hide plays-like, not show Even")
+        XCTAssertNil(calc.elevationDeltaFeet(for: hole), "competition mode must hide elevation")
         calc.competitionMode = false
+        XCTAssertEqual(calc.elevationDeltaFeet(for: hole), hole.elevationDeltaFeet)
         XCTAssertEqual(calc.adjustment(for: hole), 30)
     }
 

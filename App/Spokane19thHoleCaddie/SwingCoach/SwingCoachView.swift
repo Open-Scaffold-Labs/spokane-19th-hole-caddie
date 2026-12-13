@@ -7,7 +7,7 @@ struct CaddieModeSwitcher: View {
     @Environment(AppSessionModel.self) private var model
 
     var body: some View {
-        SegmentedButtons(
+        UnderlineTabs(
             label: "Caddie view",
             options: [(CaddieMode.holeCard, "Hole card"), (CaddieMode.swingCoach, "Swing Coach")],
             selection: Binding(get: { model.caddieMode }, set: { model.selectCaddieMode($0) })
@@ -239,6 +239,7 @@ struct SwingCoachView: View {
                 }
             }
             .sheetCard()
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("swing-coach-answer")
         } else {
             Text("Tap a question. The coach jumps to the keyframe that answers it and draws the marks that explain it.")
@@ -263,6 +264,10 @@ struct SwingCoachView: View {
                         .font(YardageBook.caption)
                         .foregroundStyle(YardageBook.quietInk)
                 }
+                Text("Angles and distances: \(SwingMeasurementNotes.estimateLabel)")
+                    .font(.system(.caption, weight: .semibold))
+                    .foregroundStyle(YardageBook.quietInk)
+                    .accessibilityIdentifier("swing-estimate-label")
                 ForEach(report.metrics, id: \.kind) { metric in
                     Divider().overlay(YardageBook.hairline)
                     HStack(alignment: .firstTextBaseline) {
@@ -275,12 +280,16 @@ struct SwingCoachView: View {
                                 .foregroundStyle(YardageBook.quietInk)
                         }
                         Spacer(minLength: 8)
-                        Text(metric.formattedValue)
+                        Text("~\(metric.formattedValue)")
                             .font(.system(.body, weight: .semibold))
                             .monospacedDigit()
                             .foregroundStyle(metric.status == .inRange ? YardageBook.arrived : YardageBook.now)
                     }
                 }
+                Text(SwingMeasurementNotes.benchmarkNote)
+                    .font(YardageBook.caption)
+                    .foregroundStyle(YardageBook.quietInk)
+                    .fixedSize(horizontal: false, vertical: true)
                 ForEach(report.notes, id: \.self) { note in
                     Text(note)
                         .font(YardageBook.caption)

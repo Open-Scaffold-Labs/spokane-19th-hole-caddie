@@ -10,6 +10,10 @@ final class AppSessionModel {
     /// Launch argument used by UI tests to start from the default state (Caddie pane, hole 1) with no saved scene state.
     static let uiTestingResetArgument = "--uitesting-reset"
     static var isUITestingReset: Bool { ProcessInfo.processInfo.arguments.contains(uiTestingResetArgument) }
+    /// Launch argument for UI tests and screenshots (`xcrun simctl launch … --launch-swing-coach`): opens The Caddie
+    /// on the Swing Coach. Only applied together with a fresh start, never over a restored session.
+    static let launchSwingCoachArgument = "--launch-swing-coach"
+    static var isLaunchSwingCoach: Bool { ProcessInfo.processInfo.arguments.contains(launchSwingCoachArgument) }
 
     private let store: RoundSessionStore
 
@@ -20,6 +24,10 @@ final class AppSessionModel {
     private(set) var skins: SkinsResult?
     private(set) var grossLeaderboard: [LeaderboardEntry] = []
     private(set) var netLeaderboard: [LeaderboardEntry] = []
+    private(set) var scoringBasis: ScoringBasis = .grossStrokeIndexPending
+    private(set) var effectiveLeaderboardMode: LeaderboardMode = .gross
+    /// playerID -> handicap strokes not applied while stroke indexes are pending.
+    private(set) var pendingHandicapStrokes: [String: Int] = [:]
     /// On-device Swing Coach state. Lives here, not in a view, so fold and unfold never lose it.
     let swingCoach: SwingCoachModel
 
@@ -36,6 +44,20 @@ final class AppSessionModel {
     var selectedPane: SessionPane { state.selectedPane }
     var leaderboardMode: LeaderboardMode { state.leaderboardMode }
     var caddieMode: CaddieMode { state.caddieMode }
+    var competitionMode: Bool { state.competitionMode }
+    var playsLikeCalculator: PlaysLikeCalculator { PlaysLikeCalculator(competitionMode: state.competitionMode) }
+
+    func setCompetitionMode(_ on: Bool) {
+        store.setCompetitionMode(on)
+        refresh()
+    }
+
+    /// Applies launch arguments used by UI tests and screenshot runs.
+    func applyLaunchArguments() {
+        guard Self.isLaunchSwingCoach else { return }
+        selectPane(.caddie)
+        selectCaddieMode(.swingCoach)
+    }
 
     func selectCourse(_ course: SpokaneCourse) {
         // `course` comes from the closed SpokaneCourse enum, so the allowlist check cannot fail here.
@@ -91,5 +113,8 @@ final class AppSessionModel {
         skins = store.skins()
         grossLeaderboard = store.leaderboard(mode: .gross)
         netLeaderboard = store.leaderboard(mode: .net)
+        scoringBasis = store.scoringBasis
+        effectiveLeaderboardMode = store.effectiveLeaderboardMode
+        pendingHandicapStrokes = store.pendingHandicapStrokes
     }
 }

@@ -35,3 +35,44 @@ struct SegmentedButtons<Value: Hashable>: View {
         .accessibilityLabel(label)
     }
 }
+
+/// Secondary tab switch: ink text with an underline on the selected tab, no fill. Used inside a pane so it reads as a
+/// lighter level than the filled `SegmentedButtons` workspace switch above it. Every tab is at least 44 x 44 pt.
+struct UnderlineTabs<Value: Hashable>: View {
+    let label: String
+    let options: [(value: Value, title: String)]
+    @Binding var selection: Value
+
+    var body: some View {
+        HStack(spacing: 20) {
+            ForEach(options.indices, id: \.self) { index in
+                let option = options[index]
+                let isSelected = option.value == selection
+                Button {
+                    selection = option.value
+                } label: {
+                    VStack(spacing: 4) {
+                        Text(option.title)
+                            .font(.system(.subheadline, weight: isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? YardageBook.ink : YardageBook.quietInk)
+                        Rectangle()
+                            .fill(isSelected ? YardageBook.ink : Color.clear)
+                            .frame(height: 2)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(option.title)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(YardageBook.hairline).frame(height: 1)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+    }
+}

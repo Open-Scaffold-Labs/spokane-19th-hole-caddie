@@ -149,6 +149,13 @@ public struct SwingKeyframes: Codable, Equatable, Sendable {
     public var isStrictlyOrdered: Bool { address < top && top < impact && impact < finish }
 }
 
+/// How Swing Coach numbers should be read. They come from one phone camera, so they are 2D estimates.
+public enum SwingMeasurementNotes {
+    public static let estimateLabel = "2D camera estimate"
+    /// Short source note for the comparison bands shown next to each metric.
+    public static let benchmarkNote = "Comparison bands are coaching benchmarks, not a measured tour dataset: turn ranges follow commonly taught down-the-line targets, tempo uses the widely published 3:1 backswing-to-downswing ratio seen in tour players, and hip and head targets are coaching tolerances. Angles assume a 16 in shoulder width and are estimated from a single 2D camera view."
+}
+
 /// A reference band a metric is compared against.
 public struct TourReferenceRange: Codable, Equatable, Sendable {
     public let lower: Double

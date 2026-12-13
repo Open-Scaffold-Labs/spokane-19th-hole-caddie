@@ -104,6 +104,125 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         return score.label
     }
 
+    private func anyElement(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
+        app.descendants(matching: .any)[identifier]
+    }
+
+    /// Swipes the visible scroll view until the element can be tapped.
+    private func scrollIntoView(_ app: XCUIApplication, _ element: XCUIElement, maxSwipes: Int = 8) {
+        var swipes = 0
+        while !(element.exists && element.isHittable), swipes < maxSwipes {
+            app.swipeUp()
+            swipes += 1
+        }
+        XCTAssertTrue(element.isHittable, "\(element) never became hittable")
+    }
+
+    /// Swipes down (back toward the top) until the element can be tapped.
+    private func scrollBackIntoView(_ app: XCUIApplication, _ element: XCUIElement, maxSwipes: Int = 8) {
+        var swipes = 0
+        while !(element.exists && element.isHittable), swipes < maxSwipes {
+            app.swipeDown()
+            swipes += 1
+        }
+        XCTAssertTrue(element.isHittable, "\(element) never became hittable")
+    }
+
+    private func waitUntilGone(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
+        return XCTWaiter().wait(for: [gone], timeout: timeout) == .completed
+    }
+
+    private func attachScreenshot(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    // MARK: Swing Coach
+
+    func testSwingCoachRendersKeyframesQuickAskAndPrivacyBadge() {
+        let app = launch()
+        showCaddie(app)
+        let swingTab = app.buttons["Swing Coach"]
+        XCTAssertTrue(swingTab.waitForExistence(timeout: 5))
+        swingTab.tap()
+
+        XCTAssertTrue(anyElement(app, "swing-sample-label").waitForExistence(timeout: 10), "sample disclaimer missing")
+        XCTAssertTrue(anyElement(app, "swing-privacy-badge").exists, "on-device privacy badge missing")
+        for phase in ["Address", "Top", "Impact", "Finish"] {
+            XCTAssertTrue(app.buttons[phase].exists, "keyframe button \(phase) missing")
+        }
+        for pill in ["How's my swing?", "Biggest fault?", "Drill for it", "Tour compare"] {
+            XCTAssertTrue(app.buttons[pill].exists, "quick-ask pill \(pill) missing")
+        }
+        XCTAssertTrue(app.buttons["Swing Coach"].isSelected)
+        attachScreenshot("swing-coach-portrait")
+
+        let fault = app.buttons["Biggest fault?"]
+        XCTAssertFalse(fault.isSelected)
+        XCTAssertFalse(anyElement(app, "swing-coach-answer").exists)
+        scrollIntoView(app, fault)
+        fault.tap()
+        XCTAssertTrue(anyElement(app, "swing-coach-answer").waitForExistence(timeout: 5), "answer card did not appear")
+        XCTAssertTrue(fault.isSelected, "tapped pill should be selected")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Showing '")).firstMatch.exists)
+        // Only one pill is active, and the keyframe it focuses is selected.
+        let selectedPills = ["How's my swing?", "Drill for it", "Tour compare"].filter { app.buttons[$0].isSelected }
+        XCTAssertTrue(selectedPills.isEmpty, "other pills selected: \(selectedPills)")
+        XCTAssertEqual(["Address", "Top", "Impact", "Finish"].filter { app.buttons[$0].isSelected }.count, 1)
+        scrollIntoView(app, anyElement(app, "swing-estimate-label"))
+
+        // Landscape: two panes, frame on the left and the coach on the right. Kept for the UI and QA review.
+        rotate(app, to: .landscapeLeft)
+        XCTAssertTrue(anyElement(app, "swing-privacy-badge").waitForExistence(timeout: 10))
+        attachScreenshot("swing-coach-landscape")
+        rotate(app, to: .portrait)
+        XCTAssertTrue(app.buttons["Swing Coach"].isSelected, "Swing Coach must survive rotation")
+
+        let holeCardTab = app.buttons["Hole card"]
+        scrollBackIntoView(app, holeCardTab)
+        holeCardTab.tap()
+        XCTAssertTrue(app.buttons["Hole 1"].waitForExistence(timeout: 5))
+    }
+
+    // MARK: Competition Mode
+
+    func testCompetitionModeHidesElevationAndPlaysLike() {
+        let app = launch()
+        showCaddie(app)
+        // Downriver hole 1 has USGS elevation, so both rows show by default.
+        let elevation = anyElement(app, "elevation-row")
+        let playsLike = anyElement(app, "plays-like-row")
+        XCTAssertTrue(elevation.waitForExistence(timeout: 5), "Elevation row missing with competition mode off")
+        XCTAssertTrue(playsLike.exists, "Plays like row missing with competition mode off")
+
+        let toggle = app.buttons["competition-mode-toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        scrollIntoView(app, toggle)
+        XCTAssertEqual(toggle.value as? String, "Off")
+        XCTAssertGreaterThanOrEqual(toggle.frame.height + tolerance, minTarget)
+        toggle.tap()
+
+        XCTAssertTrue(waitUntilGone(elevation), "Elevation row still shown in competition mode")
+        XCTAssertFalse(playsLike.exists, "Plays like row still shown in competition mode")
+        XCTAssertTrue(anyElement(app, "competition-mode-note").waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "On")
+
+        // Stays on across holes.
+        scrollBackIntoView(app, app.buttons["Hole 7"])
+        app.buttons["Hole 7"].tap()
+        XCTAssertFalse(elevation.exists)
+        XCTAssertTrue(anyElement(app, "competition-mode-note").exists)
+
+        scrollIntoView(app, toggle)
+        toggle.tap()
+        XCTAssertTrue(elevation.waitForExistence(timeout: 5), "Elevation row should come back when competition mode is off")
+        XCTAssertTrue(playsLike.exists)
+        XCTAssertFalse(anyElement(app, "competition-mode-note").exists)
+    }
+
     // MARK: Touch targets
 
     func testEveryButtonMeetsMinimumTouchTargetInBothPanesAndWithSelectorOpen() {

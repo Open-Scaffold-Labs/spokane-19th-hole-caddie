@@ -38,13 +38,17 @@ struct NineteenthHoleView: View {
         let par = publishedPar ?? 4
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                iconButton("chevron.left", label: "Previous hole") { model.selectHole(hole - 1) }
+                iconButton("chevron.left", label: "Previous hole", enabled: hole > ScoreRules.holeRange.lowerBound) {
+                    model.selectHole(hole - 1)
+                }
                 Spacer(minLength: 0)
                 Text("Hole \(hole) · Par \(publishedPar.map(String.init) ?? "—")")
                     .font(YardageBook.heading())
                     .foregroundStyle(YardageBook.ink)
                 Spacer(minLength: 0)
-                iconButton("chevron.right", label: "Next hole") { model.selectHole(hole + 1) }
+                iconButton("chevron.right", label: "Next hole", enabled: hole < ScoreRules.holeRange.upperBound) {
+                    model.selectHole(hole + 1)
+                }
             }
             ForEach(round.players) { player in
                 scoreRow(player: player, round: round, hole: hole, par: par)
@@ -60,12 +64,14 @@ struct NineteenthHoleView: View {
                 Text(player.name)
                     .font(.system(.body, weight: .semibold))
                     .foregroundStyle(YardageBook.ink)
-                Text("Handicap \(player.handicap)")
+                Text(handicapLine(player))
                     .font(YardageBook.caption)
                     .foregroundStyle(YardageBook.quietInk)
             }
             Spacer(minLength: 0)
-            iconButton("minus", label: "Fewer strokes for \(player.name)") {
+            // Minus does nothing until a score exists, so it is disabled rather than silently recording par.
+            iconButton("minus", label: "Fewer strokes for \(player.name)",
+                       enabled: (strokes ?? 0) > ScoreRules.strokeRange.lowerBound) {
                 adjust(player: player, hole: hole, par: par, current: strokes, delta: -1)
             }
             Text(strokes.map { String($0) } ?? "–")
@@ -74,29 +80,42 @@ struct NineteenthHoleView: View {
                 .foregroundStyle(YardageBook.ink)
                 .frame(minWidth: 32)
                 .accessibilityLabel(strokes.map { "\($0) strokes" } ?? "No score")
-            iconButton("plus", label: "More strokes for \(player.name)") {
+            iconButton("plus", label: "More strokes for \(player.name)",
+                       enabled: (strokes ?? 0) < ScoreRules.strokeRange.upperBound) {
                 adjust(player: player, hole: hole, par: par, current: strokes, delta: 1)
             }
         }
     }
 
-    /// The first tap on an unscored hole records par (4 when no par is published); later taps move one stroke.
+    /// The first plus on an unscored hole records par (4 when no par is published); later taps move one stroke.
+    /// Minus on an unscored hole is a no-op (the button is disabled).
     private func adjust(player: Player, hole: Int, par: Int, current: Int?, delta: Int) {
+        guard current != nil || delta > 0 else { return }
         let next = current.map { $0 + delta } ?? par
         let clamped = min(max(next, ScoreRules.strokeRange.lowerBound), ScoreRules.strokeRange.upperBound)
         model.enterScore(player: player.id, hole: hole, strokes: clamped)
     }
 
-    private func iconButton(_ systemName: String, label: String, action: @escaping () -> Void) -> some View {
+    private func handicapLine(_ player: Player) -> String {
+        var line = "Handicap \(player.handicap)"
+        if let pending = model.pendingHandicapStrokes[player.id].flatMap(ScoringBasis.pendingLine(strokes:)) {
+            line += " · \(pending)"
+        }
+        return line
+    }
+
+    /// Disabled buttons keep their 44 pt frame but drop to a faint outline with quiet ink.
+    private func iconButton(_ systemName: String, label: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(.body, weight: .semibold))
-                .foregroundStyle(YardageBook.booked)
+                .foregroundStyle(enabled ? YardageBook.booked : YardageBook.quietInk.opacity(0.35))
                 .frame(width: DuoLayoutRules.minTouchTargetPt, height: DuoLayoutRules.minTouchTargetPt)
-                .background(YardageBook.sheet, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
+                .background(enabled ? YardageBook.sheet : YardageBook.paper, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline.opacity(enabled ? 1 : 0.5), lineWidth: 1))
         }
         .buttonStyle(.plain)
+        .disabled(!enabled)
         .accessibilityLabel(label)
     }
 
@@ -114,7 +133,7 @@ struct NineteenthHoleView: View {
                     Text("Player").gridColumnAlignment(.leading)
                     Text("Nassau")
                     Text("Skins")
-                    Text("Net")
+                    Text("Total")
                 }
                 .font(YardageBook.caption)
                 .foregroundStyle(YardageBook.quietInk)
@@ -150,9 +169,15 @@ struct NineteenthHoleView: View {
             let a = names(sides.a, in: round)
             let b = names(sides.b, in: round)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Nassau · \(centsToDollarsString(RoundSessionStore.nassauStakeCents)) per segment, net strokes")
+                Text("Nassau · \(centsToDollarsString(RoundSessionStore.nassauStakeCents)) per segment · \(model.scoringBasis.label)")
                     .font(.system(.subheadline, weight: .semibold))
                     .foregroundStyle(YardageBook.ink)
+                    .accessibilityIdentifier("nassau-basis")
+                if !model.scoringBasis.usesNet {
+                    Text(ScoringBasis.pendingExplanation)
+                        .font(YardageBook.caption)
+                        .foregroundStyle(YardageBook.quietInk)
+                }
                 ForEach(nassau.segments, id: \.segment) { result in
                     Text(segmentLine(result, a: a, b: b))
                         .font(YardageBook.body)
@@ -222,16 +247,30 @@ struct NineteenthHoleView: View {
     // MARK: Leaderboard
 
     private func leaderboard() -> some View {
-        let entries = model.leaderboardMode == .gross ? model.grossLeaderboard : model.netLeaderboard
+        let mode = model.effectiveLeaderboardMode
+        let entries = mode == .gross ? model.grossLeaderboard : model.netLeaderboard
         return VStack(alignment: .leading, spacing: 10) {
             Text("Leaderboard")
                 .font(YardageBook.heading())
                 .foregroundStyle(YardageBook.ink)
-            SegmentedButtons(
-                label: "Scoring",
-                options: [(LeaderboardMode.net, "Net"), (LeaderboardMode.gross, "Gross")],
-                selection: Binding(get: { model.leaderboardMode }, set: { model.selectLeaderboardMode($0) })
-            )
+            if model.scoringBasis.usesNet {
+                SegmentedButtons(
+                    label: "Scoring",
+                    options: [(LeaderboardMode.net, "Net"), (LeaderboardMode.gross, "Gross")],
+                    selection: Binding(get: { model.leaderboardMode }, set: { model.selectLeaderboardMode($0) })
+                )
+            } else {
+                // Net needs stroke indexes. Until the City publishes them only Gross is offered, labeled as such.
+                SegmentedButtons(
+                    label: "Scoring",
+                    options: [(LeaderboardMode.gross, "Gross")],
+                    selection: Binding(get: { LeaderboardMode.gross }, set: { model.selectLeaderboardMode($0) })
+                )
+                Text("\(model.scoringBasis.label) · \(ScoringBasis.pendingExplanation)")
+                    .font(YardageBook.caption)
+                    .foregroundStyle(YardageBook.quietInk)
+                    .accessibilityIdentifier("leaderboard-basis")
+            }
             Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 6) {
                 ForEach(entries) { entry in
                     GridRow {

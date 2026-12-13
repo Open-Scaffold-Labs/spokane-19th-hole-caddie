@@ -88,14 +88,67 @@ struct CaddieHoleCardView: View {
                     fact("\(tee.displayName) tee", hole.yards[tee].map { "\($0) yd" } ?? "—")
                 }
             }
-            if let delta = hole.elevationDeltaFeet, let adjust = PlaysLikeCalculator().adjustment(for: hole) {
-                HStack(spacing: 24) {
-                    fact("Elevation", String(format: "%+.0f ft", delta))
-                    fact("Plays like", adjust == 0 ? "Even" : "\(adjust > 0 ? "+" : "")\(adjust) yd")
+            let calc = model.playsLikeCalculator
+            if model.competitionMode {
+                Text(PlaysLikeCalculator.competitionModeNote)
+                    .font(YardageBook.caption)
+                    .foregroundStyle(YardageBook.quietInk)
+                    .accessibilityIdentifier("competition-mode-note")
+            } else if let delta = calc.elevationDeltaFeet(for: hole), let adjust = calc.adjustment(for: hole) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 24) {
+                        fact("Elevation", String(format: "%+.0f ft", delta))
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("elevation-row")
+                        fact("Plays like", adjust == 0 ? "Even" : "\(adjust > 0 ? "+" : "")\(adjust) yd")
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("plays-like-row")
+                    }
+                    Text(PlaysLikeCalculator.elevationProvenance)
+                        .font(YardageBook.caption)
+                        .foregroundStyle(YardageBook.quietInk)
                 }
             }
+            competitionToggle
         }
         .sheetCard()
+    }
+
+    /// Rules-of-Golf competition mode. A button with a switch look, so the whole 44 pt row is the touch target.
+    private var competitionToggle: some View {
+        let isOn = model.competitionMode
+        return Button {
+            model.setCompetitionMode(!isOn)
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Competition Mode")
+                        .font(.system(.subheadline, weight: .semibold))
+                        .foregroundStyle(YardageBook.ink)
+                    Text("Hides elevation help for tournament play")
+                        .font(YardageBook.caption)
+                        .foregroundStyle(YardageBook.quietInk)
+                }
+                Spacer(minLength: 8)
+                Capsule()
+                    .fill(isOn ? YardageBook.ink : YardageBook.sheet)
+                    .overlay(Capsule().stroke(YardageBook.hairline, lineWidth: 1))
+                    .frame(width: 44, height: 26)
+                    .overlay(alignment: isOn ? .trailing : .leading) {
+                        Circle()
+                            .fill(isOn ? YardageBook.sheet : YardageBook.quietInk)
+                            .frame(width: 20, height: 20)
+                            .padding(3)
+                    }
+            }
+            .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Competition Mode")
+        .accessibilityValue(isOn ? "On" : "Off")
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityIdentifier("competition-mode-toggle")
     }
 
     private func caddieNotes(_ hole: HoleInfo) -> some View {
