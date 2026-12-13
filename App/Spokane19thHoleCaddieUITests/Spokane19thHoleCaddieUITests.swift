@@ -225,6 +225,9 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         XCTAssertTrue(selectedPills.isEmpty, "other pills selected: \(selectedPills)")
         XCTAssertEqual(["Address", "Top", "Impact", "Finish"].filter { app.buttons[$0].isSelected }.count, 1)
         scrollIntoView(app, anyElement(app, "swing-estimate-label"))
+        scrollIntoView(app, anyElement(app, "swing-history-footer"))
+        XCTAssertTrue(anyElement(app, "swing-history-card").exists, "swing history card missing")
+        XCTAssertTrue(anyElement(app, "swing-history-footer").exists, "swing history privacy footer missing")
 
         // Landscape: two panes, frame on the left and the coach on the right. Kept for the UI and QA review.
         rotate(app, to: .landscapeLeft)

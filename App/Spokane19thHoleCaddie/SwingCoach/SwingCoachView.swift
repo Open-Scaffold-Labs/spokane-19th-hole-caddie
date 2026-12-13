@@ -66,6 +66,10 @@ struct SwingCoachView: View {
                 }
             }
         }
+        .task { await coach.refreshHistory() }
+        .sheet(item: Binding(get: { coach.playback }, set: { if $0 == nil { coach.closePlayback() } })) { playback in
+            SwingVideoSheet(playback: playback) { coach.closePlayback() }
+        }
         .onChange(of: pickerItem) { _, item in
             guard let item else { return }
             pickerItem = nil
@@ -85,6 +89,12 @@ struct SwingCoachView: View {
                     .font(YardageBook.caption)
                     .foregroundStyle(YardageBook.quietInk)
                     .accessibilityIdentifier("swing-sample-label")
+            }
+            if let saved = coach.savedSwingLabel {
+                Text(saved)
+                    .font(.system(.caption, weight: .semibold))
+                    .foregroundStyle(YardageBook.ink)
+                    .accessibilityIdentifier("swing-reopened-label")
             }
             if coach.isAnalyzing {
                 HStack(spacing: 8) {
@@ -138,7 +148,7 @@ struct SwingCoachView: View {
     private var importBar: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                PhotosPicker(selection: $pickerItem, matching: .videos) {
+                PhotosPicker(selection: $pickerItem, matching: .videos, photoLibrary: .shared()) {
                     Text("Import Swing Video")
                         .font(.system(.subheadline, weight: .semibold))
                         .foregroundStyle(YardageBook.sheet)
@@ -225,6 +235,8 @@ struct SwingCoachView: View {
             answerCard
             scoreCard
             findingsCard
+            SwingCurrentSwingCard(coach: coach)
+            SwingHistoryCard(coach: coach)
         }
     }
 

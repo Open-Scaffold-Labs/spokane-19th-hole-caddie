@@ -18,6 +18,7 @@ struct MyBagView: View {
                 .sheetCard()
                 shotLog
                 history
+                swingHistoryCard
                 Button {
                     model.selectCaddieMode(.swingCoach)
                     session.selectedTab = .play
@@ -33,6 +34,46 @@ struct MyBagView: View {
         .scrollIndicators(.hidden)
         .floatingTabBarClearance()
         .screenRoot("bag.root")
+    }
+
+    // MARK: Swing history
+
+    /// Count and newest score of the swings saved on this phone. Hidden while Competition Mode is on, like Swing Coach.
+    private var swingHistoryCard: some View {
+        let rows = model.swingCoach.history
+        return VStack(alignment: .leading, spacing: 6) {
+            CardTitle(text: "Swing history")
+            if session.competitionMode {
+                Text("Swing history is hidden while Competition Mode is on.")
+                    .font(YardageBook.caption)
+                    .foregroundStyle(YardageBook.quietInk)
+                    .accessibilityIdentifier("bag.swingHistoryHidden")
+            } else if let newest = rows.first {
+                Text("\(rows.count) saved \(rows.count == 1 ? "swing" : "swings") · newest score \(newest.score)")
+                    .font(YardageBook.body)
+                    .foregroundStyle(YardageBook.ink)
+                    .accessibilityIdentifier("bag.swingHistorySummary")
+                Text("Saved on this phone only.")
+                    .font(YardageBook.caption)
+                    .foregroundStyle(YardageBook.quietInk)
+                Button {
+                    model.selectCaddieMode(.swingCoach)
+                    session.selectedTab = .play
+                } label: {
+                    Text("Open swing history")
+                        .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
+                }
+                .buttonStyle(.yardage(.secondary, fillsWidth: true))
+                .accessibilityIdentifier("bag.swingHistoryOpen")
+            } else {
+                Text("No saved swings yet. Import a swing video in Swing Coach and its readings are kept here, on this phone.")
+                    .font(YardageBook.caption)
+                    .foregroundStyle(YardageBook.quietInk)
+                    .accessibilityIdentifier("bag.swingHistoryEmpty")
+            }
+        }
+        .sheetCard()
+        .task { await model.swingCoach.refreshHistory() }
     }
 
     // MARK: Tendencies

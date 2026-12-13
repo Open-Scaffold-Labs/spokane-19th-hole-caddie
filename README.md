@@ -2,7 +2,7 @@
 
 Native SwiftUI golfer app for iPhone and iPhone Duo for City of Spokane municipal golf (Downriver, Esmeralda, Indian Canyon, The Creek at Qualchan).
 
-- **Play (the Caddie):** hole cards, front/center/back yardages, "I'm at my ball" GPS, Voice Caddie, club tendencies, Swing Coach.
+- **Play (the Caddie):** hole cards, front/center/back yardages, "I'm at my ball" GPS, Voice Caddie, club tendencies, Swing Coach (every analysis is saved in a swing history on the phone only; the video stays in Photos and sharing a swing's data is always your tap).
 - **The 19th Hole:** Nassau (with presses), Skins, Match Play, Stableford, Best Ball and Wolf, a live leaderboard, settling the tab.
 
 See `TEAM.md` for the engineering charter and guardrails. Internal TestFlight only.
