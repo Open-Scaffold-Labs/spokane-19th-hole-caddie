@@ -140,6 +140,39 @@ class SharedOutingSafetyTest {
         assertNull(c.state.value.round.scores[9])
     }
 
+    @Test fun s2_4_aClearDuringAnInFlightSendIsRefusedSoCardAndServerAgree() {
+        val (h, c) = joined()
+        val reachable = h.server.route
+        val started = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        h.server.route = { r ->
+            if (r.url.endsWith("/scores")) {
+                started.countDown()
+                check(release.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            }
+            reachable(r)
+        }
+        c.setOwnScore(6, 4)
+        val sending = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            val flush = sending.submit { c.flushPending() }
+            assertTrue(started.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            c.setOwnScore(6, null) // the clear lands while the put is on the wire
+            assertEquals(4, c.state.value.round.scores[6]) // the card still shows the score the server is receiving
+            assertEquals(AppController.SHARED_SCORE_STAYS_MESSAGE, c.state.value.notice)
+            release.countDown()
+            flush.get(10, java.util.concurrent.TimeUnit.SECONDS)
+        } finally {
+            release.countDown()
+            sending.shutdownNow()
+        }
+        assertEquals(1, scorePuts(h).size)
+        // Once it has landed, a clear is still refused and the card still agrees with the server.
+        c.setOwnScore(6, null)
+        assertEquals(4, c.state.value.round.scores[6])
+        assertEquals(0, c.state.value.pendingScores)
+    }
+
     @Test fun s2_aSharedScoreCanStillBeChangedWithTheStepper() {
         val (h, c) = joined(server(outingWithMyScores))
         c.setOwnScore(1, 4)
