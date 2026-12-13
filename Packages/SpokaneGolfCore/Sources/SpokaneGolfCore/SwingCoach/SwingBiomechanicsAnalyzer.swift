@@ -2,18 +2,22 @@ import Foundation
 
 /// Turns a pose sequence into metrics, ranked findings, drills and a 0...100 swing score.
 ///
-/// Camera: the analyzer expects a down-the-line clip (camera behind the golfer, looking along the target line) with
-/// the whole body in view. That is the view where early extension and shoulder and hip turn show up in 2D.
+/// Camera: down-the-line clips (camera behind the golfer, looking along the target line) and face-on clips (camera
+/// facing the golfer) both work, with the whole body in view. The view is detected from the Address shoulder width:
+/// seen width / estimated true shoulder width >= 0.65 is face-on (shoulders square to the camera), otherwise down the
+/// line. See `SwingCameraView` and `SwingAnalysisReport.cameraView`.
 ///
 /// Scale heuristic (shoulder width): an adult's shoulder width is taken as 16 in, and true shoulder width as 0.8 of
 /// the in-plane torso length (shoulder center to hip center) at Address. So one torso length is 20 in. The torso is
 /// used because, down the line, the shoulders overlap at address and their on-screen width says nothing about size.
 /// Inch figures are estimates good to roughly ±20% for typical adult builds.
 ///
-/// Turn angles: down the line, a turned shoulder line shows its width as W·sin(turn). The analyzer estimates W from
-/// the torso (above) and reads turn = asin(seen width / W), minus the same reading at Address. One camera cannot tell
-/// 95° from 85° (both read near full width), so turns past 90° are reported as 90°. Hips use 0.55 of torso length
-/// as true hip-joint width.
+/// Turn angles: down the line, a turned shoulder line shows its signed width as W·sin(turn). The analyzer estimates
+/// W from the torso (above) and reads a signed turn = asin(clamp(signed seen width / W, -1, 1)); the reported turn is
+/// |Top − Address|, so a camera slightly off the target line never clamps the turn to 0°. Face on, a turned shoulder
+/// line shows W·cos(turn): W is the larger of the torso estimate and the widest the pair is seen anywhere in the clip,
+/// turn = acos(min(1, |seen| / W)), and once the pair crosses (its x order flips versus Address) the turn is past
+/// 90° and reads 180° − acos(...). Hips use 0.55 of torso length as true hip-joint width.
 ///
 /// Early extension: the hip center's sideways move toward the ball from Address to Impact. Toward the ball is the
 /// side the hands are on at Address.
@@ -29,6 +33,15 @@ public enum SwingBiomechanicsAnalyzer {
     public static let tempoFlagBand: ClosedRange<Double> = 2.5...3.5
     /// The wall cue sits this far behind the hip center at Address.
     public static let wallOffsetInches = 4.0
+    /// Address seen shoulder width / estimated true shoulder width at or above this means a face-on clip.
+    public static let faceOnWidthRatio = 0.65
+
+    /// Detects the camera view from the Address shoulder width. Down the line when shoulders are missing.
+    public static func detectCameraView(address: SwingPoseFrame, trueShoulderWidth: Double, aspect: Double) -> SwingCameraView {
+        guard let l = address.leftShoulder, let r = address.rightShoulder, trueShoulderWidth > 0 else { return .downTheLine }
+        let seen = abs(l.x - r.x) * aspect
+        return seen / trueShoulderWidth >= faceOnWidthRatio ? .faceOn : .downTheLine
+    }
 
     public static func analyze(_ capture: SwingCapture) throws -> SwingAnalysisReport {
         let frames = capture.frames
@@ -46,6 +59,16 @@ public enum SwingBiomechanicsAnalyzer {
         let trueShoulderWidth = torso * shoulderWidthToTorsoRatio
         let trueHipWidth = torso * hipWidthToTorsoRatio
         let inchesPerUnit = referenceShoulderWidthInches / trueShoulderWidth
+        let cameraView = detectCameraView(address: addressFrame, trueShoulderWidth: trueShoulderWidth, aspect: aspect)
+        func maxSeen(_ pair: (SwingPoseFrame) -> (NormalizedPoint?, NormalizedPoint?)) -> Double {
+            frames.compactMap { frame -> Double? in
+                let (a, b) = pair(frame)
+                guard let a, let b else { return nil }
+                return abs(a.x - b.x) * aspect
+            }.max() ?? 0
+        }
+        let maxSeenShoulderWidth = maxSeen { ($0.leftShoulder, $0.rightShoulder) }
+        let maxSeenHipWidth = maxSeen { ($0.leftHip, $0.rightHip) }
 
         let hipAtAddress = addressFrame.hipCenter
         let hipAtImpact = impactFrame.hipCenter
@@ -63,7 +86,8 @@ public enum SwingBiomechanicsAnalyzer {
         var shoulderTurn: Double?
         if let turn = turnDegrees(topFrame.leftShoulder, topFrame.rightShoulder,
                                   baseline: (addressFrame.leftShoulder, addressFrame.rightShoulder),
-                                  trueWidth: trueShoulderWidth, aspect: aspect) {
+                                  trueWidth: trueShoulderWidth, maxSeenWidth: maxSeenShoulderWidth,
+                                  view: cameraView, aspect: aspect) {
             shoulderTurn = turn
             let metric = SwingMetric(kind: .shoulderTurnAtTop, value: turn, unit: .degrees, phase: .top, reference: .shoulderTurn)
             metrics.append(metric)
@@ -88,7 +112,8 @@ public enum SwingBiomechanicsAnalyzer {
         var hipTurn: Double?
         if let turn = turnDegrees(topFrame.leftHip, topFrame.rightHip,
                                   baseline: (addressFrame.leftHip, addressFrame.rightHip),
-                                  trueWidth: trueHipWidth, aspect: aspect) {
+                                  trueWidth: trueHipWidth, maxSeenWidth: maxSeenHipWidth,
+                                  view: cameraView, aspect: aspect) {
             hipTurn = turn
             let metric = SwingMetric(kind: .hipTurnAtTop, value: turn, unit: .degrees, phase: .top, reference: .hipTurn)
             metrics.append(metric)
@@ -194,21 +219,46 @@ public enum SwingBiomechanicsAnalyzer {
 
         return SwingAnalysisReport(
             isSampleData: capture.isSampleData, frameCount: frames.count, keyframes: keyframes,
-            metrics: metrics, findings: findings, drills: drills, swingScore: score, overlay: overlay, notes: notes
+            metrics: metrics, findings: findings, drills: drills, swingScore: score, overlay: overlay, notes: notes,
+            cameraView: cameraView
         )
     }
 
     /// Turn in degrees from the on-screen width of a joint pair, relative to Address. Nil when a joint is missing.
+    /// `lead`/`trail` and the baseline pair must be passed in the same joint order (left, right) so the sign is stable.
     static func turnDegrees(_ lead: NormalizedPoint?, _ trail: NormalizedPoint?,
-                            baseline: (NormalizedPoint?, NormalizedPoint?), trueWidth: Double, aspect: Double) -> Double? {
+                            baseline: (NormalizedPoint?, NormalizedPoint?), trueWidth: Double,
+                            maxSeenWidth: Double = 0, view: SwingCameraView = .downTheLine,
+                            aspect: Double) -> Double? {
         guard let lead, let trail, trueWidth > 0 else { return nil }
-        func angle(_ a: NormalizedPoint, _ b: NormalizedPoint) -> Double {
-            let seen = abs(a.x - b.x) * aspect
-            return asin(min(1, seen / trueWidth)) * 180 / Double.pi
+        let degrees = 180 / Double.pi
+        switch view {
+        case .downTheLine:
+            func signedAngle(_ a: NormalizedPoint, _ b: NormalizedPoint) -> Double {
+                let signedSeen = (a.x - b.x) * aspect
+                return asin(min(1, max(-1, signedSeen / trueWidth))) * degrees
+            }
+            let top = signedAngle(lead, trail)
+            let base: Double
+            if let a = baseline.0, let b = baseline.1 { base = signedAngle(a, b) } else { base = 0 }
+            return abs(top - base)
+        case .faceOn:
+            let width = max(trueWidth, maxSeenWidth)
+            guard width > 0 else { return nil }
+            let baseSign: Double = {
+                guard let a = baseline.0, let b = baseline.1 else { return (lead.x - trail.x) >= 0 ? 1 : -1 }
+                return (a.x - b.x) >= 0 ? 1 : -1
+            }()
+            func angle(_ a: NormalizedPoint, _ b: NormalizedPoint) -> Double {
+                let signedSeen = (a.x - b.x) * aspect * baseSign
+                let unsigned = acos(min(1, abs(signedSeen) / width)) * degrees
+                // The pair crossed (x order flipped versus Address): the line has turned past 90°.
+                return signedSeen < 0 ? 180 - unsigned : unsigned
+            }
+            let top = angle(lead, trail)
+            let base: Double
+            if let a = baseline.0, let b = baseline.1 { base = angle(a, b) } else { base = 0 }
+            return abs(top - base)
         }
-        let top = angle(lead, trail)
-        let base: Double
-        if let a = baseline.0, let b = baseline.1 { base = angle(a, b) } else { base = 0 }
-        return max(0, top - base)
     }
 }

@@ -383,6 +383,21 @@ public struct SwingOverlayGeometry: Codable, Equatable, Sendable {
     public let hipTurnDegrees: Double?
 }
 
+/// Where the camera was relative to the golfer.
+public enum SwingCameraView: String, Codable, CaseIterable, Sendable {
+    /// Camera behind the golfer, looking along the target line.
+    case downTheLine
+    /// Camera facing the golfer, square to the chest.
+    case faceOn
+
+    public var title: String {
+        switch self {
+        case .downTheLine: return "Down the line"
+        case .faceOn: return "Face on"
+        }
+    }
+}
+
 /// Everything the Swing Coach knows about one swing.
 public struct SwingAnalysisReport: Codable, Equatable, Sendable {
     public let isSampleData: Bool
@@ -398,6 +413,9 @@ public struct SwingAnalysisReport: Codable, Equatable, Sendable {
     public let overlay: SwingOverlayGeometry
     /// Things the analyzer could not measure, in plain language.
     public let notes: [String]
+    /// Camera view the clip was analyzed as (auto-detected from the Address shoulder width). Nil on reports saved
+    /// before camera-view detection existed.
+    public let cameraView: SwingCameraView?
 
     public func metric(_ kind: SwingMetricKind) -> SwingMetric? { metrics.first { $0.kind == kind } }
     public func finding(_ fault: SwingFaultKind) -> SwingFinding? { findings.first { $0.fault == fault } }

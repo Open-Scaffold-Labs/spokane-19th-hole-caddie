@@ -301,6 +301,12 @@ struct SwingCoachView: View {
                     .font(YardageBook.caption)
                     .foregroundStyle(YardageBook.quietInk)
                     .fixedSize(horizontal: false, vertical: true)
+                if let view = report.cameraView {
+                    Text("Camera: \(view.title), detected from your address position")
+                        .font(YardageBook.caption)
+                        .foregroundStyle(YardageBook.quietInk)
+                        .accessibilityIdentifier("swingCoach.cameraView")
+                }
                 ForEach(report.notes, id: \.self) { note in
                     Text(note)
                         .font(YardageBook.caption)
