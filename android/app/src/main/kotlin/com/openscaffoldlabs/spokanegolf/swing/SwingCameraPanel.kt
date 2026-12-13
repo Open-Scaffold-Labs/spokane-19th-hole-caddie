@@ -73,6 +73,8 @@ fun SwingCameraPanel(onRecorded: (Uri, File) -> Unit, onClose: () -> Unit, modif
             }
         }, main)
         onDispose {
+            // Leaving the screen (for example Competition Mode turning on) discards the clip instead of analyzing it.
+            closing = true
             recording?.stop()
             recording = null
             videoCapture = null
