@@ -14,6 +14,10 @@ data class Settings(
     val apiBaseUrl: String = "",
     val competitionMode: Boolean = false,
     val homeCourse: String? = null,
+    /** Opt in: listen for "Hey Spokane" while a round is on screen. Off until the golfer turns it on. */
+    val heySpokaneEnabled: Boolean = false,
+    /** Off by default: replies are spoken only through earbuds or a headset. */
+    val speakOnPhoneSpeaker: Boolean = false,
 )
 
 /** The golfer's own details and bag, kept on the phone and synced when signed in. */

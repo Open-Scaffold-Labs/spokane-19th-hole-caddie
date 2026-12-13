@@ -195,6 +195,10 @@ class AppController(private val deps: AppDependencies) {
 
     fun setCompetitionMode(on: Boolean) = update(settings = _state.value.settings.copy(competitionMode = on))
 
+    fun setHeySpokane(on: Boolean) = update(settings = _state.value.settings.copy(heySpokaneEnabled = on))
+
+    fun setSpeakOnPhoneSpeaker(on: Boolean) = update(settings = _state.value.settings.copy(speakOnPhoneSpeaker = on))
+
     fun setHomeCourse(slug: String?) {
         if (slug != null && !SpokaneCourseAllowlist.isAllowed(slug)) return
         update(settings = _state.value.settings.copy(homeCourse = slug))
