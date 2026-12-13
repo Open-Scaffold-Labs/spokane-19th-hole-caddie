@@ -58,7 +58,13 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
     /// In a single pane the segmented control switches panes; in two panes both are already showing.
     private func showCaddie(_ app: XCUIApplication) {
-        if !isTwoPane(app), app.buttons["The Caddie"].exists { app.buttons["The Caddie"].tap() }
+        if !isTwoPane(app), app.buttons["The Caddie"].exists {
+            app.buttons["The Caddie"].tap()
+            // Retry once if the first tap landed during a scene transition and was dropped.
+            if !app.buttons["Hole 1"].waitForExistence(timeout: 2), app.buttons["The Caddie"].isHittable {
+                app.buttons["The Caddie"].tap()
+            }
+        }
         XCTAssertTrue(app.buttons["Hole 1"].waitForExistence(timeout: 5))
     }
 
@@ -216,6 +222,13 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 2)
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        // A tap sent while the scene is still coming back to the foreground can be dropped, so wait until the
+        // pane switch is hittable and give the return transition a moment to finish.
+        let caddieTab = app.buttons["The Caddie"]
+        XCTAssertTrue(caddieTab.waitForExistence(timeout: 10))
+        let deadline = Date().addingTimeInterval(10)
+        while !caddieTab.isHittable, Date() < deadline { Thread.sleep(forTimeInterval: 0.25) }
+        Thread.sleep(forTimeInterval: 1)
         XCTAssertEqual(snapshot(app), entered)
     }
 }
