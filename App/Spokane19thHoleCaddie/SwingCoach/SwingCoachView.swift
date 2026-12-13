@@ -1,0 +1,344 @@
+import PhotosUI
+import SpokaneGolfCore
+import SwiftUI
+
+/// Hole card or Swing Coach, inside The Caddie.
+struct CaddieModeSwitcher: View {
+    @Environment(AppSessionModel.self) private var model
+
+    var body: some View {
+        UnderlineTabs(
+            label: "Caddie view",
+            options: [(CaddieMode.holeCard, "Hole card"), (CaddieMode.swingCoach, "Swing Coach")],
+            selection: Binding(get: { model.caddieMode }, set: { model.selectCaddieMode($0) })
+        )
+    }
+}
+
+/// The on-device Swing Coach. One pane below 760 pt; two panes either side of the fold keep-out band at 760 pt and up
+/// (frame, keyframes and marks on the left; coach answers and numbers on the right). Pane widths come from
+/// DuoLayoutRules via RootWorkspaceView, so nothing here reads the screen size and nothing sits in the band.
+struct SwingCoachView: View {
+    enum Layout: Equatable {
+        case compact
+        case twoPane(leadingWidth: CGFloat, bandWidth: CGFloat, trailingWidth: CGFloat)
+    }
+
+    let layout: Layout
+    @Environment(AppSessionModel.self) private var model
+    @State private var pickerItem: PhotosPickerItem?
+
+    private var coach: SwingCoachModel { model.swingCoach }
+
+    var body: some View {
+        Group {
+            switch layout {
+            case .compact:
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        studyColumn
+                        coachColumn
+                    }
+                    .padding(16)
+                }
+                .scrollIndicators(.hidden)
+            case let .twoPane(leadingWidth, bandWidth, trailingWidth):
+                HStack(spacing: 0) {
+                    ScrollView {
+                        studyColumn.padding(16)
+                    }
+                    .scrollIndicators(.hidden)
+                    .frame(width: leadingWidth)
+
+                    // Fold keep-out band: a hairline only, never interactive.
+                    Rectangle()
+                        .fill(YardageBook.hairline)
+                        .frame(width: 1)
+                        .frame(width: bandWidth)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+
+                    ScrollView {
+                        coachColumn.padding(16)
+                    }
+                    .scrollIndicators(.hidden)
+                    .frame(width: trailingWidth)
+                }
+            }
+        }
+        .onChange(of: pickerItem) { _, item in
+            guard let item else { return }
+            pickerItem = nil
+            Task { await coach.importVideo(item) }
+        }
+    }
+
+    // MARK: Left: the swing itself
+
+    private var studyColumn: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            YardageHeader(title: "Swing Coach", subtitle: "The Caddie · down-the-line view")
+            CaddieModeSwitcher()
+            importBar
+            if coach.isSample {
+                Text(SampleSwingSequence.label)
+                    .font(YardageBook.caption)
+                    .foregroundStyle(YardageBook.quietInk)
+                    .accessibilityIdentifier("swing-sample-label")
+            }
+            if coach.isAnalyzing {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Analyzing on-device…")
+                        .font(YardageBook.caption)
+                        .foregroundStyle(YardageBook.quietInk)
+                }
+            }
+            if let message = coach.errorMessage {
+                Text(message)
+                    .font(YardageBook.caption)
+                    .foregroundStyle(YardageBook.now)
+            }
+            frameView
+            SegmentedButtons(
+                label: "Keyframe",
+                options: SwingKeyframePhase.allCases.map { (value: $0, title: $0.title) },
+                selection: Binding(get: { coach.session.selectedPhase }, set: { coach.select($0) })
+            )
+            overlayToggles
+        }
+    }
+
+    private var importBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                PhotosPicker(selection: $pickerItem, matching: .videos) {
+                    Text("Import Swing Video")
+                        .font(.system(.subheadline, weight: .semibold))
+                        .foregroundStyle(YardageBook.sheet)
+                        .padding(.horizontal, 14)
+                        .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
+                        .background(YardageBook.booked, in: RoundedRectangle(cornerRadius: 8))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(coach.isAnalyzing)
+                .accessibilityIdentifier("swing-import")
+
+                if !coach.isSample {
+                    Button { coach.showSample() } label: {
+                        Text("Show sample")
+                            .font(.system(.subheadline, weight: .semibold))
+                            .foregroundStyle(YardageBook.ink)
+                            .padding(.horizontal, 14)
+                            .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
+                            .background(YardageBook.sheet, in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Text(OnDeviceSwingPoseExtractor.privacyNote)
+                .font(.system(.caption, weight: .semibold))
+                .foregroundStyle(YardageBook.arrived)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(YardageBook.arrived.opacity(0.5), lineWidth: 1))
+                .accessibilityIdentifier("swing-privacy-badge")
+        }
+    }
+
+    private var frameView: some View {
+        let phase = coach.session.selectedPhase
+        return SwingOverlayCanvas(
+            frame: coach.frame(for: phase),
+            still: coach.stills[phase],
+            aspectRatio: coach.capture.aspectRatio,
+            overlay: coach.report?.overlay,
+            phase: phase,
+            visible: coach.session.visibleOverlays,
+            hipShiftLabel: coach.report?.metric(.hipShiftTowardBall)?.formattedValue
+        )
+        .frame(maxWidth: .infinity, maxHeight: 460)
+    }
+
+    private var overlayToggles: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Marks")
+                .font(YardageBook.heading(.subheadline))
+                .foregroundStyle(YardageBook.ink)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 6)], alignment: .leading, spacing: 6) {
+                ForEach(SwingOverlayKind.allCases, id: \.self) { kind in
+                    let isOn = coach.session.visibleOverlays.contains(kind)
+                    Button { coach.toggle(kind) } label: {
+                        Text(kind.title)
+                            .font(.system(.footnote, weight: .semibold))
+                            .foregroundStyle(isOn ? YardageBook.sheet : YardageBook.ink)
+                            .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
+                            .background(isOn ? YardageBook.ink : YardageBook.sheet, in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(kind.title) mark")
+                    .accessibilityAddTraits(isOn ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    // MARK: Right: the coach
+
+    private var coachColumn: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Ask the coach")
+                .font(YardageBook.heading())
+                .foregroundStyle(YardageBook.ink)
+            quickAsk
+            answerCard
+            scoreCard
+            findingsCard
+        }
+    }
+
+    /// A non-lazy 2 x 2 grid so all four pills always exist (and are reachable by VoiceOver and UI tests) even when
+    /// scrolled below the fold.
+    private var quickAsk: some View {
+        let prompts = SwingCoachPrompt.allCases
+        return Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+            ForEach(Array(stride(from: 0, to: prompts.count, by: 2)), id: \.self) { start in
+                GridRow {
+                    ForEach(prompts[start..<min(start + 2, prompts.count)], id: \.self) { prompt in
+                        quickAskPill(prompt)
+                    }
+                }
+            }
+        }
+    }
+
+    private func quickAskPill(_ prompt: SwingCoachPrompt) -> some View {
+        let isActive = coach.session.activePrompt == prompt
+        return Button { coach.ask(prompt) } label: {
+            Text(prompt.pillTitle)
+                .font(.system(.subheadline, weight: .semibold))
+                .foregroundStyle(isActive ? YardageBook.sheet : YardageBook.booked)
+                .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
+                .background(isActive ? YardageBook.booked : YardageBook.sheet, in: Capsule())
+                .overlay(Capsule().stroke(YardageBook.booked.opacity(0.6), lineWidth: 1))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(coach.report == nil)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+    }
+
+    @ViewBuilder private var answerCard: some View {
+        if let answer = coach.answer {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(answer.headline)
+                    .font(YardageBook.heading(.title3))
+                    .foregroundStyle(YardageBook.ink)
+                Text("Showing \(answer.focusPhase.title)")
+                    .font(YardageBook.caption)
+                    .foregroundStyle(YardageBook.quietInk)
+                ForEach(Array(answer.body.enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(YardageBook.body)
+                        .foregroundStyle(YardageBook.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .sheetCard()
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("swing-coach-answer")
+        } else {
+            Text("Tap a question. The coach jumps to the keyframe that answers it and draws the marks that explain it.")
+                .font(YardageBook.caption)
+                .foregroundStyle(YardageBook.quietInk)
+        }
+    }
+
+    @ViewBuilder private var scoreCard: some View {
+        if let report = coach.report {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("Swing score")
+                        .font(YardageBook.heading())
+                        .foregroundStyle(YardageBook.ink)
+                    Spacer(minLength: 0)
+                    Text("\(report.swingScore)")
+                        .font(.system(.largeTitle, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(YardageBook.ink)
+                    Text("/ 100")
+                        .font(YardageBook.caption)
+                        .foregroundStyle(YardageBook.quietInk)
+                }
+                Text("Angles and distances: \(SwingMeasurementNotes.estimateLabel)")
+                    .font(.system(.caption, weight: .semibold))
+                    .foregroundStyle(YardageBook.quietInk)
+                    .accessibilityIdentifier("swing-estimate-label")
+                ForEach(report.metrics, id: \.kind) { metric in
+                    Divider().overlay(YardageBook.hairline)
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(metric.kind.title)
+                                .font(YardageBook.body)
+                                .foregroundStyle(YardageBook.ink)
+                            Text("\(metric.reference.label) \(metric.formattedReference)")
+                                .font(YardageBook.caption)
+                                .foregroundStyle(YardageBook.quietInk)
+                        }
+                        Spacer(minLength: 8)
+                        Text("~\(metric.formattedValue)")
+                            .font(.system(.body, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(metric.status == .inRange ? YardageBook.arrived : YardageBook.now)
+                    }
+                }
+                Text(SwingMeasurementNotes.benchmarkNote)
+                    .font(YardageBook.caption)
+                    .foregroundStyle(YardageBook.quietInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(report.notes, id: \.self) { note in
+                    Text(note)
+                        .font(YardageBook.caption)
+                        .foregroundStyle(YardageBook.quietInk)
+                }
+                if report.isSampleData {
+                    Text(SampleSwingSequence.label)
+                        .font(YardageBook.caption)
+                        .foregroundStyle(YardageBook.quietInk)
+                }
+            }
+            .sheetCard()
+        }
+    }
+
+    @ViewBuilder private var findingsCard: some View {
+        if let report = coach.report, !report.findings.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("What to work on")
+                    .font(YardageBook.heading())
+                    .foregroundStyle(YardageBook.ink)
+                ForEach(Array(report.findings.enumerated()), id: \.offset) { index, finding in
+                    if index > 0 { Divider().overlay(YardageBook.hairline) }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(index + 1). \(finding.title) · −\(finding.severity)")
+                            .font(.system(.body, weight: .semibold))
+                            .foregroundStyle(YardageBook.ink)
+                        Text(finding.detail)
+                            .font(YardageBook.caption)
+                            .foregroundStyle(YardageBook.quietInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("Drill: \(finding.drill.title)")
+                            .font(YardageBook.caption)
+                            .foregroundStyle(YardageBook.booked)
+                    }
+                }
+            }
+            .sheetCard()
+        }
+    }
+}

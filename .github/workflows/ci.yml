@@ -1,0 +1,65 @@
+name: CI
+
+# STD-41 checks for the Spokane 19th Hole & Caddie repo. Linux only: the SwiftUI app and Vision layer build on a Mac
+# (scripts/mac-verify-v1.sh); here we run the SpokaneGolfCore package tests, the guardrail scan and the STD-63
+# Postgres 17 migration / row-level-security checks.
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - "feat/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  swift-test:
+    name: swift test (SpokaneGolfCore)
+    runs-on: ubuntu-24.04
+    container: swift:6.4.3
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: swift test
+        working-directory: Packages/SpokaneGolfCore
+        run: swift test 2>&1 | tee swift-test.log; test ${PIPESTATUS[0]} -eq 0
+        shell: bash
+      - name: Summary
+        if: always()
+        working-directory: Packages/SpokaneGolfCore
+        shell: bash
+        run: grep -E "Executed [0-9]+ tests" swift-test.log | tail -n 1 | tee -a "$GITHUB_STEP_SUMMARY" || true
+
+  guardrails:
+    name: guardrail-check.sh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Guardrail scan
+        run: bash scripts/guardrail-check.sh
+
+  migrations:
+    name: verify-migrations.sh (Postgres 17, RLS)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL 17 server binaries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-17
+          # The packaged cluster is not used; verify-migrations.sh starts its own throwaway cluster.
+          sudo systemctl stop postgresql || true
+          /usr/lib/postgresql/17/bin/postgres --version
+      - name: verify-migrations.sh
+        env:
+          PGBIN: /usr/lib/postgresql/17/bin
+        run: bash scripts/verify-migrations.sh

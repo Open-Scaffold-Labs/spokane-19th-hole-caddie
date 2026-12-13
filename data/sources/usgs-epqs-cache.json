@@ -1,0 +1,686 @@
+{
+ "47.6036649,-117.4057710": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4057710&y=47.6036649&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1852.0598115625
+ },
+ "47.6038920,-117.4092668": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4092668&y=47.6038920&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1826.9302672445751
+ },
+ "47.6040584,-117.4070874": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4070874&y=47.6040584&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1840.8818471070363
+ },
+ "47.6042107,-117.4064107": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4064107&y=47.6042107&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1855.0703186765527
+ },
+ "47.6045271,-117.4088615": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4088615&y=47.6045271&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1837.2661948227
+ },
+ "47.6046893,-117.4080851": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4080851&y=47.6046893&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1840.0860671898388
+ },
+ "47.6052736,-117.4123428": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4123428&y=47.6052736&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1826.1088557648777
+ },
+ "47.6059777,-117.4064721": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4064721&y=47.6059777&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1914.5595732672166
+ },
+ "47.6061224,-117.4070617": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4070617&y=47.6061224&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1889.8771795639943
+ },
+ "47.6062059,-117.4139435": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4139435&y=47.6062059&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1836.9093554116748
+ },
+ "47.6066130,-117.4142897": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4142897&y=47.6066130&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1834.1948127460696
+ },
+ "47.6068005,-117.4148759": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4148759&y=47.6068005&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1831.7425931039502
+ },
+ "47.6069139,-117.4089105": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4089105&y=47.6069139&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1840.433294763286
+ },
+ "47.6073437,-117.4093163": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4093163&y=47.6073437&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1832.6613244227194
+ },
+ "47.6087940,-117.4071800": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4071800&y=47.6087940&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1879.7739385156249
+ },
+ "47.6088335,-117.4145219": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4145219&y=47.6088335&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1820.3707899546193
+ },
+ "47.6088866,-117.4090895": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4090895&y=47.6088866&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1866.6021188421585
+ },
+ "47.6088898,-117.4103174": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4103174&y=47.6088898&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1855.0645115274167
+ },
+ "47.6090038,-117.4065211": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4065211&y=47.6090038&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1892.5732995452834
+ },
+ "47.6090060,-117.4123134": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4123134&y=47.6090060&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1902.1524952914501
+ },
+ "47.6093746,-117.4148416": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4148416&y=47.6093746&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1824.3054350477194
+ },
+ "47.6093984,-117.4160258": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4160258&y=47.6093984&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1842.1728368202637
+ },
+ "47.6095205,-117.4087741": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4087741&y=47.6095205&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1865.6441391953613
+ },
+ "47.6096138,-117.4165649": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4165649&y=47.6096138&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1847.9615650140333
+ },
+ "47.6099410,-117.4093079": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4093079&y=47.6099410&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1888.0985894250587
+ },
+ "47.6102091,-117.4115637": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4115637&y=47.6102091&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1849.6486424695945
+ },
+ "47.6102452,-117.4147591": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4147591&y=47.6102452&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1824.5046803953026
+ },
+ "47.6104439,-117.4143921": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4143921&y=47.6104439&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1823.0785242374611
+ },
+ "47.6113510,-117.4171108": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4171108&y=47.6113510&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1831.6725067992138
+ },
+ "47.6120412,-117.4169300": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4169300&y=47.6120412&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1832.7338136835695
+ },
+ "47.6124445,-117.4204862": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4204862&y=47.6124445&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1827.3531880258251
+ },
+ "47.6126330,-117.4192205": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4192205&y=47.6126330&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1831.13584595855
+ },
+ "47.6126801,-117.4179859": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4179859&y=47.6126801&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1830.1760640905663
+ },
+ "47.6127762,-117.4208356": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4208356&y=47.6127762&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1819.3541380585696
+ },
+ "47.6130320,-117.4180043": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4180043&y=47.6130320&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1820.3593759024168
+ },
+ "47.6133114,-117.4187950": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4187950&y=47.6133114&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1819.2245785203027
+ },
+ "47.6469651,-117.4733937": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4733937&y=47.6469651&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2194.3020459000777
+ },
+ "47.6470610,-117.4740356": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4740356&y=47.6470610&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2193.8158471968554
+ },
+ "47.6471815,-117.4725703": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4725703&y=47.6471815&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2164.0207577624415
+ },
+ "47.6475082,-117.4746435": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4746435&y=47.6475082&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2159.684618276572
+ },
+ "47.6485943,-117.4711946": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4711946&y=47.6485943&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2094.935486716411
+ },
+ "47.6486743,-117.4715636": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4715636&y=47.6486743&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2088.9631324078414
+ },
+ "47.6490637,-117.4759038": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4759038&y=47.6490637&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2094.5432036625198
+ },
+ "47.6493043,-117.4683572": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4683572&y=47.6493043&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2074.408009346934
+ },
+ "47.6493076,-117.4765188": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4765188&y=47.6493076&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2100.671550059414
+ },
+ "47.6493094,-117.4776858": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4776858&y=47.6493094&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2109.3960933897806
+ },
+ "47.6496159,-117.4669843": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4669843&y=47.6496159&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2042.3733621374413
+ },
+ "47.6496832,-117.4799543": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4799543&y=47.6496832&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2094.5918635820553
+ },
+ "47.6499199,-117.4775009": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4775009&y=47.6499199&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2066.570358125
+ },
+ "47.6499980,-117.4799513": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4799513&y=47.6499980&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2070.494590392964
+ },
+ "47.6503185,-117.4728147": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4728147&y=47.6503185&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2045.4635673938085
+ },
+ "47.6504957,-117.4722840": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4722840&y=47.6504957&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2037.8493913561913
+ },
+ "47.6505209,-117.4740271": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4740271&y=47.6505209&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2037.2090027891113
+ },
+ "47.6508215,-117.4699388": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4699388&y=47.6508215&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2000.2142477437303
+ },
+ "47.6508773,-117.4752244": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4752244&y=47.6508773&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2033.721908809414
+ },
+ "47.6509894,-117.4743525": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4743525&y=47.6509894&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2031.8247726889945
+ },
+ "47.6509941,-117.4708091": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4708091&y=47.6509941&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2017.2942799569582
+ },
+ "47.6514182,-117.4684514": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4684514&y=47.6514182&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1993.8908611765526
+ },
+ "47.6515552,-117.4677240": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4677240&y=47.6515552&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1989.0062463023974
+ },
+ "47.6516715,-117.4752758": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4752758&y=47.6516715&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2027.0809311625196
+ },
+ "47.6519651,-117.4783082": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4783082&y=47.6519651&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2045.3510288140917
+ },
+ "47.6520181,-117.4752711": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4752711&y=47.6520181&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2025.3053447179057
+ },
+ "47.6520418,-117.4778121": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4778121&y=47.6520418&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2038.7731288398195
+ },
+ "47.6521847,-117.4759651": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4759651&y=47.6521847&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2028.8028515194583
+ },
+ "47.6522854,-117.4735910": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4735910&y=47.6522854&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1977.2349512242724
+ },
+ "47.6528347,-117.4689708": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4689708&y=47.6528347&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1986.1853727016305
+ },
+ "47.6528400,-117.4704562": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4704562&y=47.6528400&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1980.2953197375587
+ },
+ "47.6528489,-117.4739443": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4739443&y=47.6528489&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2005.1220912242725
+ },
+ "47.6533235,-117.4701574": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4701574&y=47.6533235&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1987.2739131203223
+ },
+ "47.6533280,-117.4665752": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4665752&y=47.6533280&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1969.0500724288916
+ },
+ "47.6534885,-117.4685901": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4685901&y=47.6534885&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1968.5310332882666
+ },
+ "47.6536945,-117.4667285": {
+  "rasterId": 118273,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4667285&y=47.6536945&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1962.0598647445752
+ },
+ "47.6816832,-117.4652827": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4652827&y=47.6816832&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1722.5415237827444
+ },
+ "47.6817164,-117.4688444": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4688444&y=47.6817164&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1758.5142202750778
+ },
+ "47.6819529,-117.4605071": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4605071&y=47.6819529&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1719.8542146547557
+ },
+ "47.6820939,-117.4645803": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4645803&y=47.6820939&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1721.1714366686913
+ },
+ "47.6821895,-117.4599553": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4599553&y=47.6821895&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1721.2335131109667
+ },
+ "47.6821995,-117.4683483": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4683483&y=47.6821995&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1770.3003335984276
+ },
+ "47.6823338,-117.4651121": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4651121&y=47.6823338&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1720.5869168960498
+ },
+ "47.6824899,-117.4674967": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4674967&y=47.6824899&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1771.0204203078224
+ },
+ "47.6827169,-117.4679463": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4679463&y=47.6827169&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1771.4657687046194
+ },
+ "47.6829065,-117.4664289": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4664289&y=47.6829065&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1780.5575642711474
+ },
+ "47.6829396,-117.4649808": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4649808&y=47.6829396&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1785.5150689015722
+ },
+ "47.6829833,-117.4678658": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4678658&y=47.6829833&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1774.8443290391112
+ },
+ "47.6830915,-117.4739928": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4739928&y=47.6830915&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1746.4403526085305
+ },
+ "47.6831368,-117.4605633": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4605633&y=47.6831368&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1815.8067698577834
+ },
+ "47.6832643,-117.4664656": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4664656&y=47.6832643&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1786.0583378789304
+ },
+ "47.6833816,-117.4687347": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4687347&y=47.6833816&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1776.1657562336277
+ },
+ "47.6834109,-117.4741098": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4741098&y=47.6834109&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1747.5873650304056
+ },
+ "47.6836462,-117.4609989": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4609989&y=47.6836462&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1813.6579237850833
+ },
+ "47.6837365,-117.4661148": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4661148&y=47.6837365&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1788.9861431530665
+ },
+ "47.6839196,-117.4734032": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4734032&y=47.6839196&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1746.716692892964
+ },
+ "47.6839574,-117.4671266": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4671266&y=47.6839574&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1789.0263927180029
+ },
+ "47.6842004,-117.4632149": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4632149&y=47.6842004&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1801.4318687219336
+ },
+ "47.6844768,-117.4729187": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4729187&y=47.6844768&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1751.921101560161
+ },
+ "47.6846561,-117.4626325": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4626325&y=47.6846561&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1807.7051936438086
+ },
+ "47.6848335,-117.4693077": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4693077&y=47.6848335&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1779.6136018820164
+ },
+ "47.6850786,-117.4734382": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4734382&y=47.6850786&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1744.2284288632084
+ },
+ "47.6851612,-117.4692153": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4692153&y=47.6851612&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1780.4159899359083
+ },
+ "47.6853852,-117.4684512": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4684512&y=47.6853852&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1782.5227842257666
+ },
+ "47.6855102,-117.4736625": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4736625&y=47.6855102&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1739.636574493828
+ },
+ "47.6855512,-117.4694125": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4694125&y=47.6855512&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1777.8294048367334
+ },
+ "47.6860606,-117.4693401": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4693401&y=47.6860606&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1777.7701318492725
+ },
+ "47.6861103,-117.4705233": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4705233&y=47.6861103&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1770.1223143866946
+ },
+ "47.6863562,-117.4647367": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4647367&y=47.6863562&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1828.7749387570166
+ },
+ "47.6869721,-117.4658582": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4658582&y=47.6869721&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1828.0019869507862
+ },
+ "47.6870896,-117.4663856": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4663856&y=47.6870896&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1807.6941800804639
+ },
+ "47.6878660,-117.4668499": {
+  "rasterId": 139739,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.4668499&y=47.6878660&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 1816.4439544811914
+ },
+ "47.6915912,-117.3571180": {
+  "rasterId": 124160,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.3571180&y=47.6915912&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2040.6212045452833
+ },
+ "47.6920349,-117.3539065": {
+  "rasterId": 124160,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.3539065&y=47.6920349&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2046.3436511194775
+ },
+ "47.6950276,-117.3549030": {
+  "rasterId": 124160,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.3549030&y=47.6950276&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2043.8319582438278
+ },
+ "47.6955351,-117.3567195": {
+  "rasterId": 124160,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.3567195&y=47.6955351&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2041.0120858734083
+ },
+ "47.6957294,-117.3535155": {
+  "rasterId": 124160,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.3535155&y=47.6957294&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2037.9713415274168
+ },
+ "47.6964930,-117.3503801": {
+  "rasterId": 124160,
+  "resolutionMeters": 1,
+  "url": "https://epqs.nationalmap.gov/v1/json?x=-117.3503801&y=47.6964930&wkid=4326&units=Feet&includeDate=false",
+  "valueFeet": 2035.3901630819582
+ }
+}

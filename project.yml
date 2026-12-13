@@ -1,0 +1,66 @@
+name: Spokane19thHoleCaddie
+options:
+  bundleIdPrefix: com.openscaffoldlabs
+  deploymentTarget:
+    iOS: "27.1"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: 8P96A2SK8X
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: "1"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  SpokaneGolfCore:
+    path: Packages/SpokaneGolfCore
+targets:
+  Spokane19thHoleCaddie:
+    type: application
+    platform: iOS
+    sources:
+      - path: App/Spokane19thHoleCaddie
+        excludes:
+          - "Resources/Info.plist"
+          - "Resources/*.entitlements"
+    dependencies:
+      - package: SpokaneGolfCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.openscaffoldlabs.spokanegolf
+        INFOPLIST_FILE: App/Spokane19thHoleCaddie/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/Spokane19thHoleCaddie/Resources/Spokane19thHoleCaddie.entitlements
+  Spokane19thHoleCaddieTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: App/Spokane19thHoleCaddieTests
+    dependencies:
+      - target: Spokane19thHoleCaddie
+      - package: SpokaneGolfCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.openscaffoldlabs.spokanegolf.tests
+        GENERATE_INFOPLIST_FILE: YES
+  Spokane19thHoleCaddieUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: App/Spokane19thHoleCaddieUITests
+    dependencies:
+      - target: Spokane19thHoleCaddie
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.openscaffoldlabs.spokanegolf.uitests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Spokane19thHoleCaddie:
+    build:
+      targets:
+        Spokane19thHoleCaddie: all
+    test:
+      targets:
+        - Spokane19thHoleCaddieTests
+        - Spokane19thHoleCaddieUITests
+    run:
+      config: Debug
