@@ -164,10 +164,15 @@ public struct Scorecard: Equatable, Sendable {
     public var total: Int { front9 + back9 }
 
     /// Handicap strokes received on a hole: handicap / 18 on every hole, plus one more on the hardest (handicap % 18) holes.
+    /// Until the City scorecard publishes stroke indexes, only the whole-round part (handicap / 18 per hole) can be placed.
     public func strokesReceived(onHole hole: Int) -> Int {
-        guard let info = course.hole(hole) else { return 0 }
-        let h = max(0, handicap)
-        return h / 18 + (h % 18 >= info.strokeIndex ? 1 : 0)
+        guard course.hole(hole) != nil else { return 0 }
+        return StrokeAllocation.strokes(handicap: handicap, strokeIndex: course.hole(hole)?.strokeIndex)
+    }
+
+    /// Handicap strokes that cannot be placed on a hole because the course has no published stroke index yet.
+    public var unallocatedHandicapStrokes: Int {
+        course.hasPublishedStrokeIndexes ? 0 : max(0, handicap) % 18
     }
 
     public func net(onHole hole: Int) -> Int? {
@@ -175,11 +180,27 @@ public struct Scorecard: Equatable, Sendable {
     }
 
     public var netTotal: Int { scoredHoles.reduce(0) { $0 + (net(onHole: $1) ?? 0) } }
-    public var parPlayed: Int { scoredHoles.reduce(0) { $0 + (course.hole($1)?.par ?? 0) } }
-    public var grossToPar: Int { total - parPlayed }
-    public var netToPar: Int { netTotal - parPlayed }
+
+    /// Scored holes whose par is published. To-par only counts these, so a missing par never becomes a guessed one.
+    public var scoredHolesWithPar: [Int] { scoredHoles.filter { course.hole($0)?.par != nil } }
+    public var scoredHolesWithoutPar: [Int] { scoredHoles.filter { course.hole($0)?.par == nil } }
+
+    public var parPlayed: Int { scoredHolesWithPar.reduce(0) { $0 + (course.hole($1)?.par ?? 0) } }
+    public var grossToPar: Int { scoredHolesWithPar.reduce(0) { $0 + (strokes[$1] ?? 0) } - parPlayed }
+    public var netToPar: Int { scoredHolesWithPar.reduce(0) { $0 + (net(onHole: $1) ?? 0) } - parPlayed }
 
     private func sum(_ range: ClosedRange<Int>) -> Int {
         range.reduce(0) { $0 + (strokes[$1] ?? 0) }
+    }
+}
+
+/// Pure handicap stroke placement by stroke index.
+public enum StrokeAllocation {
+    /// Strokes a player with `handicap` receives on a hole with `strokeIndex` (1 = hardest).
+    /// With no stroke index, only the even part (handicap / 18) is placed; plus handicaps receive none.
+    public static func strokes(handicap: Int, strokeIndex: Int?) -> Int {
+        let h = max(0, handicap)
+        guard let index = strokeIndex else { return h / 18 }
+        return h / 18 + (h % 18 >= index ? 1 : 0)
     }
 }

@@ -16,4 +16,4 @@ See `TEAM.md` for the engineering charter and guardrails. Internal TestFlight on
 - `scripts/guardrail-check.sh`: grep check for the hard guardrails in `TEAM.md`.
 - `docs/BRIEF-v1.md`: the 7-field brief for this slice.
 
-All course, pin, and club data in v1 is sample data, and the three rounds are fictional. Money is whole cents. The app target has not been compiled yet (no Xcode on the build box).
+Course data comes only from the City of Spokane, OpenStreetMap (ODbL) and USGS 3DEP; see `data/README.md` for what is verified and what still waits on the City scorecard (hole yardages, stroke index, most Esmeralda holes). Pin and club notes are still sample data, and the three rounds are fictional. The Postgres schema lives in `db/` (STD-63). Money is whole cents. The app target has not been compiled yet (no Xcode on the build box).

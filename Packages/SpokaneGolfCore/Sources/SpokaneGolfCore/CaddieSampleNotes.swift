@@ -14,12 +14,12 @@ public enum CaddieSampleNotes {
     ]
 
     public static func pin(for hole: HoleInfo) -> String {
-        let spot = pinSpots[(hole.number * 3 + hole.strokeIndex) % pinSpots.count]
+        let spot = pinSpots[(hole.number * 3 + (hole.strokeIndex ?? hole.number)) % pinSpots.count]
         let paces = 6 + (hole.number * 5) % 19
         return "Pin: \(spot), \(paces) paces on"
     }
 
     public static func clubTendency(for hole: HoleInfo) -> String {
-        clubNotes[(hole.number + hole.par) % clubNotes.count]
+        clubNotes[(hole.number + (hole.par ?? 0)) % clubNotes.count]
     }
 }
