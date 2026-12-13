@@ -223,11 +223,12 @@ private fun ScoreEntryCard(viewModel: AppViewModel, state: AppState, d: OutingDi
             Stepper(
                 value = strokes, min = Scoring.STROKES.first, max = Scoring.STROKES.last, start = par ?: 4,
                 onChange = { s ->
-                    if (d.isShared) viewModel.local { setOwnScore(hole, s) } else viewModel.local { setLocalScore(p.id, hole, s) }
-                    if (d.isShared) viewModel.net { flushPending() }
+                    if (d.isShared) viewModel.localThenNet({ setOwnScore(hole, s) }, { flushPending() })
+                    else viewModel.local { setLocalScore(p.id, hole, s) }
                 },
             )
         }
+        if (d.isShared && state.sharedCourseMismatch) Quiet("Your Play card is for a different course than this outing, so scores entered there are not sent to it.")
         if (d.isShared && state.pendingScores > 0) Quiet("${state.pendingScores} scores waiting to send. They go up when you are back online.")
     }
 }

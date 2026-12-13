@@ -17,8 +17,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.nullable
 import java.io.File
 
@@ -48,20 +46,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    private val lanes = WorkLanes(viewModelScope, localThread, netThread, controller)
+
     val state: StateFlow<AppState> get() = controller.state
 
     /** A quick local change (never touches the network). */
-    fun local(block: AppController.() -> Unit) {
-        viewModelScope.launch(localThread) { controller.block() }
-    }
+    fun local(block: AppController.() -> Unit) { lanes.local(block) }
 
     /** A call that may use the network. */
-    fun net(block: AppController.() -> Unit) {
-        viewModelScope.launch(netThread) { controller.block() }
-    }
+    fun net(block: AppController.() -> Unit) { lanes.net(block) }
+
+    /** A local change followed by a network call that must see it, such as saving a score and then sending it. */
+    fun localThenNet(change: AppController.() -> Unit, send: AppController.() -> Unit) { lanes.localThenNet(change, send) }
 
     /** A local change that answers with a value, such as a validation message. */
-    suspend fun <T> ask(block: AppController.() -> T): T = withContext(localThread) { controller.block() }
+    suspend fun <T> ask(block: AppController.() -> T): T = lanes.ask(block)
 
-    suspend fun <T> askNet(block: AppController.() -> T): T = withContext(netThread) { controller.block() }
+    suspend fun <T> askNet(block: AppController.() -> T): T = lanes.askNet(block)
 }

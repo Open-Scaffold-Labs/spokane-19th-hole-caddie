@@ -144,19 +144,24 @@ fun PlayScreen(viewModel: AppViewModel, state: AppState) {
                     min = Scoring.STROKES.first,
                     max = Scoring.STROKES.last,
                     start = info?.par ?: 4,
-                    onChange = {
-                        viewModel.local { setOwnScore(hole, it) }
-                        viewModel.net { flushPending() }
-                    },
+                    onChange = { viewModel.localThenNet({ setOwnScore(hole, it) }, { flushPending() }) },
                     label = "strokes",
                 )
-                if (score != null) YbOutlineButton("Clear this hole", { viewModel.local { setOwnScore(hole, null) } })
+                if (score != null) {
+                    if (state.sharedScoreSent(hole) && !state.sharedCourseMismatch) {
+                        Quiet("This score is already shared with your group. It cannot be removed once it is sent; change it with the stepper.")
+                    } else {
+                        YbOutlineButton("Clear this hole", { viewModel.local { setOwnScore(hole, null) } })
+                    }
+                }
                 Rule()
                 val total = state.round.scores.values.sum()
                 val toPar = state.round.scores.entries.filter { course.hole(it.key)?.par != null }.sumOf { it.value - course.hole(it.key)!!.par!! }
                 Body("Through ${state.round.scores.size} holes: $total strokes (${com.openscaffoldlabs.spokanegolf.core.Leaderboard.toParText(toPar)})")
                 Quiet("Saved on this phone. ${Scoring.BASIS_LABEL}.")
-                if (state.shared != null && state.signedIn) {
+                if (state.shared != null && state.signedIn && state.sharedCourseMismatch) {
+                    Quiet("Your shared outing is at ${state.shared.view?.outing?.courseName ?: "another course"}. Scores on this card stay on this phone and are not sent to it.")
+                } else if (state.shared != null && state.signedIn) {
                     Quiet(if (state.pendingScores > 0) "${state.pendingScores} scores waiting to send to your group." else "Your scores are shared with your group.")
                 }
                 YbOutlineButton("Start a new round", { askNewRound = true }, danger = true)
