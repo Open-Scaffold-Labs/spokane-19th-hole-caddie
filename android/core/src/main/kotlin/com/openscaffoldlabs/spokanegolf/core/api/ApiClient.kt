@@ -1,0 +1,198 @@
+package com.openscaffoldlabs.spokanegolf.core.api
+
+import com.openscaffoldlabs.spokanegolf.core.BagEntry
+import com.openscaffoldlabs.spokanegolf.core.GameConfig
+import com.openscaffoldlabs.spokanegolf.core.GameKind
+import com.openscaffoldlabs.spokanegolf.core.OutingCode
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.serializer
+
+/** What a request can run into, each with a plain sentence. */
+sealed class ApiException(override val message: String) : Exception(message) {
+    /** No server address is set: this build is local only. */
+    class NotConfigured : ApiException("Sharing is not turned on. Add a server address in Profile to share scores.")
+    class NotSignedIn : ApiException("Sign in to share scores.")
+    class Offline : ApiException("No connection right now. Your scores are saved and will go up when you are back online.")
+    class Server(val status: Int, val code: String, message: String) : ApiException(message)
+    class InvalidResponse : ApiException("The server sent something the app could not read. Try again in a moment.")
+    class UnsupportedSchema(val version: Int) :
+        ApiException("This version of the app is out of step with the server. Update the app and try again.")
+
+    /**
+     * True when retrying the same request can never work (the server understood it and said no). 401, 408, 429 and 5xx
+     * are not permanent: the golfer may sign in again, or the server may recover.
+     */
+    val isPermanentRejection: Boolean
+        get() = this is Server && status in 400..499 && status !in listOf(401, 408, 429)
+
+    val isUnauthorized: Boolean get() = this is Server && status == 401
+}
+
+/** A signed-in session as the phone keeps it. */
+data class StoredSession(val token: String, val golferId: String, val tenantId: String)
+
+/** Where the session token lives. The app supplies a file-backed store; tests use [InMemoryTokenStore]. */
+interface TokenStore {
+    fun session(): StoredSession?
+    fun save(session: StoredSession)
+    fun clear()
+
+    /** Tokens of sessions the golfer signed out of while the server could not be told. Retried on the next sync. */
+    fun pendingRevocations(): List<String>
+    fun addPendingRevocation(token: String): Boolean
+    fun removePendingRevocation(token: String)
+}
+
+class InMemoryTokenStore : TokenStore {
+    private var current: StoredSession? = null
+    private val revocations = mutableListOf<String>()
+
+    @Synchronized override fun session() = current
+    @Synchronized override fun save(session: StoredSession) { current = session }
+    @Synchronized override fun clear() { current = null }
+    @Synchronized override fun pendingRevocations() = revocations.toList()
+    @Synchronized override fun addPendingRevocation(token: String): Boolean { if (token !in revocations) revocations += token; return true }
+    @Synchronized override fun removePendingRevocation(token: String) { revocations.remove(token) }
+}
+
+data class SignOutOutcome(val serverRevoked: Boolean, val revocationSaved: Boolean)
+
+/**
+ * Blocking client for the Phase 0 API. Call it from a background dispatcher. An empty or invalid [baseUrl] means
+ * offline: every call throws [ApiException.NotConfigured] without touching the network.
+ */
+class SpokaneApiClient(
+    baseUrl: String,
+    private val tokens: TokenStore,
+    private val transport: HttpTransport = UrlConnectionTransport(),
+) {
+    private val base: String? = ApiBaseUrl.normalized(baseUrl)
+
+    val isConfigured: Boolean get() = base != null
+    val isSignedIn: Boolean get() = tokens.session() != null
+    fun currentSession(): StoredSession? = tokens.session()
+
+    // ---- Accounts --------------------------------------------------------------------------------------------------
+
+    fun register(request: RegisterRequest): AuthSession =
+        call("POST", "/api/v1/auth/register", request, RegisterRequest.serializer(), AuthSession.serializer(), authorized = false).also(::store)
+
+    fun login(request: LoginRequest): AuthSession =
+        call("POST", "/api/v1/auth/login", request, LoginRequest.serializer(), AuthSession.serializer(), authorized = false).also(::store)
+
+    fun me(): Me = get("/api/v1/auth/me", Me.serializer())
+
+    /**
+     * Signs out on this phone at once, then tells the server. If the server cannot be reached the token is kept for a
+     * retry (see [retryPendingRevocations]) so the session does not stay alive on the server.
+     */
+    fun logout(): SignOutOutcome {
+        val session = tokens.session() ?: return SignOutOutcome(serverRevoked = true, revocationSaved = true)
+        // Save the revocation before forgetting the session, so a crash in between cannot lose it.
+        val saved = tokens.addPendingRevocation(session.token)
+        tokens.clear()
+        val revoked = revoke(session.token)
+        if (revoked) tokens.removePendingRevocation(session.token)
+        return SignOutOutcome(serverRevoked = revoked, revocationSaved = revoked || saved)
+    }
+
+    fun retryPendingRevocations() {
+        for (token in tokens.pendingRevocations()) if (revoke(token)) tokens.removePendingRevocation(token)
+    }
+
+    /** True when the server confirmed the token is gone (or already was). */
+    private fun revoke(token: String): Boolean {
+        if (base == null) return false
+        return try {
+            send("POST", "/api/v1/auth/logout", null, token, SignedOut.serializer())
+            true
+        } catch (e: ApiException) {
+            e.isUnauthorized
+        }
+    }
+
+    // ---- Profile and courses ---------------------------------------------------------------------------------------
+
+    fun courses(): CoursesPayload = call("GET", "/api/v1/courses", null as Unit?, Unit.serializer(), CoursesPayload.serializer(), authorized = false)
+
+    fun profile(): Profile = get("/api/v1/profile", Profile.serializer())
+
+    fun saveProfile(profile: Profile): Profile = call("PUT", "/api/v1/profile", profile, Profile.serializer(), Profile.serializer())
+
+    fun saveBag(current: Profile, bag: List<BagEntry>): Profile = saveProfile(current.copy(bag = bag))
+
+    // ---- Outings ---------------------------------------------------------------------------------------------------
+
+    fun createOuting(courseSlug: String): OutingView =
+        call("POST", "/api/v1/outings", CreateOutingRequest(courseSlug), CreateOutingRequest.serializer(), OutingView.serializer())
+
+    fun outing(code: OutingCode): OutingView = get("/api/v1/outings/${code.value}", OutingView.serializer())
+
+    fun join(code: OutingCode): OutingView =
+        call("POST", "/api/v1/outings/${code.value}/join", null as Unit?, Unit.serializer(), OutingView.serializer())
+
+    fun putScore(code: OutingCode, request: ScoreRequest, using: StoredSession? = null): OutingView =
+        call("PUT", "/api/v1/outings/${code.value}/scores", request, ScoreRequest.serializer(), OutingView.serializer(), using = using)
+
+    fun putGames(code: OutingCode, games: List<GameConfig>): OutingView =
+        call("PUT", "/api/v1/outings/${code.value}/games", GamesRequest(games), GamesRequest.serializer(), OutingView.serializer())
+
+    fun finalize(code: OutingCode, voidGames: List<GameKind> = emptyList()): OutingView =
+        call(
+            "POST", "/api/v1/outings/${code.value}/finalize",
+            FinalizeRequest(voidGames.ifEmpty { null }), FinalizeRequest.serializer(), OutingView.serializer(),
+        )
+
+    // ---- Plumbing --------------------------------------------------------------------------------------------------
+
+    private fun store(session: AuthSession) {
+        tokens.save(StoredSession(session.token, session.golferId, session.tenantId))
+    }
+
+    private fun <R> get(path: String, response: KSerializer<R>): R =
+        call("GET", path, null as Unit?, Unit.serializer(), response)
+
+    private fun <B, R> call(
+        method: String,
+        path: String,
+        body: B?,
+        bodySerializer: KSerializer<B>,
+        response: KSerializer<R>,
+        authorized: Boolean = true,
+        using: StoredSession? = null,
+    ): R {
+        val token = if (authorized) (using ?: tokens.session() ?: throw ApiException.NotSignedIn()).token else null
+        val encoded = body?.let { ApiJson.json.encodeToString(bodySerializer, it) }
+        return send(method, path, encoded, token, response)
+    }
+
+    private fun <R> send(method: String, path: String, jsonBody: String?, token: String?, response: KSerializer<R>): R {
+        val root = base ?: throw ApiException.NotConfigured()
+        val headers = linkedMapOf("Accept" to "application/json")
+        if (jsonBody != null) headers["Content-Type"] = "application/json"
+        if (token != null) headers["Authorization"] = "Bearer $token"
+        val reply = try {
+            transport.send(HttpRequest(method, root + path, headers, jsonBody?.toByteArray(Charsets.UTF_8)))
+        } catch (e: TransportFailure) {
+            throw ApiException.Offline()
+        }
+        val text = reply.body.toString(Charsets.UTF_8)
+        if (reply.status in 200..299) {
+            val envelope = try {
+                ApiJson.json.decodeFromString(Envelope.serializer(response), text)
+            } catch (e: Exception) {
+                throw ApiException.InvalidResponse()
+            }
+            if (envelope.schemaVersion != ApiJson.SCHEMA_VERSION) throw ApiException.UnsupportedSchema(envelope.schemaVersion)
+            return envelope.data
+        }
+        val error = try {
+            ApiJson.json.decodeFromString(ErrorEnvelope.serializer(), text).error
+        } catch (e: Exception) {
+            null
+        }
+        throw ApiException.Server(reply.status, error?.code ?: "http_${reply.status}", error?.message ?: ApiException.InvalidResponse().message)
+    }
+}
