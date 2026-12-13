@@ -53,14 +53,26 @@ class SyncCoordinator(
     private var failures = 0
     private var nextAttemptAtMillis = 0L
 
-    /** Every unsent score on the phone, whoever entered it. */
+    /** Every unsent score on the phone, whoever entered it and whichever server it is for. */
     val pendingCount: Int get() = synchronized(lock) { outbox.count }
 
-    fun pendingFor(golferId: String, tenantId: String): Int = synchronized(lock) { outbox.pendingFor(golferId, tenantId).size }
+    /** Unsent scores that belong to the server this coordinator talks to. */
+    val pendingHere: Int get() = synchronized(lock) { serverUrl()?.let { outbox.countFor(it) } ?: 0 }
+
+    /** Unsent scores kept for another server (or of unknown origin). They stay queued and are never sent from here. */
+    val heldElsewhere: Int get() = pendingCount - pendingHere
+
+    /** A plain sentence when the saved queue could not be read at startup, otherwise null. */
+    val storageProblem: String? get() = store.problem
+
+    private fun serverUrl(): String? = client?.baseUrl
+
+    fun pendingFor(golferId: String, tenantId: String): Int =
+        synchronized(lock) { serverUrl()?.let { outbox.pendingFor(golferId, tenantId, it).size } ?: 0 }
 
     private fun remainingForSignedIn(): Int {
         val session = client?.currentSession() ?: return 0
-        return synchronized(lock) { outbox.pendingFor(session.golferId, session.tenantId).size }
+        return pendingFor(session.golferId, session.tenantId)
     }
 
     /**
@@ -70,11 +82,39 @@ class SyncCoordinator(
     fun enqueue(outingCode: String, hole: Int, strokes: Int, golferId: String? = null): Boolean {
         if (client == null || !client.isConfigured) return false
         val session = client.currentSession() ?: return false
+        val server = client.baseUrl ?: return false
         synchronized(lock) {
-            outbox.enqueue(outingCode, hole, strokes, golferId, session.golferId, session.tenantId, clock())
-            store.save(outbox)
+            val before = outbox.pending
+            try {
+                outbox.enqueue(outingCode, hole, strokes, golferId, session.golferId, session.tenantId, clock(), server)
+                store.save(outbox)
+            } catch (e: Exception) {
+                // Not stored, so not queued: the in-memory queue always matches what is on disk.
+                outbox = ScoreOutbox(before.toMutableList())
+                throw e
+            }
         }
         return true
+    }
+
+    /**
+     * Drops the signed-in golfer's own waiting score for a hole so it is never sent. This cannot recall a score the
+     * server already has; the API has no way to delete one. True when a waiting score was removed.
+     */
+    fun cancelQueued(outingCode: String, hole: Int, golferId: String? = null): Boolean {
+        val session = client?.currentSession() ?: return false
+        val server = client.baseUrl ?: return false
+        synchronized(lock) {
+            val before = outbox.pending
+            if (!outbox.cancel(outingCode, hole, golferId, session.golferId, session.tenantId, server)) return false
+            try {
+                store.save(outbox)
+            } catch (e: Exception) {
+                outbox = ScoreOutbox(before.toMutableList())
+                throw e
+            }
+            return true
+        }
     }
 
     /** Records a score as the signed-in golfer and tries to send. Queues nothing when sharing is off or nobody is signed in. */
@@ -105,7 +145,8 @@ class SyncCoordinator(
         var skipped: SkipReason? = null
         var latest: OutingView? = null
         try {
-            val queue = synchronized(lock) { outbox.pendingFor(session.golferId, session.tenantId) }
+            val server = client.baseUrl ?: return Report(skipped = SkipReason.NOT_CONFIGURED)
+            val queue = synchronized(lock) { outbox.pendingFor(session.golferId, session.tenantId, server) }
             for (post in queue) {
                 // If the golfer changed since this pass began, stop; the rest stay queued for their own author.
                 if (client.currentSession() != session) {
@@ -159,8 +200,8 @@ class SyncCoordinator(
         val session = client.currentSession()
         if (session != null) {
             synchronized(lock) {
-                discarded = outbox.discard(session.golferId, session.tenantId)
-                store.save(outbox)
+                discarded = client.baseUrl?.let { outbox.discard(session.golferId, session.tenantId, it) } ?: 0
+                runCatching { store.save(outbox) } // signing out must still work if the queue file cannot be written
             }
         }
         val outcome = client.logout()

@@ -24,7 +24,17 @@ object ApiBaseUrl {
         val scheme = uri.scheme?.lowercase()
         if (scheme != "http" && scheme != "https") return Result.Invalid(INVALID_MESSAGE)
         if (uri.host.isNullOrEmpty() || uri.userInfo != null || uri.query != null || uri.fragment != null) return Result.Invalid(INVALID_MESSAGE)
-        return Result.Valid(text.trimEnd('/'))
+        return Result.Valid(canonical(text.trimEnd('/')))
+    }
+
+    /**
+     * Scheme and host are case-insensitive, so they are lower-cased; this is the one spelling used to decide whether two
+     * settings point at the same server. Userinfo is already refused, so the authority is only host and port.
+     */
+    private fun canonical(text: String): String {
+        val split = text.indexOf("://") + 3
+        val end = text.indexOf('/', split).let { if (it < 0) text.length else it }
+        return text.substring(0, split).lowercase() + text.substring(split, end).lowercase() + text.substring(end)
     }
 
     /** The cleaned base URL, or null when offline or invalid. */

@@ -188,7 +188,7 @@ class SyncCoordinatorTest {
         sync.queueScore("K7M2PQ", 7, 5)
         val reloaded = FileOutboxStore(file).load()
         assertEquals(1, reloaded.count)
-        assertEquals(PendingScorePost("K7M2PQ", 7, 5, null, "golferA", "tenant1", now), reloaded.pending.single())
+        assertEquals(PendingScorePost("K7M2PQ", 7, 5, null, "golferA", "tenant1", now, "http://api.test"), reloaded.pending.single())
         file.writeText("not json")
         assertTrue(FileOutboxStore(file).load().isEmpty)
     }
@@ -196,9 +196,9 @@ class SyncCoordinatorTest {
     @Test fun outboxCapacityIsEnforced() {
         val box = ScoreOutbox()
         repeat(ScoreOutbox.CAPACITY) { i ->
-            box.enqueue("K7M2PQ", 1 + i % 18, 4, golferId = "g$i", authorGolferId = "a", tenantId = "t", nowMillis = 1)
+            box.enqueue("K7M2PQ", 1 + i % 18, 4, golferId = "g$i", authorGolferId = "a", tenantId = "t", nowMillis = 1, serverUrl = "http://api.test")
         }
-        try { box.enqueue("K7M2PQ", 1, 4, golferId = "extra", authorGolferId = "a", tenantId = "t", nowMillis = 1); fail() } catch (e: ScoreOutboxException) { }
+        try { box.enqueue("K7M2PQ", 1, 4, golferId = "extra", authorGolferId = "a", tenantId = "t", nowMillis = 1, serverUrl = "http://api.test"); fail() } catch (e: ScoreOutboxException) { }
         assertEquals(OutingCode.parse("K7M2PQ")!!.value, box.pending.first().outingCode)
     }
 }

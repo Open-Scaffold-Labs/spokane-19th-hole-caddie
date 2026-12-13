@@ -18,8 +18,14 @@ data class PendingScorePost(
     val authorGolferId: String,
     val tenantId: String,
     val queuedAtMillis: Long,
+    /**
+     * The exact normalized server address this score was entered for. It is only ever sent there. Null on a score saved
+     * by an older version: its server is unknown, so it is kept but never sent anywhere.
+     */
+    val serverUrl: String? = null,
 ) {
     fun isAuthoredBy(golferId: String, tenantId: String): Boolean = authorGolferId == golferId && this.tenantId == tenantId
+    fun isBoundTo(serverUrl: String): Boolean = this.serverUrl == serverUrl
 }
 
 class ScoreOutboxException(message: String) : IllegalArgumentException(message)
@@ -43,26 +49,43 @@ class ScoreOutbox(private val items: MutableList<PendingScorePost> = mutableList
         authorGolferId: String,
         tenantId: String,
         nowMillis: Long,
+        serverUrl: String,
     ): PendingScorePost {
         if (authorGolferId.isEmpty() || tenantId.isEmpty()) throw ScoreOutboxException("Sign in to share scores.")
         val code = OutingCode.normalizeForServer(outingCode) ?: throw ScoreOutboxException("That is not a valid outing code.")
         if (hole !in Scoring.HOLES) throw ScoreOutboxException("Pick a hole from 1 to 18.")
         if (strokes !in Scoring.STROKES) throw ScoreOutboxException("Enter strokes from 1 to 20.")
-        val post = PendingScorePost(code, hole, strokes, golferId, authorGolferId, tenantId, nowMillis)
-        items.removeAll { it.outingCode == code && it.hole == hole && it.golferId == golferId && it.isAuthoredBy(authorGolferId, tenantId) }
+        if (serverUrl.isEmpty()) throw ScoreOutboxException("Add a server address to share scores.")
+        val post = PendingScorePost(code, hole, strokes, golferId, authorGolferId, tenantId, nowMillis, serverUrl)
+        items.removeAll { it.outingCode == code && it.hole == hole && it.golferId == golferId && it.isAuthoredBy(authorGolferId, tenantId) && it.isBoundTo(serverUrl) }
         if (items.size >= CAPACITY) throw ScoreOutboxException("Too many scores are waiting to send. Connect to the internet to send them.")
         items += post
         return post
     }
 
-    /** The scores this golfer on this tenant may send, oldest first. Everyone else's stay queued, untouched. */
-    fun pendingFor(golferId: String, tenantId: String): List<PendingScorePost> = items.filter { it.isAuthoredBy(golferId, tenantId) }
+    /**
+     * The scores this golfer on this tenant may send to this server, oldest first. Everyone else's, and every score
+     * entered for a different server, stay queued, untouched.
+     */
+    fun pendingFor(golferId: String, tenantId: String, serverUrl: String): List<PendingScorePost> =
+        items.filter { it.isAuthoredBy(golferId, tenantId) && it.isBoundTo(serverUrl) }
 
-    /** Throws away this golfer's own unsent scores (an explicit sign-out) and says how many. */
-    fun discard(golferId: String, tenantId: String): Int {
+    /** How many scores are queued for this server, whoever entered them. */
+    fun countFor(serverUrl: String): Int = items.count { it.isBoundTo(serverUrl) }
+
+    /** Throws away this golfer's own unsent scores for this server (an explicit sign-out) and says how many. */
+    fun discard(golferId: String, tenantId: String, serverUrl: String): Int {
         val before = items.size
-        items.removeAll { it.isAuthoredBy(golferId, tenantId) }
+        items.removeAll { it.isAuthoredBy(golferId, tenantId) && it.isBoundTo(serverUrl) }
         return before - items.size
+    }
+
+    /** Drops this golfer's own waiting score for one hole, so it is never sent. True when there was one. */
+    fun cancel(outingCode: String, hole: Int, golferId: String?, authorGolferId: String, tenantId: String, serverUrl: String): Boolean {
+        val code = OutingCode.normalizeForServer(outingCode) ?: return false
+        return items.removeAll {
+            it.outingCode == code && it.hole == hole && it.golferId == golferId && it.isAuthoredBy(authorGolferId, tenantId) && it.isBoundTo(serverUrl)
+        }
     }
 
     /** Removes a score once the server has accepted it (or refused it for good). Only an exact match is removed. */
@@ -78,7 +101,12 @@ class ScoreOutbox(private val items: MutableList<PendingScorePost> = mutableList
 /** Where the unsent scores are kept between launches. */
 interface OutboxStore {
     fun load(): ScoreOutbox
+
+    /** Throws when the queue could not be stored; the previous copy on disk is then left as it was. */
     fun save(outbox: ScoreOutbox)
+
+    /** A plain sentence when the saved queue could not be read, otherwise null. */
+    val problem: String? get() = null
 }
 
 class InMemoryOutboxStore(private var outbox: ScoreOutbox = ScoreOutbox()) : OutboxStore {
@@ -86,21 +114,47 @@ class InMemoryOutboxStore(private var outbox: ScoreOutbox = ScoreOutbox()) : Out
     @Synchronized override fun save(outbox: ScoreOutbox) { this.outbox = ScoreOutbox(outbox.pending.toMutableList()) }
 }
 
-/** One JSON file, written to a temporary file first and then renamed, so a crash never leaves half a queue. */
-class FileOutboxStore(private val file: File) : OutboxStore {
-    override fun load(): ScoreOutbox = try {
-        if (file.exists()) ApiJson.json.decodeFromString(ScoreOutbox.serializer(), file.readText()) else ScoreOutbox()
-    } catch (e: Exception) {
-        ScoreOutbox()
+/**
+ * One JSON file, replaced atomically so a crash never leaves half a queue. A missing file is an empty queue. A file that
+ * cannot be decoded is moved aside to `<name>.corrupt-<millis>` (never overwritten) and [problem] says so. A file that
+ * cannot be read at all is left in place and saving is refused until it can be read, so it is never overwritten either.
+ */
+class FileOutboxStore(private val file: File, private val clock: () -> Long = System::currentTimeMillis) : OutboxStore {
+    private var blocked = false
+    override var problem: String? = null
+        private set
+
+    @Synchronized
+    override fun load(): ScoreOutbox {
+        if (!file.exists()) {
+            blocked = false
+            return ScoreOutbox()
+        }
+        val text = try {
+            file.readText()
+        } catch (e: java.io.IOException) {
+            blocked = true
+            problem = "The scores waiting to send could not be read, so they were left alone. New scores are saved on this phone only until you restart the app."
+            return ScoreOutbox()
+        }
+        return try {
+            ApiJson.json.decodeFromString(ScoreOutbox.serializer(), text).also { blocked = false; problem = null }
+        } catch (e: Exception) {
+            val kept = SafeFile.moveAside(file, clock())
+            if (kept == null) {
+                blocked = true
+                problem = "The scores waiting to send are damaged and could not be set aside, so they were left alone. New scores are saved on this phone only until you restart the app."
+            } else {
+                blocked = false
+                problem = "The scores waiting to send were damaged. A copy was kept as ${kept.name} in the app's files; the queue started empty."
+            }
+            ScoreOutbox()
+        }
     }
 
+    @Synchronized
     override fun save(outbox: ScoreOutbox) {
-        file.parentFile?.mkdirs()
-        val temp = File(file.parentFile, file.name + ".tmp")
-        temp.writeText(ApiJson.json.encodeToString(ScoreOutbox.serializer(), outbox))
-        if (!temp.renameTo(file)) {
-            file.delete()
-            check(temp.renameTo(file)) { "could not save the score queue" }
-        }
+        if (blocked) throw ScoreOutboxException("The saved score queue could not be read, so this score is saved on this phone only. Restart the app to try again.")
+        SafeFile.writeAtomically(file, ApiJson.json.encodeToString(ScoreOutbox.serializer(), outbox))
     }
 }

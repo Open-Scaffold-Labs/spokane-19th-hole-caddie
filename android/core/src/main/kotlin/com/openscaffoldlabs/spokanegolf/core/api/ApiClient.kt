@@ -42,19 +42,25 @@ interface TokenStore {
 
     /** Tokens of sessions the golfer signed out of while the server could not be told. Retried on the next sync. */
     fun pendingRevocations(): List<String>
-    fun addPendingRevocation(token: String): Boolean
+
+    /** Only the tokens issued by exactly this normalized server address. A token is never sent anywhere else. */
+    fun pendingRevocationsFor(baseUrl: String): List<String>
+
+    /** [baseUrl] is the server that issued the token; null when that is not known, which keeps it held and never sent. */
+    fun addPendingRevocation(token: String, baseUrl: String?): Boolean
     fun removePendingRevocation(token: String)
 }
 
 class InMemoryTokenStore : TokenStore {
     private var current: StoredSession? = null
-    private val revocations = mutableListOf<String>()
+    private val revocations = linkedMapOf<String, String?>()
 
     @Synchronized override fun session() = current
     @Synchronized override fun save(session: StoredSession) { current = session }
     @Synchronized override fun clear() { current = null }
-    @Synchronized override fun pendingRevocations() = revocations.toList()
-    @Synchronized override fun addPendingRevocation(token: String): Boolean { if (token !in revocations) revocations += token; return true }
+    @Synchronized override fun pendingRevocations() = revocations.keys.toList()
+    @Synchronized override fun pendingRevocationsFor(baseUrl: String) = revocations.filterValues { it == baseUrl }.keys.toList()
+    @Synchronized override fun addPendingRevocation(token: String, baseUrl: String?): Boolean { revocations.putIfAbsent(token, baseUrl); return true }
     @Synchronized override fun removePendingRevocation(token: String) { revocations.remove(token) }
 }
 
@@ -72,6 +78,9 @@ class SpokaneApiClient(
     private val base: String? = ApiBaseUrl.normalized(baseUrl)
 
     val isConfigured: Boolean get() = base != null
+
+    /** The normalized server address this client talks to; null when offline. Queued work is bound to it. */
+    val baseUrl: String? get() = base
     val isSignedIn: Boolean get() = tokens.session() != null
     fun currentSession(): StoredSession? = tokens.session()
 
@@ -91,17 +100,32 @@ class SpokaneApiClient(
      */
     fun logout(): SignOutOutcome {
         val session = tokens.session() ?: return SignOutOutcome(serverRevoked = true, revocationSaved = true)
-        // Save the revocation before forgetting the session, so a crash in between cannot lose it.
-        val saved = tokens.addPendingRevocation(session.token)
-        tokens.clear()
+        val saved = forgetSession()
         val revoked = revoke(session.token)
         if (revoked) tokens.removePendingRevocation(session.token)
         return SignOutOutcome(serverRevoked = revoked, revocationSaved = revoked || saved)
     }
 
-    fun retryPendingRevocations() {
-        for (token in tokens.pendingRevocations()) if (revoke(token)) tokens.removePendingRevocation(token)
+    /**
+     * Forgets the session on this phone without any network call, keeping a revocation bound to this client's server so
+     * that server (and only that server) is told when it is next reachable. True when the revocation is safely kept.
+     */
+    fun forgetSession(): Boolean {
+        val session = tokens.session() ?: return true
+        // Save the revocation before forgetting the session, so a crash in between cannot lose it.
+        val saved = tokens.addPendingRevocation(session.token, base)
+        tokens.clear()
+        return saved
     }
+
+    /** Sends only the sign-outs this client's own server issued. Others stay pending until that server is set again. */
+    fun retryPendingRevocations() {
+        val root = base ?: return
+        for (token in tokens.pendingRevocationsFor(root)) if (revoke(token)) tokens.removePendingRevocation(token)
+    }
+
+    /** Sign-outs kept for a different server (or of unknown origin). They are never sent from here. */
+    fun heldRevocationCount(): Int = tokens.pendingRevocations().size - (base?.let { tokens.pendingRevocationsFor(it).size } ?: 0)
 
     /** True when the server confirmed the token is gone (or already was). */
     private fun revoke(token: String): Boolean {

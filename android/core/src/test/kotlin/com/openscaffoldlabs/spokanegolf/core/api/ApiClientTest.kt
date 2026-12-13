@@ -201,9 +201,48 @@ class ApiClientTest {
         assertTrue(outcome.revocationSaved)
         assertNull(tokens.session())
         assertEquals(listOf("tok-9"), tokens.pendingRevocations())
-        handler = { _, _ -> 200 to """{"schemaVersion":1,"data":{"signedOut":true}}""" }
-        client().retryPendingRevocations()
+        // The retry goes to the same address that issued the session (M2: never to a different server).
+        val sameServer = object : HttpTransport {
+            override fun send(request: HttpRequest) = HttpResponse(200, """{"schemaVersion":1,"data":{"signedOut":true}}""".toByteArray())
+        }
+        SpokaneApiClient("http://127.0.0.1:1", tokens, sameServer).retryPendingRevocations()
         assertTrue(tokens.pendingRevocations().isEmpty())
+    }
+
+    @Test fun aSignOutIsNeverSentToADifferentServerAndStaysPending() {
+        tokens.save(StoredSession("tok-9", "g1", "t1"))
+        SpokaneApiClient("http://old.example.org", tokens, object : HttpTransport {
+            override fun send(request: HttpRequest): HttpResponse = throw TransportFailure("down")
+        }).logout()
+        val seenByNew = mutableListOf<HttpRequest>()
+        val newServer = object : HttpTransport {
+            override fun send(request: HttpRequest): HttpResponse {
+                seenByNew += request
+                return HttpResponse(200, """{"schemaVersion":1,"data":{"signedOut":true}}""".toByteArray())
+            }
+        }
+        val other = SpokaneApiClient("https://new.example.org", tokens, newServer)
+        other.retryPendingRevocations()
+        assertTrue(seenByNew.isEmpty())
+        assertEquals(listOf("tok-9"), tokens.pendingRevocations())
+        assertEquals(1, other.heldRevocationCount())
+        // Same server written differently (case, trailing slash) is still that server, and only then is it sent.
+        SpokaneApiClient("HTTP://Old.Example.org/", tokens, newServer).retryPendingRevocations()
+        assertEquals("http://old.example.org/api/v1/auth/logout", seenByNew.single().url)
+        assertTrue(tokens.pendingRevocations().isEmpty())
+    }
+
+    @Test fun forgettingASessionKeepsItsSignOutForThatServerOnlyWithoutANetworkCall() {
+        tokens.save(StoredSession("tok-3", "g1", "t1"))
+        val calls = mutableListOf<HttpRequest>()
+        val old = SpokaneApiClient("https://old.example.org", tokens, object : HttpTransport {
+            override fun send(request: HttpRequest): HttpResponse { calls += request; throw TransportFailure("down") }
+        })
+        assertTrue(old.forgetSession())
+        assertNull(tokens.session())
+        assertTrue(calls.isEmpty())
+        assertEquals(listOf("tok-3"), tokens.pendingRevocationsFor("https://old.example.org"))
+        assertTrue(tokens.pendingRevocationsFor("https://new.example.org").isEmpty())
     }
 
     @Test fun baseUrlValidation() {
