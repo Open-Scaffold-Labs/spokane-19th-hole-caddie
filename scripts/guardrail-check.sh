@@ -15,8 +15,8 @@ BRAND_PATTERN="$(printf '%s' "$BRAND_PATTERNS_B64" | base64 -d)"
 REFERENCE_PATTERNS_B64='dGhlWyAtXW1hdGNofHRoZW1hdGNofGVhZ2xlID9leWV8d2lzcHI='
 REFERENCE_PATTERN="$(printf '%s' "$REFERENCE_PATTERNS_B64" | base64 -d)"
 
-CODE_PATHS=(Packages/SpokaneGolfCore/Sources Packages/SpokaneGolfCore/Tests Packages/SpokaneGolfCore/Package.swift App project.yml db scripts)
-CODE_INCLUDES=(--include='*.swift' --include='*.yml' --include='*.plist' --include='*.entitlements' --include='*.sql' --include='*.sh' --include='*.py')
+CODE_PATHS=(Packages/SpokaneGolfCore/Sources Packages/SpokaneGolfCore/Tests Packages/SpokaneGolfCore/Package.swift App project.yml db scripts server/src server/tests server/package.json)
+CODE_INCLUDES=(--include='*.swift' --include='*.yml' --include='*.plist' --include='*.entitlements' --include='*.sql' --include='*.sh' --include='*.py' --include='*.ts' --include='*.json')
 # This script names the patterns it looks for, so it never scans itself.
 CODE_EXCLUDES=(--exclude=guardrail-check.sh)
 # App code only (no network APIs at all); scripts/ legitimately fetch public data at build time, outside the app.
@@ -73,8 +73,20 @@ check_scoped "AVAudio and speech synthesis only in App/.../Voice" 'import[[:spac
 # AVFoundation also reads video frames for Swing Coach (no audio), so that one folder may import it as well.
 check_scoped "AVFoundation only in App/.../Voice or SwingCoach" 'import[[:space:]]+AVFoundation' 'SwingCoach'
 check_scoped "AppIntents only in App/.../Intents"         'import[[:space:]]+AppIntents|AppShortcutsProvider|AppIntent\b'
-check_code "no URLSession"                        'URLSession'
-check_app  "no network APIs in app code"          'import[[:space:]]+Network\b|URLRequest|WKWebView|import[[:space:]]+WebKit|openURL|(^|[^A-Za-z_])Link\(|NWConnection|URLSessionWebSocketTask|UIApplication\.shared\.open|NSURLConnection|CFNetwork'
+# Phase 0 shared API (Dale-approved 2026-12-13): the iOS sync client may use URLSession and URLRequest, but only inside
+# App/Spokane19thHoleCaddie/Sync/. Everywhere else, including SpokaneGolfCore, they still fail. Web sockets, web views,
+# Network.framework, openURL and the other network APIs stay blocked everywhere, Sync included.
+SYNC_DIR_REGEX='^App/Spokane19thHoleCaddie/Sync/'
+sync_hits="$(grep -rInE "${CODE_INCLUDES[@]}" "${CODE_EXCLUDES[@]}" -e 'URLSession|URLRequest|FoundationNetworking' "${CODE_PATHS[@]}" 2>/dev/null \
+  | grep -vE '\.sql:[0-9]+:[[:space:]]*--|\.(sh|py):[0-9]+:[[:space:]]*#' | grep -vE "$SYNC_DIR_REGEX")"
+if [ -n "$sync_hits" ]; then
+  echo "FAIL: URLSession and URLRequest only in App/.../Sync"
+  echo "$sync_hits" | sed 's/^/  /'
+  failures=$((failures + 1))
+else
+  echo "ok:   URLSession and URLRequest only in App/.../Sync"
+fi
+check_app  "no other network APIs in app code (Sync included)" 'import[[:space:]]+Network\b|WKWebView|import[[:space:]]+WebKit|openURL|(^|[^A-Za-z_])Link\(|NWConnection|URLSessionWebSocketTask|UIApplication\.shared\.open|NSURLConnection|CFNetwork'
 # Data(contentsOf:) can fetch a remote URL, so app code may use it only in the two core stores that read a local file URL
 # (ProfileStore and ShotJournal) and in unit tests that read a temporary file. Any other use fails.
 data_hits="$(grep -rInE "${CODE_INCLUDES[@]}" -e 'Data\(contentsOf' "${APP_PATHS[@]}" 2>/dev/null \
@@ -92,8 +104,8 @@ check_code "no gcos_app_snapshot"                 'gcos_app_snapshot'
 check_code "no floating point cents fields"       '[A-Za-z_]*[Cc]ents[A-Za-z_]*[[:space:]]*:[[:space:]]*(Double|Float|CGFloat|Decimal)\b|(Double|Float|CGFloat|Decimal)\b[^\n]*[Cc]ents[[:space:]]*(=|:)'
 
 # Brand names are checked everywhere in the repo (code, docs, data, CI), not only in code paths.
-brand_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude=guardrail-check.sh -e "$BRAND_PATTERN" . 2>/dev/null)"
-reference_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude-dir=migrations --exclude=guardrail-check.sh -e "$REFERENCE_PATTERN" . 2>/dev/null)"
+brand_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude-dir=node_modules --exclude-dir=dist --exclude=guardrail-check.sh -e "$BRAND_PATTERN" . 2>/dev/null)"
+reference_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=migrations --exclude=guardrail-check.sh -e "$REFERENCE_PATTERN" . 2>/dev/null)"
 brand_hits="$(printf '%s\n%s' "$brand_hits" "$reference_hits" | sed '/^$/d')"
 if [ -n "$brand_hits" ]; then
   echo "FAIL: no third-party golf brand names"
