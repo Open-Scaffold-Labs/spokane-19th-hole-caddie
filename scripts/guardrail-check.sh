@@ -6,10 +6,14 @@ set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 2
 
-# Forbidden third-party golf brand names (GPS/scoring apps, swing-analysis and launch-monitor brands, spaced and
-# unspaced variants), stored encoded so they never appear in a source file.
+# Forbidden third-party golf brand names (GPS/scoring apps, swing-analysis and launch-monitor brands, voice-dictation
+# tools, and OSL's own reference app, spaced and unspaced variants), stored encoded so they never appear in a source file.
 BRAND_PATTERNS_B64='MTggP2JpcmRpZXN8Z29sZnNob3R8YXJjY29zfHRoZSA/Z3JpbnR8aG9sZTE5fGdvbGYgP2xvZ2l4fGdvbGZub3d8c2t5ID9jYWRkaWV8c3dpbmd1fGdvbGZbIC1dP3BhZHxnb2xmWyAtXT9idWRkeXxnaW1tZSBnb2xmfHNob3RbIC1dP3Njb3BlfGdvbGYgZ2VuaXVzfGdvbGZtYXRjaHxnb2xmWyAtXT9raXR8Z3Jhc3N5fHRyYWNrID9tYW58ZmxpZ2h0ID9zY29wZXxyYXBzb2RvfHNreSA/dHJha3xzcG9ydHNib3h8aHVkbCB0ZWNobmlxdWV8Z29sZiA/dGVjfGZvcmVzaWdodCBzcG9ydHN8XGJtZXZvXGJ8Z2FybWluIGFwcHJvYWNofGFpIGdvbGYgY2FkZGll'
 BRAND_PATTERN="$(printf '%s' "$BRAND_PATTERNS_B64" | base64 -d)"
+# OSL's own reference app and a voice-dictation tool, encoded the same way. db/migrations is excluded from this second
+# scan only: shipped migrations are immutable and one comment there says "the match" in the ordinary sense.
+REFERENCE_PATTERNS_B64='dGhlWyAtXW1hdGNofHRoZW1hdGNofGVhZ2xlID9leWV8d2lzcHI='
+REFERENCE_PATTERN="$(printf '%s' "$REFERENCE_PATTERNS_B64" | base64 -d)"
 
 CODE_PATHS=(Packages/SpokaneGolfCore/Sources Packages/SpokaneGolfCore/Tests Packages/SpokaneGolfCore/Package.swift App project.yml db scripts)
 CODE_INCLUDES=(--include='*.swift' --include='*.yml' --include='*.plist' --include='*.entitlements' --include='*.sql' --include='*.sh' --include='*.py')
@@ -36,7 +40,6 @@ check_code() {
 
 # XCUIScreen.main (the UI-test screenshot API) is allowed; app code must never size from UIScreen.main.
 check_code "no UIScreen.main"                     '(^|[^A-Za-z_])UIScreen\.main'
-check_code "no CoreLocation / CLLocation"         'CoreLocation|CLLocation'
 check_app() {
   local label="$1" pattern="$2" hits
   hits="$(grep -rInE "${CODE_INCLUDES[@]}" -e "$pattern" "${APP_PATHS[@]}" 2>/dev/null)"
@@ -48,8 +51,41 @@ check_app() {
     echo "ok:   $label"
   fi
 }
+# Scoped platform-framework allowlist (TEAM.md section 2, v0.2). Location, speech, audio-session and App Intents code may
+# live only in these three app folders. Everywhere else, including SpokaneGolfCore, these frameworks fail the check.
+SCOPED_DIRS_REGEX='^App/Spokane19thHoleCaddie/(Voice|Location|Intents)/'
+check_scoped() {
+  local label="$1" pattern="$2" extra_dir="${3:-}" hits
+  hits="$(grep -rInE "${CODE_INCLUDES[@]}" "${CODE_EXCLUDES[@]}" -e "$pattern" "${CODE_PATHS[@]}" 2>/dev/null \
+    | grep -vE '\.sql:[0-9]+:[[:space:]]*--|\.(sh|py):[0-9]+:[[:space:]]*#' | grep -vE "$SCOPED_DIRS_REGEX")"
+  if [ -n "$extra_dir" ]; then hits="$(printf '%s\n' "$hits" | grep -vE "^App/Spokane19thHoleCaddie/${extra_dir}/" | sed '/^$/d')"; fi
+  if [ -n "$hits" ]; then
+    echo "FAIL: $label"
+    echo "$hits" | sed 's/^/  /'
+    failures=$((failures + 1))
+  else
+    echo "ok:   $label"
+  fi
+}
+check_scoped "CoreLocation only in App/.../Location"      'CoreLocation|CLLocation|CLLocationManager|CLGeocoder'
+check_scoped "Speech only in App/.../Voice"               'import[[:space:]]+Speech|SFSpeech'
+check_scoped "AVAudio and speech synthesis only in App/.../Voice" 'import[[:space:]]+AVFAudio|AVAudio|AVSpeechSynthesizer'
+# AVFoundation also reads video frames for Swing Coach (no audio), so that one folder may import it as well.
+check_scoped "AVFoundation only in App/.../Voice or SwingCoach" 'import[[:space:]]+AVFoundation' 'SwingCoach'
+check_scoped "AppIntents only in App/.../Intents"         'import[[:space:]]+AppIntents|AppShortcutsProvider|AppIntent\b'
 check_code "no URLSession"                        'URLSession'
-check_app  "no network APIs in app code"          'import[[:space:]]+Network\b|URLRequest|WKWebView|import[[:space:]]+WebKit|openURL|(^|[^A-Za-z_])Link\(|NWConnection|URLSessionWebSocketTask'
+check_app  "no network APIs in app code"          'import[[:space:]]+Network\b|URLRequest|WKWebView|import[[:space:]]+WebKit|openURL|(^|[^A-Za-z_])Link\(|NWConnection|URLSessionWebSocketTask|UIApplication\.shared\.open|NSURLConnection|CFNetwork'
+# Data(contentsOf:) can fetch a remote URL, so app code may use it only in the two core stores that read a local file URL
+# (ProfileStore and ShotJournal) and in unit tests that read a temporary file. Any other use fails.
+data_hits="$(grep -rInE "${CODE_INCLUDES[@]}" -e 'Data\(contentsOf' "${APP_PATHS[@]}" 2>/dev/null \
+  | grep -vE '^Packages/SpokaneGolfCore/Sources/SpokaneGolfCore/(Profile/ProfileStore|Journal/ShotJournal)\.swift:|^App/Spokane19thHoleCaddieTests/')"
+if [ -n "$data_hits" ]; then
+  echo "FAIL: Data(contentsOf:) only on local file URLs in ProfileStore and ShotJournal"
+  echo "$data_hits" | sed 's/^/  /'
+  failures=$((failures + 1))
+else
+  echo "ok:   Data(contentsOf:) only on local file URLs in ProfileStore and ShotJournal"
+fi
 # SQL and docs may say "no SQLite"; only real use (a .sqlite file, sqlite3 calls, import SQLite) fails.
 check_code "no SQLite"                            'import[[:space:]]+SQLite|sqlite3|\.sqlite\b|SQLite\.swift'
 check_code "no gcos_app_snapshot"                 'gcos_app_snapshot'
@@ -57,6 +93,8 @@ check_code "no floating point cents fields"       '[A-Za-z_]*[Cc]ents[A-Za-z_]*[
 
 # Brand names are checked everywhere in the repo (code, docs, data, CI), not only in code paths.
 brand_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude=guardrail-check.sh -e "$BRAND_PATTERN" . 2>/dev/null)"
+reference_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude-dir=migrations --exclude=guardrail-check.sh -e "$REFERENCE_PATTERN" . 2>/dev/null)"
+brand_hits="$(printf '%s\n%s' "$brand_hits" "$reference_hits" | sed '/^$/d')"
 if [ -n "$brand_hits" ]; then
   echo "FAIL: no third-party golf brand names"
   echo "$brand_hits" | sed 's/^/  /'

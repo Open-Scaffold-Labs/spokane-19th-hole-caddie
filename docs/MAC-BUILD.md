@@ -3,7 +3,7 @@
 ## Quick path (verified 2026-12-12 on Xcode 27.3 beta, iOS 27.3 simulators)
 
 ```sh
-bash scripts/mac-verify-v1.sh
+bash scripts/mac-verify-v0.2.sh
 ```
 
 The script picks an Xcode with the iOS 27.1+ SDK for this run only (xcode-select is unchanged), reuses or creates an
@@ -19,6 +19,23 @@ iPhone Duo simulators, and saves screenshots to `screenshots-local/`:
 
 On the Duo in the Closed pose the two wide-window UI tests skip (the window is 466 or 678 pt wide). They run on the iPhone 16
 in landscape (852 pt wide, two panes), which also produces the two-pane screenshot.
+
+### v0.2.0 UI test launch arguments and flow screenshots
+
+- `-uiTestReset` clears the saved profile, shot journal, live round and history. `-uiTestSkipOnboarding` then seeds a default
+  profile (home course Downriver) so a test starts on Home. The flow test launches with `-uiTestReset` only, so it sees onboarding.
+- `testOnboardingThroughProfileFlowWithScreenshots` walks onboarding, Home, Play with the Voice Caddie text fallback (types
+  "7 iron, 150, short right", sees the chip, taps Undo), 19th Hole, My Bag and Profile, attaching screenshots named `onboarding`,
+  `home`, `play-voice-caddie`, `nineteenth-hole`, `my-bag`, `profile` (lifetime keep always). The script exports them to
+  `docs/screenshots/v0.2/iphone16-<name>.png` and `duo-closed-<name>.png`.
+- Accessibility identifiers: `onboarding.root/next/skip/back/voice/name/passID`, `tab.home/play/nineteenth/bag/profile`
+  (sidebar buttons in two panes; the tab bar buttons are found by title), `home.root`, `play.root`, `voice.bar/textInput/submit/
+  chip/undo/commit/edit/talk/hey`, `nineteenth.root`, `bag.root`, `profile.root/rerunOnboarding`, `competition.toggle`.
+- The simulator may not offer on-device speech and has no GPS fix by default, so the UI tests use the text box, and
+  "I'm at my ball" falls back to the map-line distance from the tee. Checks that need Dale's iPhone: hold-to-talk and
+  "Hey Spokane" on-device recognition, replies spoken through Bluetooth or wired earbuds and silent (haptic only) on the
+  phone speaker, a real GPS burst on a course, the Siri and Shortcuts intents, and the location background mode with the screen locked, and that
+  "Hey Spokane" stops listening as soon as the app is backgrounded.
 
 ## Manual steps
 
@@ -65,7 +82,7 @@ xcrun simctl io booted screenshot screenshots-local/phone-393x852.png    # stand
 
 `screenshots-local/` is git-ignored. Check each one:
 
-- 393 x 852 and 466 x 678: single pane, segmented control (The Caddie | The 19th Hole) under the course picker.
-- 951 x 669: two panes with a 40 pt blank gutter at x = 455 to 495 (window center), nothing tappable between x = 435 and x = 515 (the band follows the window center at other widths), and nothing hidden
+- 393 x 852 and 466 x 678: single pane with the bottom tab bar (Home, Play, 19th Hole, My Bag, Profile).
+- 951 x 669: two panes (sidebar of the five sections on the left, the chosen section on the right) with a 40 pt blank gutter at x = 455 to 495 (window center), nothing tappable between x = 435 and x = 515 (the band follows the window center at other widths), and nothing hidden
   under the 84 pt trailing rail.
-- Fold and unfold mid-task (change hole, enter a score, switch pane): nothing resets.
+- Fold and unfold mid-task (change hole, enter a score, type a Voice Caddie phrase, switch tab): nothing resets.

@@ -4,7 +4,7 @@
 
 **ROLE:** Builder (Grok Bot executor). Independent read-only review and the OSL UI & QA Auditor gate still to run (STD-41).
 
-**GOAL:** A Swing Coach inside The Caddie: import a swing clip from Photos, read the pose on the iPhone with Apple Vision, find Address / Top / Impact / Finish, measure early extension, shoulder and hip turn, head travel and tempo, score the swing 0–100, and answer four quick-ask questions ("How's my swing?", "Biggest fault?", "Drill for it", "Tour compare") by jumping to the right keyframe and drawing the matching ink marks.
+**GOAL:** A Swing Coach inside The Caddie: import a swing clip from Photos, read the pose on the iPhone with Apple Vision, find Address / Top / Impact / Finish, measure early extension, shoulder and hip turn, head travel and tempo, score the swing 0–100, and answer four quick-ask questions ("How's my swing?", "Biggest fault?", "Drill for it", "Tour compare") by jumping to the right keyframe and drawing the related ink marks.
 
 **CONTEXT:**
 - Engine (pure Swift, tested on Linux): `Packages/SpokaneGolfCore/Sources/SpokaneGolfCore/SwingCoach/` — models, keyframe detector, biomechanics analyzer, coach advisor + screen session state, labelled sample swing.

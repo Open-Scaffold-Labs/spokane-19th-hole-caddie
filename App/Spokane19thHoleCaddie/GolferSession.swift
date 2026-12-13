@@ -1,0 +1,451 @@
+import Foundation
+import Observation
+import SpokaneGolfCore
+
+/// Everything the golfer owns on this phone: profile, journal, the live round and history. It lives above the layout
+/// switch, so fold, unfold and rotation never lose it. All of it is local; nothing here touches the network.
+@MainActor
+@Observable
+final class GolferSession {
+    enum Tab: String, CaseIterable, Identifiable {
+        case home, play, nineteenth, bag, profile
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .home: return "Home"
+            case .play: return "Play"
+            case .nineteenth: return "19th Hole"
+            case .bag: return "My Bag"
+            case .profile: return "Profile"
+            }
+        }
+
+        var systemImage: String {
+            switch self {
+            case .home: return "house"
+            case .play: return "flag"
+            case .nineteenth: return "person.2"
+            case .bag: return "bag"
+            case .profile: return "person.crop.circle"
+            }
+        }
+
+        var identifier: String { "tab.\(rawValue)" }
+    }
+
+    /// Launch arguments for UI tests. `-uiTestReset` clears the saved profile, journal and round; `-uiTestSkipOnboarding`
+    /// then seeds a default profile so the test starts on Home.
+    static let uiTestResetArgument = "-uiTestReset"
+    static let uiTestSkipOnboardingArgument = "-uiTestSkipOnboarding"
+
+    private static let liveRoundKey = IntentBridge.liveRoundKey
+    private static let historyKey = "spokane.roundHistory.v1"
+    private static let currentHoleKey = "spokane.currentHole"
+    static let historyLimit = 20
+
+    let app: AppSessionModel
+    let locationManager: SpokaneLocationManager
+    @ObservationIgnored private(set) var voice: VoiceCaddieController!
+
+    private let profileStore: any ProfileStore
+    private let journalStore: JSONFileJournalStore
+    private let defaults: UserDefaults
+
+    private(set) var profile: GolferProfile
+    private(set) var journal: ShotJournal
+    private(set) var liveRound: LiveRound?
+    private(set) var history: [RoundSummary]
+
+    var selectedTab: Tab = .home
+    /// Where "Tell me about your game" is: welcome page, one of the five steps, or the summary.
+    var onboardingStage: OnboardingStage = .welcome
+    /// 19th Hole sub-screen, kept here so fold and unfold never reset it.
+    var nineteenthMode: NineteenthMode = .myRound
+    /// Distances for the hole on screen. GPS when there is a fix, the map line from the tee otherwise.
+    private(set) var currentDistances: GreenDistances?
+    private(set) var distanceNote: String?
+    private var distanceKey: String?
+    private(set) var isMeasuring = false
+    /// Set when someone asked to turn Competition Mode off during a round; the UI asks for a tap before it happens.
+    var isConfirmingCompetitionOff = false
+    /// Non-nil when saving to disk failed, so the golfer sees it instead of losing data silently.
+    private(set) var storageWarning: String?
+
+    init(
+        app: AppSessionModel,
+        arguments: [String] = ProcessInfo.processInfo.arguments,
+        profileStore: (any ProfileStore)? = nil,
+        journalStore: JSONFileJournalStore? = nil,
+        defaults: UserDefaults = .standard,
+        voiceEngine: SpokaneVoiceEngine? = nil,
+        speaker: (any VoiceReplyOutput)? = nil,
+        locationManager: SpokaneLocationManager? = nil
+    ) {
+        self.app = app
+        self.defaults = defaults
+        self.profileStore = profileStore ?? UserDefaultsProfileStore(defaults: defaults)
+        self.journalStore = journalStore ?? JSONFileJournalStore(url: IntentBridge.journalURL)
+        self.locationManager = locationManager ?? SpokaneLocationManager()
+
+        if arguments.contains(Self.uiTestResetArgument) {
+            try? self.profileStore.clear()
+            try? self.journalStore.clear()
+            defaults.removeObject(forKey: Self.liveRoundKey)
+            defaults.removeObject(forKey: Self.historyKey)
+            defaults.removeObject(forKey: Self.currentHoleKey)
+        }
+        var loaded: GolferProfile
+        do {
+            loaded = try self.profileStore.load() ?? GolferProfile()
+        } catch {
+            loaded = GolferProfile()
+            storageWarning = "Your saved profile could not be read, so setup starts fresh."
+        }
+        if arguments.contains(Self.uiTestSkipOnboardingArgument) {
+            loaded = GolferProfile.defaultProfile()
+            loaded.homeCourse = .downriver
+        }
+        self.profile = loaded
+        self.onboardingStage = loaded.onboarding.currentStep == .nameAndPass ? .welcome : .step
+        self.journal = (try? self.journalStore.load()) ?? ShotJournal()
+        self.liveRound = Self.decode(LiveRound.self, defaults: defaults, key: Self.liveRoundKey)
+        self.history = Self.decode([RoundSummary].self, defaults: defaults, key: Self.historyKey) ?? []
+
+        let engine = voiceEngine ?? SpokaneVoiceEngine()
+        self.voice = VoiceCaddieController(session: self, engine: engine, output: speaker ?? SpokaneSpeaker())
+        if liveRound != nil { syncGolferScores() }
+        if arguments.contains(Self.uiTestSkipOnboardingArgument) { persistProfile() }
+    }
+
+    private static func decode<T: Decodable>(_ type: T.Type, defaults: UserDefaults, key: String) -> T? {
+        guard let data = defaults.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+
+    // MARK: Profile
+
+    var showsOnboarding: Bool { !profile.onboarding.isComplete }
+
+    func updateProfile(_ change: (inout GolferProfile) -> Void) {
+        change(&profile)
+        persistProfile()
+    }
+
+    private func persistProfile() {
+        do {
+            try profileStore.save(profile)
+            storageWarning = nil
+        } catch {
+            storageWarning = "Your profile could not be saved on this phone."
+        }
+    }
+
+    func skipOnboarding() {
+        updateProfile { profile in
+            if profile.name.isEmpty { profile.name = "Golfer" }
+            profile.onboarding.skip()
+        }
+    }
+
+    func finishOnboarding() {
+        updateProfile { $0.onboarding.finish() }
+        selectedTab = .home
+    }
+
+    func rerunOnboarding() {
+        updateProfile { $0.onboarding.restart() }
+        onboardingStage = .welcome
+    }
+
+    /// Resets the profile and the journal to a clean first launch. Used by "Erase everything on this phone".
+    func eraseEverything() {
+        try? profileStore.clear()
+        try? journalStore.clear()
+        defaults.removeObject(forKey: Self.liveRoundKey)
+        defaults.removeObject(forKey: Self.historyKey)
+        voice.reset()
+        profile = GolferProfile()
+        journal = ShotJournal()
+        liveRound = nil
+        history = []
+        currentDistances = nil
+        distanceNote = nil
+        selectedTab = .home
+    }
+
+    // MARK: Competition Mode
+
+    var competitionMode: Bool { app.competitionMode }
+
+    /// Turning it on is always immediate. Turning it off during a round needs the golfer's confirming tap.
+    func requestCompetitionMode(_ on: Bool) {
+        if on {
+            isConfirmingCompetitionOff = false
+            app.setCompetitionMode(true)
+        } else if liveRound != nil, app.competitionMode {
+            isConfirmingCompetitionOff = true
+        } else {
+            app.setCompetitionMode(false)
+        }
+    }
+
+    func confirmCompetitionOff() {
+        isConfirmingCompetitionOff = false
+        app.setCompetitionMode(false)
+    }
+
+    func cancelCompetitionOff() {
+        isConfirmingCompetitionOff = false
+    }
+
+    // MARK: Rounds
+
+    var isRoundActive: Bool { liveRound != nil }
+    var currentHole: Int { app.selectedHole }
+    var currentCourse: SpokaneCourse { app.selectedCourse }
+    var currentPar: Int? { app.selectedCourse.hole(app.selectedHole)?.par }
+    var homeCourse: SpokaneCourse { profile.homeCourse ?? app.selectedCourse }
+    var roundID: String? { liveRound?.id }
+
+    func startRound(course: SpokaneCourse) {
+        guard liveRound == nil else {
+            selectedTab = .play
+            return
+        }
+        app.selectCourse(course)
+        app.selectHole(1)
+        app.setCompetitionMode(profile.competitionModeDefault)
+        liveRound = LiveRound(course: course, golferName: profile.name, handicap: profile.handicapRange.representativeHandicap)
+        currentDistances = nil
+        distanceNote = nil
+        persistRound()
+        selectedTab = .play
+        voice.refreshWake()
+    }
+
+    func endRound() {
+        guard let round = liveRound else { return }
+        let summary = round.summary(endedAt: Date())
+        if summary.holesPlayed > 0 {
+            history.insert(summary, at: 0)
+            history = Array(history.prefix(Self.historyLimit))
+            updateProfile { $0.onboarding.loggedFirstRound = true }
+        }
+        liveRound = nil
+        isConfirmingCompetitionOff = false
+        locationManager.setBackgroundUpdatesAllowed(false)
+        persistRound()
+        voice.refreshWake()
+    }
+
+    func selectHole(_ hole: Int) {
+        app.selectHole(hole)
+        defaults.set(app.selectedHole, forKey: Self.currentHoleKey)
+        currentDistances = nil
+        distanceNote = nil
+    }
+
+    func selectCourse(_ course: SpokaneCourse) {
+        guard liveRound == nil else { return }
+        app.selectCourse(course)
+        currentDistances = nil
+        distanceNote = nil
+    }
+
+    func mutateRound(_ change: (inout LiveRound) -> Void) {
+        guard var round = liveRound else { return }
+        change(&round)
+        liveRound = round
+        persistRound()
+    }
+
+    private func persistRound() {
+        if let round = liveRound, let data = try? JSONEncoder().encode(round) {
+            defaults.set(data, forKey: Self.liveRoundKey)
+        } else {
+            defaults.removeObject(forKey: Self.liveRoundKey)
+        }
+        if let data = try? JSONEncoder().encode(history) { defaults.set(data, forKey: Self.historyKey) }
+    }
+
+    // MARK: Scores (shared by quick scoring and Voice Caddie)
+
+    func score(player: String, hole: Int) -> Int? { liveRound?.score(player: player, hole: hole) }
+
+    /// Records a score for anyone in the round. The golfer's own scores go through the journal, so voice undo and the
+    /// plus and minus buttons share one history.
+    func recordScore(player: String, hole: Int, strokes: Int) {
+        guard ScoreRules.strokeRange.contains(strokes), ScoreRules.holeRange.contains(hole) else { return }
+        if player == LiveRound.golferID {
+            journal.appendHoleResult(HoleDraft(hole: hole, strokes: strokes), roundID: roundID)
+            persistJournal()
+            syncGolferScores()
+        } else {
+            mutateRound { try? $0.setScore(player: player, hole: hole, strokes: strokes) }
+        }
+    }
+
+    /// The first plus on an unscored hole records par (4 when no par is published); later taps move one stroke.
+    func adjustScore(player: String, hole: Int, delta: Int) {
+        let current = score(player: player, hole: hole)
+        guard current != nil || delta > 0 else { return }
+        let par = app.selectedCourse.hole(hole)?.par ?? 4
+        let next = (current.map { $0 + delta }) ?? par
+        recordScore(player: player, hole: hole, strokes: min(max(next, ScoreRules.strokeRange.lowerBound), ScoreRules.strokeRange.upperBound))
+    }
+
+    func syncGolferScores() {
+        let derived = journal.holeScores(roundID: roundID)
+        mutateRound { $0.syncGolferScores(derived) }
+    }
+
+    // MARK: Journal
+
+    func persistJournal() {
+        do {
+            try journalStore.save(journal)
+        } catch {
+            storageWarning = "Your shot log could not be saved on this phone."
+        }
+    }
+
+    @discardableResult
+    func commit(_ command: ParsedVoiceCommand) -> Bool {
+        let entry = journal.commit(command, roundID: roundID)
+        persistJournal()
+        if case .holeResult = command { syncGolferScores() }
+        return entry != nil
+    }
+
+    func logUtterance(_ transcript: String, confidence: Double) {
+        journal.appendUtterance(transcript, confidence: confidence, roundID: roundID)
+        persistJournal()
+    }
+
+    @discardableResult
+    func undoLast() -> Bool {
+        let undone = journal.undoLast(roundID: roundID)
+        persistJournal()
+        syncGolferScores()
+        return undone != nil
+    }
+
+    @discardableResult
+    func redoLast() -> Bool {
+        let restored = journal.redoLast(roundID: roundID)
+        persistJournal()
+        syncGolferScores()
+        return restored != nil
+    }
+
+    /// "Change club to eight iron": the old shot is undone and a corrected one appended, so the log keeps both.
+    @discardableResult
+    func editLastShotClub(_ club: Club) -> Bool {
+        guard let last = journal.activeShots(roundID: roundID).last else { return false }
+        var corrected = last.shot
+        corrected.club = club
+        journal.undoLast(roundID: roundID)
+        journal.appendShot(corrected, roundID: roundID)
+        persistJournal()
+        return true
+    }
+
+    func reloadJournalFromDisk() {
+        if let fresh = try? journalStore.load(), fresh != journal {
+            journal = fresh
+            syncGolferScores()
+        }
+    }
+
+    var activeShots: [(entry: JournalEntry, shot: ShotDraft)] { journal.activeShots() }
+
+    /// Logged averages and miss tendencies from every shot ever logged, plus the bag as a fallback.
+    var tendencies: ClubTendencies {
+        ClubTendencies(shots: journal.activeShots().map(\.shot), bag: profile.bag)
+    }
+
+    // MARK: Distance
+
+    /// One "I'm at my ball" reading for the hole on screen. Competition Mode strips everything but the flat numbers.
+    func measureDistance() async -> VoiceReply {
+        isMeasuring = true
+        defer { isMeasuring = false }
+        let course = app.selectedCourse
+        let hole = app.selectedHole
+        let competition = app.competitionMode
+        if locationManager.authorization == .notDetermined { locationManager.requestAuthorization() }
+        let result = await locationManager.captureBurst()
+        distanceKey = "\(course.rawValue)-\(hole)"
+        var reading: DistanceReading
+        switch result {
+        case let .fix(point, _):
+            if let distances = GreenDistanceCalculator.distances(from: point, course: course, hole: hole),
+               GreenDistanceCalculator.isOnCourse(point, course: course) {
+                currentDistances = distances
+                distanceNote = GreenDistances.estimateLabel
+                reading = DistanceReading(distances: distances)
+                if !competition {
+                    reading.elevationDeltaFeet = GreenDistanceCalculator.remainingElevationDeltaFeet(course: course, hole: hole, yardsToGreen: distances.center)
+                    reading.suggestedClub = tendencies.recommendClub(for: distances.center, competitionMode: false)
+                }
+            } else {
+                currentDistances = GreenDistanceCalculator.distancesFromTee(course: course, hole: hole)
+                distanceNote = GreenDistances.teeLineLabel
+                return VoiceReply(text: GreenDistanceCalculator.distances(from: point, course: course, hole: hole) == nil
+                                  ? VoiceCaddieReplyBuilder.noMappedGreen : VoiceCaddieReplyBuilder.noFix, haptic: .shortTap)
+            }
+        case .weak:
+            currentDistances = GreenDistanceCalculator.distancesFromTee(course: course, hole: hole)
+            distanceNote = GreenDistances.teeLineLabel
+            reading = DistanceReading(distances: nil, isWeakGPS: true)
+        }
+        return VoiceCaddieReplyBuilder.distanceReply(reading, competitionMode: competition)
+    }
+
+    private var distancesAreCurrent: Bool { distanceKey == "\(app.selectedCourse.rawValue)-\(app.selectedHole)" }
+
+    /// Yardages to show on the card: the last reading for this hole, else the map line from the tee.
+    var displayedDistances: GreenDistances? {
+        (distancesAreCurrent ? currentDistances : nil) ?? GreenDistanceCalculator.distancesFromTee(course: app.selectedCourse, hole: app.selectedHole)
+    }
+
+    var displayedDistanceNote: String? {
+        if distancesAreCurrent, currentDistances != nil { return distanceNote }
+        return displayedDistances == nil ? "No mapped line for this hole yet." : GreenDistances.teeLineLabel
+    }
+
+    /// Club suggestion for the card. Always nil in Competition Mode.
+    var suggestedClub: Club? { clubSuggestion?.club }
+
+    /// The suggestion with where its number came from (logged shots, the golfer's own carry, or a handicap estimate).
+    var clubSuggestion: ClubTendencies.Recommendation? {
+        guard !app.competitionMode, distancesAreCurrent, let center = currentDistances?.center else { return nil }
+        return tendencies.recommendation(for: center, competitionMode: false)
+    }
+
+    /// Back to the hole card on the Play tab.
+    func showHoleCard() {
+        app.selectCaddieMode(.holeCard)
+    }
+
+    // MARK: Intents and lifecycle
+
+    func handleBecameActive() {
+        reloadJournalFromDisk()
+        defaults.set(app.selectedHole, forKey: Self.currentHoleKey)
+        guard let action = IntentBridge.takePending() else { return }
+        switch action {
+        case .startRound:
+            startRound(course: profile.homeCourse ?? app.selectedCourse)
+        case .askDistance:
+            selectedTab = .play
+            Task { [weak self] in
+                guard let self else { return }
+                let reply = await self.measureDistance()
+                self.voice.present(reply: reply)
+            }
+        }
+    }
+}

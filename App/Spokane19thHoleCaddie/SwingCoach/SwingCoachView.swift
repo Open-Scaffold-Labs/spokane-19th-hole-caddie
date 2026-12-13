@@ -69,7 +69,7 @@ struct SwingCoachView: View {
         .onChange(of: pickerItem) { _, item in
             guard let item else { return }
             pickerItem = nil
-            Task { await coach.importVideo(item) }
+            coach.startImport(item)
         }
     }
 
@@ -301,6 +301,12 @@ struct SwingCoachView: View {
                     .font(YardageBook.caption)
                     .foregroundStyle(YardageBook.quietInk)
                     .fixedSize(horizontal: false, vertical: true)
+                if let view = report.cameraView {
+                    Text("Camera: \(view.title), detected from your address position")
+                        .font(YardageBook.caption)
+                        .foregroundStyle(YardageBook.quietInk)
+                        .accessibilityIdentifier("swingCoach.cameraView")
+                }
                 ForEach(report.notes, id: \.self) { note in
                     Text(note)
                         .font(YardageBook.caption)

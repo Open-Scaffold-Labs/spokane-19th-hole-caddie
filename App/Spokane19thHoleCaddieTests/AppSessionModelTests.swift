@@ -85,4 +85,30 @@ final class AppSessionModelTests: XCTestCase {
         XCTAssertEqual(model.swingCoach.answer?.headline, "Wall drill")
         XCTAssertEqual(SampleSwingSequence.label, "Sample swing — import a video clip to analyze your own swing")
     }
+
+    // MARK: Swing Coach lock (USGA Rule 4.3a)
+
+    func testSwingCoachIsLockedWhileCompetitionModeIsOn() {
+        let model = AppSessionModel()
+        XCTAssertFalse(model.swingCoachLocked)
+        model.setCompetitionMode(true)
+        XCTAssertTrue(model.swingCoachLocked)
+        // Opening Swing Coach in Competition Mode lands on the locked state, never on the video controls.
+        model.selectCaddieMode(.swingCoach)
+        XCTAssertTrue(model.swingCoachLocked)
+        XCTAssertEqual(SwingCoachAccess.effectiveMode(requested: model.caddieMode, competitionMode: model.competitionMode), .holeCard)
+        model.setCompetitionMode(false)
+        XCTAssertFalse(model.swingCoachLocked)
+    }
+
+    func testTurningCompetitionModeOnSwitchesAwayFromSwingCoach() {
+        let model = AppSessionModel()
+        model.selectCaddieMode(.swingCoach)
+        model.swingCoach.ask(.drillCue)
+        XCTAssertEqual(model.caddieMode, .swingCoach)
+        model.setCompetitionMode(true)
+        XCTAssertEqual(model.caddieMode, .holeCard, "Swing Coach is left automatically")
+        XCTAssertTrue(model.swingCoach.isSample, "no imported clip stays in memory")
+        XCTAssertNil(model.swingCoach.answer)
+    }
 }

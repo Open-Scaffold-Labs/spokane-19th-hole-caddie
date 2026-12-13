@@ -19,14 +19,46 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
     // MARK: Helpers
 
-    /// Starts from the default state: the reset argument clears any saved scene state left by an earlier test.
-    private func launch() -> XCUIApplication {
+    private static let tabs: [(id: String, title: String)] = [
+        ("home", "Home"), ("play", "Play"), ("nineteenth", "19th Hole"), ("bag", "My Bag"), ("profile", "Profile"),
+    ]
+
+    /// Starts from a clean, onboarded state on Home: `-uiTestReset` clears everything saved and `-uiTestSkipOnboarding`
+    /// seeds a default profile.
+    private func launch(skipOnboarding: Bool = true) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["--uitesting-reset"]
+        app.launchArguments = skipOnboarding ? ["-uiTestReset", "-uiTestSkipOnboarding"] : ["-uiTestReset"]
         app.launch()
-        XCTAssertTrue(app.buttons["Hole 1"].waitForExistence(timeout: 10))
+        let root = skipOnboarding ? "home.root" : "onboarding.root"
+        XCTAssertTrue(anyElement(app, root).waitForExistence(timeout: 15), "\(root) never appeared")
         return app
+    }
+
+    /// Opens a tab: the bottom tab bar below 760 pt, the sidebar buttons at 760 pt and up.
+    private func openTab(_ app: XCUIApplication, _ id: String) {
+        guard let title = Self.tabs.first(where: { $0.id == id })?.title else { return XCTFail("unknown tab \(id)") }
+        if isTwoPane(app) {
+            let button = app.buttons["tab.\(id)"]
+            XCTAssertTrue(button.waitForExistence(timeout: 10), "sidebar button tab.\(id) missing")
+            button.tap()
+        } else {
+            let button = tabButton(app, title)
+            XCTAssertTrue(button.waitForExistence(timeout: 10), "tab bar button \(title) missing")
+            button.tap()
+        }
+        XCTAssertTrue(anyElement(app, "\(id).root").waitForExistence(timeout: 10), "\(id).root missing")
+    }
+
+    /// The system tab bar item for a tab. On iPhone it sits in `app.tabBars`; on the iPhone Duo (Closed) iOS draws the
+    /// same TabView as a trailing icon rail that is not exposed as a tab bar, so fall back to any button with the label.
+    private func tabButton(_ app: XCUIApplication, _ title: String) -> XCUIElement {
+        let inTabBar = app.tabBars.buttons[title]
+        if inTabBar.waitForExistence(timeout: 3) { return inTabBar }
+        let labelled = app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
+        if labelled.waitForExistence(timeout: 3) { return labelled }
+        return app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND elementType != %d", title,
+            XCUIElement.ElementType.staticText.rawValue)).firstMatch
     }
 
     private func windowFrame(_ app: XCUIApplication) -> CGRect { app.windows.firstMatch.frame }
@@ -56,25 +88,26 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         app.staticTexts.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
     }
 
-    /// In a single pane the segmented control switches panes; in two panes both are already showing.
+    /// Play tab, with the hole card visible.
     private func showCaddie(_ app: XCUIApplication) {
-        if !isTwoPane(app), app.buttons["The Caddie"].exists {
-            app.buttons["The Caddie"].tap()
-            // Retry once if the first tap landed during a scene transition and was dropped.
-            if !app.buttons["Hole 1"].waitForExistence(timeout: 2), app.buttons["The Caddie"].isHittable {
-                app.buttons["The Caddie"].tap()
-            }
-        }
+        openTab(app, "play")
+        // Retry once if the first tap landed during a scene transition and was dropped.
+        if !app.buttons["Hole 1"].waitForExistence(timeout: 3) { openTab(app, "play") }
         XCTAssertTrue(app.buttons["Hole 1"].waitForExistence(timeout: 5))
     }
 
+    /// 19th Hole tab on the v1 sample rounds, where the gross leaderboard and the strokes buttons live.
     private func showNineteenthHole(_ app: XCUIApplication) {
-        if !isTwoPane(app), app.buttons["The 19th Hole"].exists { app.buttons["The 19th Hole"].tap() }
+        openTab(app, "nineteenth")
+        let sample = app.buttons["Sample rounds"]
+        XCTAssertTrue(sample.waitForExistence(timeout: 5))
+        sample.tap()
         XCTAssertTrue(app.buttons["Gross"].waitForExistence(timeout: 5))
     }
 
     private func openCourseSelector(_ app: XCUIApplication) {
         let selector = app.buttons["course-selector"]
+        if !selector.exists { showCaddie(app) }
         XCTAssertTrue(selector.waitForExistence(timeout: 5))
         selector.tap()
         XCTAssertTrue(app.buttons["course-option-downriver"].waitForExistence(timeout: 5))
@@ -115,6 +148,21 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
             app.swipeUp()
             swipes += 1
         }
+        XCTAssertTrue(element.isHittable, "\(element) never became hittable")
+    }
+
+    /// Swipes the visible scroll view up until the content stops moving, so the last row is on screen.
+    private func scrollToBottom(_ app: XCUIApplication, maxSwipes: Int = 12) {
+        for _ in 0..<maxSwipes { app.swipeUp(velocity: .fast) }
+        Thread.sleep(forTimeInterval: 1)
+    }
+
+    /// Brings an element on screen from wherever the scroll view is: down first, then back up.
+    private func bringIntoView(_ app: XCUIApplication, _ element: XCUIElement) {
+        var swipes = 0
+        while !(element.exists && element.isHittable), swipes < 8 { app.swipeUp(); swipes += 1 }
+        swipes = 0
+        while !(element.exists && element.isHittable), swipes < 16 { app.swipeDown(); swipes += 1 }
         XCTAssertTrue(element.isHittable, "\(element) never became hittable")
     }
 
@@ -198,7 +246,7 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         XCTAssertTrue(elevation.waitForExistence(timeout: 5), "Elevation row missing with competition mode off")
         XCTAssertTrue(playsLike.exists, "Plays like row missing with competition mode off")
 
-        let toggle = app.buttons["competition-mode-toggle"]
+        let toggle = app.buttons["competition.toggle"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         scrollIntoView(app, toggle)
         XCTAssertEqual(toggle.value as? String, "Off")
@@ -213,21 +261,59 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         attachScreenshot("hole-card-competition-on")
 
         // Stays on across holes.
-        scrollBackIntoView(app, app.buttons["Hole 7"])
+        scrollIntoView(app, app.buttons["Hole 7"])
         app.buttons["Hole 7"].tap()
         XCTAssertFalse(elevation.exists)
         XCTAssertTrue(anyElement(app, "competition-mode-note").exists)
 
-        scrollIntoView(app, toggle)
+        scrollBackIntoView(app, toggle)
         toggle.tap()
         XCTAssertTrue(elevation.waitForExistence(timeout: 5), "Elevation row should come back when competition mode is off")
         XCTAssertTrue(playsLike.exists)
         XCTAssertFalse(anyElement(app, "competition-mode-note").exists)
     }
 
+    func testSwingCoachShowsLockedUSGACardInCompetitionMode() {
+        let app = launch()
+        showCaddie(app)
+        let toggle = app.buttons["competition.toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        bringIntoView(app, toggle)
+        toggle.tap()
+        XCTAssertEqual(toggle.value as? String, "On")
+
+        let swingTab = app.buttons["Swing Coach"]
+        bringIntoView(app, swingTab)
+        swingTab.tap()
+        XCTAssertTrue(anyElement(app, "swing.locked").waitForExistence(timeout: 10), "locked card missing in Competition Mode")
+        let message = anyElement(app, "swing.locked.message")
+        XCTAssertTrue(message.exists)
+        XCTAssertTrue(message.label.contains("4.3a"), "locked card should cite USGA Rule 4.3a, got: \(message.label)")
+        XCTAssertFalse(anyElement(app, "swing-sample-label").exists, "no swing analysis while locked")
+        XCTAssertFalse(app.buttons["Address"].exists, "no keyframes while locked")
+        attachScreenshot("swing-coach-locked")
+
+        // Back to the hole card, then turn Competition Mode off: Swing Coach opens again.
+        let back = app.buttons["swing.locked.back"]
+        bringIntoView(app, back)
+        back.tap()
+        XCTAssertTrue(app.buttons["Hole 1"].waitForExistence(timeout: 5))
+        let toggleAgain = app.buttons["competition.toggle"]
+        bringIntoView(app, toggleAgain)
+        toggleAgain.tap()
+        let confirm = app.buttons["competition.confirmOff"]
+        if confirm.waitForExistence(timeout: 3) { confirm.tap() }
+        XCTAssertEqual(toggleAgain.value as? String, "Off")
+        let swing = app.buttons["Swing Coach"]
+        bringIntoView(app, swing)
+        swing.tap()
+        XCTAssertTrue(anyElement(app, "swing-sample-label").waitForExistence(timeout: 10), "Swing Coach should reopen when Competition Mode is off")
+        XCTAssertFalse(anyElement(app, "swing.locked").exists)
+    }
+
     // MARK: Touch targets
 
-    func testEveryButtonMeetsMinimumTouchTargetInBothPanesAndWithSelectorOpen() {
+    func testEveryButtonMeetsMinimumTouchTargetOnEveryTabAndWithSelectorOpen() {
         let app = launch()
         func check(_ context: String) {
             for button in visibleButtons(app) {
@@ -236,10 +322,18 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(f.height + tolerance, minTarget, "\(context): \(button.label) is \(f.height) tall")
             }
         }
+        check("home")
         showCaddie(app)
-        check("caddie pane")
+        check("play")
         showNineteenthHole(app)
-        check("19th hole pane")
+        check("19th hole sample rounds")
+        app.buttons["My round"].tap()
+        XCTAssertTrue(anyElement(app, "nineteenth.myRound").waitForExistence(timeout: 5))
+        check("19th hole my round")
+        for id in ["bag", "profile"] {
+            openTab(app, id)
+            check(id)
+        }
         openCourseSelector(app)
         for id in ["downriver", "esmeralda", "indian-canyon", "creek-at-qualchan"] {
             XCTAssertTrue(app.buttons["course-option-\(id)"].exists, "missing course \(id)")
@@ -249,37 +343,40 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
     // MARK: Fold band
 
-    func testNoControlOrTextIntersectsFoldBandInBothPanesAndWithSelectorOpen() throws {
+    func testNoControlOrTextIntersectsFoldBandOnEveryTabAndWithSelectorOpen() throws {
         let app = launch()
         rotate(app, to: .landscapeLeft)
-        XCTAssertTrue(app.buttons["Hole 1"].waitForExistence(timeout: 10))
-        try assertOutsideFoldBand(app, context: "initial")
+        XCTAssertTrue(anyElement(app, "home.root").waitForExistence(timeout: 10))
+        try assertOutsideFoldBand(app, context: "home")
         // Keep a picture of the two-pane layout for the UI and QA review.
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        shot.name = "two-pane-landscape"
-        shot.lifetime = .keepAlways
-        add(shot)
+        attachScreenshot("two-pane-landscape")
         showCaddie(app)
-        try assertOutsideFoldBand(app, context: "caddie pane")
+        try assertOutsideFoldBand(app, context: "play")
         showNineteenthHole(app)
-        try assertOutsideFoldBand(app, context: "19th hole pane")
+        try assertOutsideFoldBand(app, context: "19th hole sample rounds")
+        app.buttons["My round"].tap()
+        try assertOutsideFoldBand(app, context: "19th hole my round")
+        for id in ["bag", "profile"] {
+            openTab(app, id)
+            try assertOutsideFoldBand(app, context: id)
+        }
         openCourseSelector(app)
         try assertOutsideFoldBand(app, context: "course selector open")
     }
 
-    func testCourseSelectorStaysInsideLeadingPaneWhenWide() throws {
+    func testCourseSelectorStaysInsideTrailingPaneWhenWide() throws {
         let app = launch()
         rotate(app, to: .landscapeLeft)
-        XCTAssertTrue(app.buttons["Hole 1"].waitForExistence(timeout: 10))
         let window = windowFrame(app)
         guard window.width >= twoPaneMinimumWidth else {
-            throw XCTSkip("Window is \(window.width) pt wide, narrower than \(twoPaneMinimumWidth) pt: no leading pane boundary to check.")
+            throw XCTSkip("Window is \(window.width) pt wide, narrower than \(twoPaneMinimumWidth) pt: no pane boundary to check.")
         }
         openCourseSelector(app)
-        let leadingMax = (window.width / 2).rounded(.down) - 40
+        // The Play detail sits in the trailing pane, to the right of the 80 pt keep-out band.
+        let trailingMin = (window.width / 2).rounded(.down) + 40
         for id in ["downriver", "esmeralda", "indian-canyon", "creek-at-qualchan"] {
             let f = app.buttons["course-option-\(id)"].frame
-            XCTAssertLessThanOrEqual(f.maxX, leadingMax + tolerance, "\(id) option \(f) leaves the leading pane")
+            XCTAssertGreaterThanOrEqual(f.minX + tolerance, trailingMin, "\(id) option \(f) leaves the trailing pane")
         }
     }
 
@@ -300,6 +397,7 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
     private func enterState(_ app: XCUIApplication) -> Snapshot {
         showCaddie(app)
+        scrollIntoView(app, app.buttons["Hole 7"])
         app.buttons["Hole 7"].tap()
         showNineteenthHole(app)
         let before = firstScoreLabel(app)
@@ -345,11 +443,198 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
         // A tap sent while the scene is still coming back to the foreground can be dropped, so wait until the
         // pane switch is hittable and give the return transition a moment to finish.
-        let caddieTab = app.buttons["The Caddie"]
-        XCTAssertTrue(caddieTab.waitForExistence(timeout: 10))
+        let playTab = isTwoPane(app) ? app.buttons["tab.play"] : tabButton(app, "Play")
+        XCTAssertTrue(playTab.waitForExistence(timeout: 10))
         let deadline = Date().addingTimeInterval(10)
-        while !caddieTab.isHittable, Date() < deadline { Thread.sleep(forTimeInterval: 0.25) }
+        while !playTab.isHittable, Date() < deadline { Thread.sleep(forTimeInterval: 0.25) }
         Thread.sleep(forTimeInterval: 1)
         XCTAssertEqual(snapshot(app), entered)
+    }
+
+    // MARK: Product flow
+
+    private func dismissKeyboard(_ app: XCUIApplication) {
+        guard app.keyboards.count > 0 else { return }
+        for label in ["Return", "return", "Done", "done", "Go", "Search"] where app.keyboards.buttons[label].exists {
+            app.keyboards.buttons[label].tap()
+            break
+        }
+        if app.keyboards.count > 0 { app.swipeDown() }
+    }
+
+    /// Onboarding (fill the name, step through, finish) -> Home -> Play with the Voice Caddie text fallback (see the chip,
+    /// undo) -> 19th Hole -> My Bag -> Profile. Each screen leaves a kept screenshot attachment for the Mac export.
+    func testOnboardingThroughProfileFlowWithScreenshots() {
+        let app = launch(skipOnboarding: false)
+
+        // Welcome, then the five steps.
+        let next = app.buttons["onboarding.next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["onboarding.skip"].exists, "onboarding must be skippable")
+        next.tap()
+        let name = app.textFields["onboarding.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Dale Raaen")
+        dismissKeyboard(app)
+        XCTAssertTrue(app.buttons["onboarding.voice"].exists, "inline voice button belongs on step 1")
+        // Focus the typed-input field: with the keyboard up it must scroll above the Back / Skip / Next bar, not sit under it.
+        let typed = app.textFields.matching(NSPredicate(format: "placeholderValue == 'Or type it here' OR label == 'Or type it here'")).firstMatch
+        XCTAssertTrue(typed.waitForExistence(timeout: 5), "typed-input field missing")
+        typed.tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertLessThanOrEqual(typed.frame.maxY, next.frame.minY + tolerance,
+            "typed-input field \(typed.frame) is under the footer bar \(next.frame)")
+        attachScreenshot("onboarding")
+        dismissKeyboard(app)
+        next.tap()
+
+        let handicap = app.buttons["onboarding.handicap.elevenToFifteen"]
+        XCTAssertTrue(handicap.waitForExistence(timeout: 5))
+        handicap.tap()
+        XCTAssertTrue(handicap.isSelected)
+        next.tap()
+
+        let course = app.buttons["onboarding.course.downriver"]
+        XCTAssertTrue(course.waitForExistence(timeout: 5))
+        for id in ["downriver", "esmeralda", "indian-canyon", "creek-at-qualchan"] {
+            XCTAssertTrue(app.buttons["onboarding.course.\(id)"].exists, "only the four Spokane courses are offered")
+        }
+        course.tap()
+        next.tap()
+
+        XCTAssertTrue(anyElement(app, "onboarding.driverYards").waitForExistence(timeout: 5))
+        app.buttons["onboarding.driver.more"].tap()
+        next.tap()
+
+        let wolf = app.buttons["onboarding.game.wolf"]
+        XCTAssertTrue(wolf.waitForExistence(timeout: 5))
+        for kind in ["nassau", "skins", "matchPlay", "stableford", "bestBall", "wolf"] {
+            XCTAssertTrue(app.buttons["onboarding.game.\(kind)"].exists, "missing game \(kind)")
+        }
+        wolf.tap()
+        next.tap()
+
+        XCTAssertTrue(anyElement(app, "onboarding.summary").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["onboarding.voice"].exists, "inline voice button belongs on the summary")
+        next.tap()
+
+        // Home.
+        XCTAssertTrue(anyElement(app, "home.root").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Dale'")).firstMatch.waitForExistence(timeout: 5), "greeting uses the golfer's name")
+        XCTAssertTrue(anyElement(app, "home.checklist").exists)
+        XCTAssertTrue(app.buttons["home.startRound"].exists)
+        attachScreenshot("home")
+        scrollToBottom(app)
+        assertAboveTabBar(app, anyElement(app, "home.myBag"), "Home My Bag shortcut")
+        attachScreenshot("home-bottom")
+        for _ in 0..<4 { app.swipeDown(velocity: .fast) }
+
+        // Play and the Voice Caddie text fallback.
+        showCaddie(app)
+        let field = app.textFields["voice.textInput"]
+        scrollIntoView(app, field)
+        field.tap()
+        field.typeText("7 iron, 150, short right\n")
+        let chip = anyElement(app, "voice.chip")
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "the confirmation chip should appear")
+        XCTAssertTrue(app.staticTexts["voice.chipSummary"].label.contains("7i"), "chip reads the parsed club")
+        XCTAssertTrue(app.buttons["voice.undo"].exists)
+        XCTAssertTrue(app.buttons["voice.commit"].exists)
+        XCTAssertTrue(app.buttons["voice.edit"].exists)
+        dismissKeyboard(app)
+        attachScreenshot("play-voice-caddie")
+        app.buttons["voice.undo"].tap()
+        XCTAssertTrue(waitUntilGone(chip), "Undo drops the chip")
+
+        // Competition Mode is on the Play tab too.
+        let toggle = app.buttons["competition.toggle"]
+        scrollBackIntoView(app, toggle)
+        XCTAssertEqual(toggle.value as? String, "Off")
+        scrollToBottom(app)
+        let strokeIndex = app.staticTexts["Stroke index"]
+        XCTAssertTrue(strokeIndex.waitForExistence(timeout: 5), "Play hole card shows Stroke index")
+        assertAboveTabBar(app, strokeIndex, "Play Stroke index row")
+        attachScreenshot("play-bottom")
+
+        // 19th Hole, My Bag, Profile.
+        openTab(app, "nineteenth")
+        XCTAssertTrue(app.buttons["My round"].waitForExistence(timeout: 5))
+        attachScreenshot("nineteenth-hole")
+        scrollToBottom(app)
+        attachScreenshot("nineteenth-hole-bottom")
+        openTab(app, "bag")
+        attachScreenshot("my-bag")
+        scrollToBottom(app)
+        attachScreenshot("my-bag-bottom")
+        openTab(app, "profile")
+        XCTAssertTrue(app.buttons["profile.rerunOnboarding"].waitForExistence(timeout: 5) || anyElement(app, "profile.rerunOnboarding").exists)
+        attachScreenshot("profile")
+        scrollToBottom(app)
+        // The last row (erase) must sit above the floating tab bar, not under it.
+        let erase = app.buttons["profile.erase"]
+        if erase.exists, !isTwoPane(app), app.tabBars.firstMatch.exists {
+            XCTAssertLessThanOrEqual(erase.frame.maxY, app.tabBars.firstMatch.frame.minY + tolerance,
+                "last Profile row \(erase.frame) is under the tab bar \(app.tabBars.firstMatch.frame)")
+        }
+        attachScreenshot("profile-bottom")
+    }
+
+    /// On iPhone the floating tab bar must not cover the element once the screen is scrolled to the end.
+    private func assertAboveTabBar(_ app: XCUIApplication, _ element: XCUIElement, _ what: String) {
+        guard !isTwoPane(app), app.tabBars.firstMatch.exists, element.exists else { return }
+        XCTAssertLessThanOrEqual(element.frame.maxY, app.tabBars.firstMatch.frame.minY + tolerance,
+            "\(what) \(element.frame) is under the tab bar \(app.tabBars.firstMatch.frame)")
+    }
+
+    /// Every money-moving game block says it is scored gross while the official stroke indexes are pending.
+    func testGameBlocksSayGrossWhileStrokeIndexIsPending() {
+        let app = launch()
+        app.buttons["home.startRound"].tap()
+        XCTAssertTrue(anyElement(app, "play.root").waitForExistence(timeout: 10))
+        openTab(app, "nineteenth")
+        let myRound = app.buttons["My round"]
+        if myRound.waitForExistence(timeout: 3), !myRound.isSelected { myRound.tap() }
+        for kind in ["nassau", "skins"] {
+            let toggle = app.buttons["nineteenth.game.\(kind)"]
+            bringIntoView(app, toggle)
+            toggle.tap()
+            let label = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS 'Gross (stroke index pending)'")).firstMatch
+            XCTAssertTrue(label.waitForExistence(timeout: 5), "\(kind) block is missing the Gross (stroke index pending) label")
+        }
+        let labels = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS 'Gross (stroke index pending)'")).allElementsBoundByIndex
+        XCTAssertGreaterThanOrEqual(labels.count, 2, "one gross label per switched-on game")
+        attachScreenshot("nineteenth-hole-gross")
+    }
+
+    func testSkippingOnboardingKeepsDefaultsAndRerunComesBack() {
+        let app = launch(skipOnboarding: false)
+        let skip = app.buttons["onboarding.skip"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 5))
+        skip.tap()
+        XCTAssertTrue(anyElement(app, "home.root").waitForExistence(timeout: 10))
+        openTab(app, "profile")
+        let rerun = app.buttons["profile.rerunOnboarding"]
+        scrollIntoView(app, rerun)
+        rerun.tap()
+        XCTAssertTrue(anyElement(app, "onboarding.root").waitForExistence(timeout: 10))
+    }
+
+    func testStartingARoundAndCompetitionOffNeedsConfirmation() {
+        let app = launch()
+        app.buttons["home.startRound"].tap()
+        XCTAssertTrue(anyElement(app, "play.root").waitForExistence(timeout: 10))
+        let toggle = app.buttons["competition.toggle"]
+        scrollBackIntoView(app, toggle)
+        toggle.tap()
+        XCTAssertEqual(toggle.value as? String, "On")
+        toggle.tap()
+        let confirm = app.buttons["competition.confirmOff"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "turning it off mid-round must ask first")
+        XCTAssertEqual(toggle.value as? String, "On", "still on until the golfer confirms")
+        confirm.tap()
+        XCTAssertEqual(toggle.value as? String, "Off")
     }
 }

@@ -1,40 +1,53 @@
 import SwiftUI
 import SpokaneGolfCore
 
+/// The hole card on its own: header, hole picker, facts and notes in one scrolling column.
 struct CaddieHoleCardView: View {
+    var body: some View {
+        ScrollView {
+            CaddieHoleCardContent(showsHeader: true)
+                .padding(16)
+        }
+        .scrollIndicators(.hidden)
+    }
+}
+
+/// The hole card body, without a scroll view, so Play can place it under the Voice Caddie.
+struct CaddieHoleCardContent: View {
     @Environment(AppSessionModel.self) private var model
+    var showsHeader = true
 
     var body: some View {
         let course = model.selectedCourse
         let hole = course.hole(model.selectedHole) ?? course.holes[0]
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 16) {
+            if showsHeader {
                 VStack(alignment: .leading, spacing: 6) {
                     YardageHeader(title: "The Caddie", subtitle: course.displayName)
                     if let par = hole.par {
                         HoleIllustrationView(par: par)
                     }
                 }
+            } else if let par = hole.par {
+                HoleIllustrationView(par: par)
+            }
 
-                CaddieModeSwitcher()
+            CaddieModeSwitcher()
 
-                holeSelector(selected: hole.number)
-                holeDetails(hole)
-                caddieNotes(hole)
+            holeSelector(selected: hole.number)
+            holeDetails(hole)
+            caddieNotes(hole)
 
-                if hole.needsCityConfirmation {
-                    Text(SpokaneCourse.pendingCityScorecardNote)
-                        .font(YardageBook.caption)
-                        .foregroundStyle(YardageBook.quietInk)
-                }
-                Text(SpokaneCourse.dataAttribution)
+            if hole.needsCityConfirmation {
+                Text(SpokaneCourse.pendingCityScorecardNote)
                     .font(YardageBook.caption)
                     .foregroundStyle(YardageBook.quietInk)
             }
-            .padding(16)
+            Text(SpokaneCourse.dataAttribution)
+                .font(YardageBook.caption)
+                .foregroundStyle(YardageBook.quietInk)
         }
-        .scrollIndicators(.hidden)
     }
 
     private func holeSelector(selected: Int) -> some View {
@@ -109,46 +122,8 @@ struct CaddieHoleCardView: View {
                         .foregroundStyle(YardageBook.quietInk)
                 }
             }
-            competitionToggle
         }
         .sheetCard()
-    }
-
-    /// Rules-of-Golf competition mode. A button with a switch look, so the whole 44 pt row is the touch target.
-    private var competitionToggle: some View {
-        let isOn = model.competitionMode
-        return Button {
-            model.setCompetitionMode(!isOn)
-        } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Competition Mode")
-                        .font(.system(.subheadline, weight: .semibold))
-                        .foregroundStyle(YardageBook.ink)
-                    Text("Hides elevation help for tournament play")
-                        .font(YardageBook.caption)
-                        .foregroundStyle(YardageBook.quietInk)
-                }
-                Spacer(minLength: 8)
-                Capsule()
-                    .fill(isOn ? YardageBook.ink : YardageBook.sheet)
-                    .overlay(Capsule().stroke(YardageBook.hairline, lineWidth: 1))
-                    .frame(width: 44, height: 26)
-                    .overlay(alignment: isOn ? .trailing : .leading) {
-                        Circle()
-                            .fill(isOn ? YardageBook.sheet : YardageBook.quietInk)
-                            .frame(width: 20, height: 20)
-                            .padding(3)
-                    }
-            }
-            .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Competition Mode")
-        .accessibilityValue(isOn ? "On" : "Off")
-        .accessibilityAddTraits(isOn ? .isSelected : [])
-        .accessibilityIdentifier("competition-mode-toggle")
     }
 
     private func caddieNotes(_ hole: HoleInfo) -> some View {

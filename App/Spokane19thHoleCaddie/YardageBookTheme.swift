@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Yardage Book look: flat paper and sheet surfaces, ink text, system sans type.
 enum YardageBook {
@@ -12,13 +15,43 @@ enum YardageBook {
 
     static let hairline = Color(hex: 0x1a1a1a).opacity(0.14)
 
-    /// Semibold sentence-case heading.
-    static func heading(_ style: Font.TextStyle = .title3) -> Font {
-        .system(style, design: .default, weight: .semibold)
+    /// Inter when the app bundles it, the system font otherwise. Inter is not bundled yet, so this is the system font today.
+    static let isInterBundled: Bool = {
+        #if canImport(UIKit)
+        return UIFont.familyNames.contains("Inter")
+        #else
+        return false
+        #endif
+    }()
+
+    private static func pointSize(_ style: Font.TextStyle) -> CGFloat {
+        switch style {
+        case .largeTitle: return 34
+        case .title: return 28
+        case .title2: return 22
+        case .title3: return 20
+        case .headline: return 17
+        case .body: return 17
+        case .callout: return 16
+        case .subheadline: return 15
+        case .footnote: return 13
+        case .caption: return 12
+        default: return 11
+        }
     }
 
-    static let body = Font.system(.body, design: .default)
-    static let caption = Font.system(.footnote, design: .default)
+    static func text(_ style: Font.TextStyle, weight: Font.Weight = .regular) -> Font {
+        if isInterBundled { return Font.custom("Inter", size: pointSize(style), relativeTo: style).weight(weight) }
+        return .system(style, design: .default, weight: weight)
+    }
+
+    /// Semibold sentence-case heading.
+    static func heading(_ style: Font.TextStyle = .title3) -> Font {
+        text(style, weight: .semibold)
+    }
+
+    static let body = text(.body)
+    static let caption = text(.footnote)
 }
 
 extension Color {

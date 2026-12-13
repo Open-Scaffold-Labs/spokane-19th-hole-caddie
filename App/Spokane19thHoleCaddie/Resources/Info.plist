@@ -20,6 +20,16 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Spokane 19th Hole &amp; Caddie uses your location during a round to measure yards to the green. It stays on your phone and is never sent anywhere.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>The microphone lets you talk to your caddie, like "7 iron, 150 out, short right", so you can log shots without typing. It only listens while the app is open on your screen, when you hold to talk or turn on Hey Spokane during a round. It stops when you leave the app. Audio is not recorded or kept.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Speech recognition turns what you say into a shot or score. It runs on your iPhone, so nothing you say leaves your phone.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
