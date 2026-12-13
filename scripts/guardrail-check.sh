@@ -142,6 +142,25 @@ android_check "android: no Play billing or in-app purchase"          'com\.andro
 android_check "android: no Firebase, Crashlytics, analytics or Play services SDKs" 'com\.google\.firebase|firebase-|crashlytics|com\.google\.android\.gms|play-services|google-services|com\.google\.android\.play|mixpanel|amplitude|segment\.analytics|appcenter|sentry|bugsnag|datadog|com\.facebook\.|appsflyer|adjust\.sdk|FirebaseAnalytics'
 android_check "android: no SQLite or Room"                           'androidx\.room|androidx\.sqlite|SQLiteOpenHelper|SQLiteDatabase|android\.database\.sqlite|sqlite3|\.sqlite\b|room-runtime|room-compiler|sqldelight'
 
+# Android network APIs (S3-6). Raw network code may live only in android/core/src/main/kotlin/**/core/api/. Tests under
+# android/core/src/test may use local fakes (com.sun.net.httpserver). To scope another family of APIs (speech, camera) the
+# same way, add one more android_scoped call with its own pattern and allowed-path regex.
+android_scoped() {
+  local label="$1" pattern="$2" allowed="$3" hits
+  hits="$(grep -rInE --include='*.kt' --include='*.kts' --include='*.java' --exclude-dir=build --exclude-dir=.gradle --exclude-dir=node_modules -e "$pattern" android 2>/dev/null \
+    | grep -vE '\.(kts?|java):[0-9]+:[[:space:]]*(//|\*|/\*)' | grep -vE "$allowed")"
+  if [ -n "$hits" ]; then
+    echo "FAIL: $label"
+    echo "$hits" | sed 's/^/  /'
+    failures=$((failures + 1))
+  else
+    echo "ok:   $label"
+  fi
+}
+ANDROID_NET_PATTERN='HttpURLConnection|HttpsURLConnection|java\.net\.(URL|URLConnection|Socket|ServerSocket|DatagramSocket|http)\b|(^|[^A-Za-z_.])URL\(|\.toURL\(|(^|[^A-Za-z_])(Server|Datagram|SSL)?Socket(Factory)?\(|javax\.net\.|okhttp|OkHttp|android\.net\.http|java\.net\.http|HttpClient|retrofit|ktor|io\.ktor'
+ANDROID_NET_ALLOWED='^android/core/src/main/kotlin/[^:]*/core/api/[^:/]*\.kt:|^android/core/src/test/'
+android_scoped "android: network APIs only in core/src/main/.../core/api (tests may use local fakes)" "$ANDROID_NET_PATTERN" "$ANDROID_NET_ALLOWED"
+
 # Brand names are checked everywhere in the repo (code, docs, data, CI), not only in code paths.
 brand_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude-dir=node_modules --exclude-dir=dist --exclude=guardrail-check.sh -e "$BRAND_PATTERN" . 2>/dev/null | drop_generated)"
 reference_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=migrations --exclude=guardrail-check.sh -e "$REFERENCE_PATTERN" . 2>/dev/null | drop_generated)"
