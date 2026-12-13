@@ -41,7 +41,18 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
-        unitTests.all { it.systemProperty("repo.root", rootProject.projectDir.parentFile.absolutePath) }
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.systemProperty("repo.root", rootProject.projectDir.parentFile.absolutePath)
+            // Screenshot tests only run (and only write PNGs) with -Pscreenshots=true; a plain test run skips them.
+            val shots = providers.gradleProperty("screenshots").orNull == "true"
+            it.systemProperty("screenshots", shots.toString())
+            if (shots) {
+                it.systemProperty("roborazzi.test.record", "true")
+                it.systemProperty("screenshot.dir", rootProject.projectDir.parentFile.resolve("docs/screenshots/android-v0.1").absolutePath)
+            }
+            it.jvmArgs("-Xmx2g")
+        }
     }
 
     lint {
@@ -74,4 +85,12 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.ext.junit)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    testImplementation(libs.roborazzi.junit.rule)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
 }

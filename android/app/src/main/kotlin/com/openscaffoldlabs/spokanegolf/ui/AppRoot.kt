@@ -50,8 +50,8 @@ enum class Tab(val title: String) {
 }
 
 @Composable
-fun AppRoot(viewModel: AppViewModel, hinge: Hinge?) {
-    var tabIndex by rememberSaveable { mutableIntStateOf(0) }
+fun AppRoot(viewModel: AppViewModel, hinge: Hinge?, initialTab: Tab = Tab.Home) {
+    var tabIndex by rememberSaveable { mutableIntStateOf(initialTab.ordinal) }
     val tab = Tab.entries[tabIndex]
     val state by viewModel.state.collectAsState()
 

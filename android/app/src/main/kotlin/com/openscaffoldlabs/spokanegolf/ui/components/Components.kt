@@ -105,7 +105,7 @@ fun Notice(text: String, onDismiss: (() -> Unit)? = null, isProblem: Boolean = f
 }
 
 @Composable
-fun YbButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+fun YbButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, large: Boolean = false) {
     Button(
         onClick = onClick,
         modifier = modifier.heightIn(min = MinTouch).widthIn(min = MinTouch),
@@ -114,11 +114,11 @@ fun YbButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, e
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
         colors = ButtonDefaults.buttonColors(containerColor = YardageColors.Booked, contentColor = androidx.compose.ui.graphics.Color.White),
         elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
-    ) { Text(text, style = MaterialTheme.typography.labelLarge) }
+    ) { Text(text, style = if (large) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.labelLarge) }
 }
 
 @Composable
-fun YbOutlineButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, danger: Boolean = false) {
+fun YbOutlineButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, danger: Boolean = false, large: Boolean = false) {
     OutlinedButton(
         onClick = onClick,
         modifier = modifier.heightIn(min = MinTouch).widthIn(min = MinTouch),
@@ -127,7 +127,7 @@ fun YbOutlineButton(text: String, onClick: () -> Unit, modifier: Modifier = Modi
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
         border = BorderStroke(1.dp, if (danger) YardageColors.Now else YardageColors.Booked),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = if (danger) YardageColors.Now else YardageColors.Booked),
-    ) { Text(text, style = MaterialTheme.typography.labelLarge) }
+    ) { Text(text, style = if (large) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.labelLarge) }
 }
 
 /** A selectable pill, at least 48dp tall. */
@@ -212,11 +212,11 @@ fun Stepper(
     label: String = "",
 ) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        YbOutlineButton("-", onClick = { onChange(((value ?: (start + 1)) - 1).coerceIn(min, max)) }, enabled = value == null || value > min, modifier = Modifier.size(MinTouch))
+        YbOutlineButton("\u2212", large = true, onClick = { onChange(((value ?: (start + 1)) - 1).coerceIn(min, max)) }, enabled = value == null || value > min, modifier = Modifier.size(MinTouch))
         Box(Modifier.widthIn(min = 56.dp).heightIn(min = MinTouch), contentAlignment = Alignment.Center) {
             Text(value?.toString() ?: "–", style = MaterialTheme.typography.headlineMedium)
         }
-        YbButton("+", onClick = { onChange(((value ?: (start - 1)) + 1).coerceIn(min, max)) }, enabled = value == null || value < max, modifier = Modifier.size(MinTouch))
+        YbButton("+", large = true, onClick = { onChange(((value ?: (start - 1)) + 1).coerceIn(min, max)) }, enabled = value == null || value < max, modifier = Modifier.size(MinTouch))
         if (label.isNotEmpty()) Quiet(label)
     }
 }

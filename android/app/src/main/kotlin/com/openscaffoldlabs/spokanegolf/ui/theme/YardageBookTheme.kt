@@ -73,7 +73,7 @@ private val colors: ColorScheme = lightColorScheme(
 )
 
 private fun style(size: Int, line: Int, weight: FontWeight = FontWeight.Normal) =
-    TextStyle(fontFamily = InterFamily, fontWeight = weight, fontSize = size.sp, lineHeight = line.sp, color = YardageColors.Ink)
+    TextStyle(fontFamily = InterFamily, fontWeight = weight, fontSize = size.sp, lineHeight = line.sp)
 
 private val typography = Typography(
     displayLarge = style(40, 48, FontWeight.Bold),
