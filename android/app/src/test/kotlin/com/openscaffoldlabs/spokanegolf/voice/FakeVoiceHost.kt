@@ -48,7 +48,22 @@ internal class FakeVoiceHost(override var competitionMode: Boolean = false, over
     fun completeNextWrite() = pendingWrites.removeFirst()()
     override fun selectHole(hole: Int) { currentHole = hole }
     override var journal = ShotJournal()
-    override fun saveJournal(journal: ShotJournal) { this.journal = journal }
+
+    /** When true, journal commits wait in [pendingCommits] until a test runs them, so a round change can land first. */
+    var deferJournal = false
+    val pendingCommits = ArrayDeque<() -> Unit>()
+    override fun commitJournal(issuedIn: Long, edit: (ShotJournal) -> ShotJournal?, done: (JournalCommit) -> Unit) {
+        // Stands in for the app's local lane: the check, the edit and the save run together.
+        val run = {
+            if (issuedIn != roundGeneration) done(JournalCommit.STALE)
+            else {
+                val next = edit(journal)
+                if (next == null) done(JournalCommit.NOTHING) else { journal = next; done(JournalCommit.SAVED) }
+            }
+        }
+        if (deferJournal) pendingCommits.addLast(run) else run()
+    }
+    fun completeNextCommit() = pendingCommits.removeFirst()()
     val intakes = mutableListOf<OnboardingIntake>()
     override fun applyIntake(intake: OnboardingIntake, done: (String?) -> Unit) { intakes += intake; done(null) }
     override fun needsConfirmToTurnCompetitionOff() = confirmNeeded

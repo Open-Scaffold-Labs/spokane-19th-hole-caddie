@@ -163,4 +163,18 @@ class VoiceSetupBagTest {
         assertTrue(c.state.value.round.scores.isEmpty())
         assertTrue(c.changeOwnScoreIn(c.roundGeneration, 2, 4).applied)
     }
+
+    @Test fun b_aJournalWriteFromBeforeARoundChangeIsRefusedAndNothingIsSaved() {
+        val h = Harness()
+        val c = h.controller()
+        val issuedIn = c.roundGeneration
+        assertEquals(com.openscaffoldlabs.spokanegolf.voice.JournalCommit.SAVED, c.commitJournalIn(issuedIn) { it.appendShot(ShotDraft(2, Club.IRON6, yardsToPinBefore = 165), 1L).journal })
+        assertEquals(1, h.journalStore.load().activeShots().size)
+        c.newRound()
+        val late = c.commitJournalIn(issuedIn) { it.appendNote(2, "old round", 3L).journal }
+        assertEquals(com.openscaffoldlabs.spokanegolf.voice.JournalCommit.STALE, late)
+        assertTrue(c.state.value.journal.isEmpty)
+        assertTrue(h.journalStore.load().isEmpty)
+        assertEquals(com.openscaffoldlabs.spokanegolf.voice.JournalCommit.NOTHING, c.commitJournalIn(c.roundGeneration) { null })
+    }
 }

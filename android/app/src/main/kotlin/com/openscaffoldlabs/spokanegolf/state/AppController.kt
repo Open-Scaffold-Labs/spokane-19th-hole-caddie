@@ -23,6 +23,7 @@ import com.openscaffoldlabs.spokanegolf.core.api.SyncCoordinator
 import com.openscaffoldlabs.spokanegolf.core.api.TokenStore
 import com.openscaffoldlabs.spokanegolf.core.journal.ShotJournal
 import com.openscaffoldlabs.spokanegolf.core.voice.OnboardingIntake
+import com.openscaffoldlabs.spokanegolf.voice.JournalCommit
 import com.openscaffoldlabs.spokanegolf.voice.ScoreResult
 import com.openscaffoldlabs.spokanegolf.voice.VoiceCaddieController
 import com.openscaffoldlabs.spokanegolf.data.Account
@@ -268,6 +269,18 @@ class AppController(private val deps: AppDependencies) {
      * then runs [persistJournal] on the local lane.
      */
     fun stageJournal(journal: ShotJournal) = _state.update { it.copy(journal = journal) }
+
+    /**
+     * Applies [edit] to the journal and saves it, but only while the round is still [issuedIn]. Meant to run on the local
+     * lane, the same one that replaces the round, so the check, the edit and the save cannot be split by a round change.
+     */
+    fun commitJournalIn(issuedIn: Long, edit: (ShotJournal) -> ShotJournal?): JournalCommit {
+        if (roundGeneration != issuedIn) return JournalCommit.STALE
+        val next = edit(_state.value.journal) ?: return JournalCommit.NOTHING
+        stageJournal(next)
+        persistJournal()
+        return JournalCommit.SAVED
+    }
 
     fun persistJournal() {
         try {

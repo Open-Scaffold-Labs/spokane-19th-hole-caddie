@@ -39,6 +39,7 @@ import com.openscaffoldlabs.spokanegolf.core.voice.DistanceReading
 import com.openscaffoldlabs.spokanegolf.core.voice.OnboardingIntake
 import com.openscaffoldlabs.spokanegolf.core.voice.StandingsLines
 import kotlinx.coroutines.launch
+import com.openscaffoldlabs.spokanegolf.voice.JournalCommit
 import com.openscaffoldlabs.spokanegolf.voice.ScoreResult
 import com.openscaffoldlabs.spokanegolf.voice.VoiceHost
 import com.openscaffoldlabs.spokanegolf.location.Fix
@@ -122,9 +123,8 @@ private class PlayVoiceHost : VoiceHost {
     }
     override fun selectHole(hole: Int) = viewModel.local { selectHole(hole) }
     override val journal get() = viewModel.state.value.journal
-    override fun saveJournal(journal: ShotJournal) {
-        viewModel.controller.stageJournal(journal)
-        viewModel.local { persistJournal() }
+    override fun commitJournal(issuedIn: Long, edit: (ShotJournal) -> ShotJournal?, done: (JournalCommit) -> Unit) {
+        viewModel.scope.launch { done(viewModel.ask { commitJournalIn(issuedIn, edit) }) }
     }
     override fun applyIntake(intake: OnboardingIntake, done: (String?) -> Unit) {
         viewModel.scope.launch { done(viewModel.ask { applyVoiceIntake(intake) }) }

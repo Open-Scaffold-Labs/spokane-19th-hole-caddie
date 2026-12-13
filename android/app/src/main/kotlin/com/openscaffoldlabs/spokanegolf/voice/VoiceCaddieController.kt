@@ -55,8 +55,12 @@ interface VoiceHost {
     /** This round's shots, notes and voice-logged scores. Reads the latest saved value, not a screen snapshot. */
     val journal: ShotJournal
 
-    /** Keeps [journal] as the new value at once and saves it to the phone in the background. */
-    fun saveJournal(journal: ShotJournal)
+    /**
+     * Applies [edit] to the latest journal and saves the result, but only while the round is still [issuedIn]. The check,
+     * the edit and the save run as one step on the lane that replaces the round, so a round change can never fall between
+     * them. [edit] returns null for "nothing to change". [done] hears what happened; a stale write leaves the journal alone.
+     */
+    fun commitJournal(issuedIn: Long, edit: (ShotJournal) -> ShotJournal?, done: (JournalCommit) -> Unit)
 
     /** Applies what a spoken setup sentence told us (handicap range, home course, driver distance, typical miss). */
     fun applyIntake(intake: OnboardingIntake, done: (bagNote: String?) -> Unit)
@@ -71,6 +75,9 @@ interface VoiceHost {
  * write. When [applied] is false nothing changed and [reason] says why in plain words.
  */
 data class ScoreResult(val applied: Boolean, val previous: Int?, val reason: String? = null)
+
+/** What a journal write did: saved, refused because the round changed, or had nothing to change. */
+enum class JournalCommit { SAVED, STALE, NOTHING }
 
 /** One parsed phrase waiting in the confirmation chip, stamped with the round it was said in. */
 data class VoiceDraft(val id: Int, val transcript: String, val outcome: ParseOutcome, val issuedIn: Long) {
@@ -328,40 +335,48 @@ class VoiceCaddieController(
         }
     }
 
-    private fun recordJournalLine(command: ParsedVoiceCommand, hole: Int, staged: VoiceDraft) = enqueueJournalCommand(staged.issuedIn) { _, finish ->
-        val journal = host.journal
-        val change = when (command) {
-            is ParsedVoiceCommand.Shot -> journal.appendShot(command.draft, now())
-            is ParsedVoiceCommand.Note -> journal.appendNote(hole, command.text, now())
-            is ParsedVoiceCommand.EditLastClub -> journal.editLastShotClub(command.club, now())
-            else -> null
+    private fun recordJournalLine(command: ParsedVoiceCommand, hole: Int, staged: VoiceDraft) = enqueueJournalCommand(staged.issuedIn) { issuedIn, finish ->
+        val edit = { journal: ShotJournal ->
+            when (command) {
+                is ParsedVoiceCommand.Shot -> journal.appendShot(command.draft, now())
+                is ParsedVoiceCommand.Note -> journal.appendNote(hole, command.text, now())
+                is ParsedVoiceCommand.EditLastClub -> journal.editLastShotClub(command.club, now())
+                else -> null
+            }?.journal
         }
-        if (change == null) {
-            present(VoiceReply(NO_SHOT_TO_CHANGE, ReplyHaptic.SHORT_TAP))
-        } else {
-            host.saveJournal(change.journal)
-            statusLine = "Logged."
-            present(VoiceCaddieReplyBuilder.loggedReply(staged.command))
+        host.commitJournal(issuedIn, edit) { outcome ->
+            when (outcome) {
+                JournalCommit.NOTHING -> present(VoiceReply(NO_SHOT_TO_CHANGE, ReplyHaptic.SHORT_TAP))
+                JournalCommit.STALE -> roundChanged()
+                JournalCommit.SAVED -> {
+                    statusLine = "Logged."
+                    present(VoiceCaddieReplyBuilder.loggedReply(staged.command))
+                }
+            }
+            finish()
         }
-        finish()
     }
 
     /** The journal line and the reply come only after the app has committed the score, with the value it replaced. */
     private fun recordScore(hole: Int, strokes: Int, staged: VoiceDraft) {
         enqueueJournalCommand(staged.issuedIn) { issuedIn, finish ->
-        host.setScore(hole, strokes, issuedIn) { result ->
-            if (result.applied && host.roundGeneration != issuedIn) {
-                // The write landed, then the round changed before this callback ran: the new round's journal stays untouched.
-                roundChanged()
-            } else if (result.applied) {
-                host.saveJournal(host.journal.appendScore(hole, result.previous, strokes, now()).journal)
-                statusLine = "Logged."
-                present(VoiceCaddieReplyBuilder.loggedReply(staged.command))
-            } else {
-                refuse(result)
+            host.setScore(hole, strokes, issuedIn) { result ->
+                if (!result.applied) {
+                    refuse(result)
+                    finish()
+                } else {
+                    // The write landed; the journal line is saved only if the round is still the one it was said in.
+                    host.commitJournal(issuedIn, { it.appendScore(hole, result.previous, strokes, now()).journal }) { outcome ->
+                        if (outcome == JournalCommit.SAVED) {
+                            statusLine = "Logged."
+                            present(VoiceCaddieReplyBuilder.loggedReply(staged.command))
+                        } else {
+                            roundChanged()
+                        }
+                        finish()
+                    }
+                }
             }
-            finish()
-        }
         }
     }
 
@@ -395,22 +410,19 @@ class VoiceCaddieController(
             return@enqueueJournalCommand finish()
         }
         // The round may change while a score write is pending; then the target is gone and nothing is touched.
-        val afterUndo = {
-            val change = if (host.roundGeneration != issuedIn) null else host.journal.undoEntry(target.id, now())
-            if (change == null) roundChanged() else {
-                host.saveJournal(change.journal)
-                statusLine = "Undone."
-                present(VoiceCaddieReplyBuilder.loggedReply(ParsedVoiceCommand.Undo))
+        val afterUndo = { done: () -> Unit ->
+            host.commitJournal(issuedIn, { it.undoEntry(target.id, now())?.journal }) { outcome ->
+                if (outcome != JournalCommit.SAVED) roundChanged() else {
+                    statusLine = "Undone."
+                    present(VoiceCaddieReplyBuilder.loggedReply(ParsedVoiceCommand.Undo))
+                }
+                done()
             }
         }
-        if (target.kind != JournalKind.SCORE) {
-            afterUndo()
-            return@enqueueJournalCommand finish()
-        }
+        if (target.kind != JournalKind.SCORE) return@enqueueJournalCommand afterUndo(finish)
         host.setScore(requireNotNull(target.hole), target.beforeStrokes, issuedIn) { result ->
             // Only a score that really went back is marked undone and called "Undone".
-            if (result.applied) afterUndo() else refuse(result)
-            finish()
+            if (result.applied) afterUndo(finish) else { refuse(result); finish() }
         }
         }
     }
@@ -434,20 +446,17 @@ class VoiceCaddieController(
             return@enqueueJournalCommand finish()
         }
         val target = change.entry
-        val afterRedo = {
-            val restored = if (host.roundGeneration != issuedIn) null else host.journal.restoreEntry(target.id, now())
-            if (restored == null) roundChanged() else {
-                host.saveJournal(restored.journal)
-                present(VoiceCaddieReplyBuilder.loggedReply(ParsedVoiceCommand.Redo))
+        val afterRedo = { done: () -> Unit ->
+            host.commitJournal(issuedIn, { it.restoreEntry(target.id, now())?.journal }) { outcome ->
+                if (outcome != JournalCommit.SAVED) roundChanged() else {
+                    present(VoiceCaddieReplyBuilder.loggedReply(ParsedVoiceCommand.Redo))
+                }
+                done()
             }
         }
-        if (target.kind != JournalKind.SCORE) {
-            afterRedo()
-            return@enqueueJournalCommand finish()
-        }
+        if (target.kind != JournalKind.SCORE) return@enqueueJournalCommand afterRedo(finish)
         host.setScore(requireNotNull(target.hole), target.afterStrokes, issuedIn) { result ->
-            if (result.applied) afterRedo() else refuse(result)
-            finish()
+            if (result.applied) afterRedo(finish) else { refuse(result); finish() }
         }
         }
     }
