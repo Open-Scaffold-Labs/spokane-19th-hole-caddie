@@ -13,6 +13,10 @@ final class SwingRealClipTests: XCTestCase {
         let impact: ClosedRange<Int>
         let finish: ClosedRange<Int>
         let shoulderTurn: ClosedRange<Double>
+        /// Dense (two-pass extractor) clips are judged by timestamp, since their frame indices differ from the coarse ones.
+        var topSeconds: ClosedRange<Double>?
+        var impactSeconds: ClosedRange<Double>?
+        var addressBeforeSeconds: Double?
     }
 
     static let clips: [Clip] = [
@@ -27,6 +31,16 @@ final class SwingRealClipTests: XCTestCase {
         Clip(name: "swing_five_faceon", view: .faceOn, top: 60...64, impact: 68...70, finish: 95...110, shoulderTurn: 80...100),
         // 14.5 s clip sampled at about 8 fps.
         Clip(name: "img_0156", view: .faceOn, top: 49...53, impact: 65...69, finish: 85...105, shoulderTurn: 80...100),
+        // The same swings as the app now captures them (two-pass dense extractor for clips over 4 s).
+        // Slow swing, hands creep for about 8 s before the top: Address must come from the rest, not the slow takeaway.
+        Clip(name: "img_0022_dense", view: .downTheLine, top: 0...999, impact: 0...999, finish: 0...999, shoulderTurn: 80...100,
+             topSeconds: 14.5...15.4, impactSeconds: 17.2...17.7, addressBeforeSeconds: 10.0),
+        Clip(name: "img_0156_dense", view: .faceOn, top: 0...999, impact: 0...999, finish: 0...999, shoulderTurn: 80...100,
+             topSeconds: 5.9...6.5, impactSeconds: 7.7...8.5),
+        Clip(name: "swing_one_faceon_dense", view: .faceOn, top: 0...999, impact: 0...999, finish: 0...999, shoulderTurn: 80...100,
+             topSeconds: 1.35...1.5, impactSeconds: 1.7...1.8),
+        Clip(name: "swing_three_dtl_dense", view: .downTheLine, top: 0...999, impact: 0...999, finish: 0...999, shoulderTurn: 80...100,
+             topSeconds: 1.25...1.4, impactSeconds: 1.6...1.7),
     ]
 
     private func report(_ clip: Clip, cameraView: SwingCameraView? = nil) throws -> SwingAnalysisReport {
@@ -54,6 +68,15 @@ final class SwingRealClipTests: XCTestCase {
         for clip in Self.clips {
             let k = try report(clip).keyframes
             XCTAssertTrue(k.isStrictlyOrdered, "\(clip.name) \(k)")
+            if let topSeconds = clip.topSeconds, let impactSeconds = clip.impactSeconds {
+                let frames = try SwingFixtures.capture(clip.name).frames
+                XCTAssertTrue(topSeconds.contains(frames[k.top].timestamp), "\(clip.name) top \(frames[k.top].timestamp) s not in \(topSeconds)")
+                XCTAssertTrue(impactSeconds.contains(frames[k.impact].timestamp), "\(clip.name) impact \(frames[k.impact].timestamp) s not in \(impactSeconds)")
+                if let before = clip.addressBeforeSeconds {
+                    XCTAssertLessThan(frames[k.address].timestamp, before, "\(clip.name) address \(frames[k.address].timestamp) s")
+                }
+                continue
+            }
             XCTAssertTrue(clip.top.contains(k.top), "\(clip.name) top \(k.top) not in \(clip.top)")
             XCTAssertTrue(clip.impact.contains(k.impact), "\(clip.name) impact \(k.impact) not in \(clip.impact)")
             XCTAssertTrue(clip.finish.contains(k.finish), "\(clip.name) finish \(k.finish) not in \(clip.finish)")
@@ -136,6 +159,9 @@ final class SwingRealClipTests: XCTestCase {
             let r = try report(clip)
             let hip = try XCTUnwrap(r.metric(.hipTurnAtTop), clip.name).value
             XCTAssertTrue((25.0...80.0).contains(hip), "\(clip.name) hip turn \(hip)")
+            // A hip turn read near the full line width is uncertain: no over-rotation fault from it.
+            if try XCTUnwrap(r.metric(.hipTurnAtTop)).isLowerBound == true { XCTAssertNil(r.finding(.overRotatedHips), clip.name) }
+            if clip.name.hasPrefix("swing_three") || clip.name.hasPrefix("img_0022") { XCTAssertTrue((40.0...60.0).contains(hip), "\(clip.name) hip turn \(hip)") }
             let shift = try XCTUnwrap(r.metric(.hipShiftTowardBall), clip.name).value
             XCTAssertTrue((-3.0...6.0).contains(shift), "\(clip.name) hip shift \(shift)")
         }
@@ -177,7 +203,9 @@ final class SwingRealClipTests: XCTestCase {
             let r = try report(clip)
             let k = r.keyframes
             let move = r.cameraView == .faceOn ? "slide \(value(r, .hipSlideTowardTarget))" : "shift \(value(r, .hipShiftTowardBall))"
-            print("SUMMARY \(clip.name) | \(r.cameraView?.title ?? "?") | \(k.address)/\(k.top)/\(k.impact)/\(k.finish) | shoulder \(value(r, .shoulderTurnAtTop)) | hip \(value(r, .hipTurnAtTop)) | \(move) | head \(value(r, .headVerticalTravel)) | tempo \(value(r, .tempoRatio)) | score \(r.swingScore)")
+            let ts = try SwingFixtures.capture(clip.name).frames.map(\.timestamp)
+            let secs = String(format: "%.1f/%.1f/%.1f/%.1fs", ts[k.address], ts[k.top], ts[k.impact], ts[k.finish])
+            print("SUMMARY \(clip.name) | \(r.cameraView?.title ?? "?") | \(k.address)/\(k.top)/\(k.impact)/\(k.finish) (\(secs)) | frames \(ts.count) | shoulder \(value(r, .shoulderTurnAtTop)) | hip \(value(r, .hipTurnAtTop)) | \(move) | head \(value(r, .headVerticalTravel)) | tempo \(value(r, .tempoRatio)) | score \(r.swingScore)")
         }
     }
 }

@@ -22,6 +22,8 @@ import Foundation
 /// 7. Address is the last still frame before the backswing: scanning back from Top, the first frame whose hands
 ///    stayed within half a movement threshold over the three frames before it and that sits well away from Top.
 ///    A slow takeaway counts as backswing (not address), and so does anything before it that is not still.
+///    Then the pick is settled against the rest position (`settleOnRest`): the last frame still within half a
+///    threshold of where the hands rested, so a slow takeaway does not move Address a third of the way into the swing.
 /// 8. Finish is the highest hand point of the follow-through, searched for eight Top-to-Impact times after Impact
 ///    (at least two seconds), so the golfer lowering the club or walking off later in the clip is not the finish.
 public enum SwingKeyframeDetector {
@@ -46,6 +48,14 @@ public enum SwingKeyframeDetector {
     static let stillFrames = 3
     /// A still frame only counts as Address when it is at least this share of the farthest distance from Top.
     static let restDistanceShare = 0.6
+    /// Rest position: the quietest stretch of this many frames (hand path under `restWindowPathThresholds` movement
+    /// thresholds); Address is the last frame still within `restDisplacementShare` of a threshold of its median.
+    static let restWindowFrames = 6
+    static let restWindowPathThresholds = 1.0
+    static let restDisplacementShare = 0.5
+    /// The pick only moves when it sits farther than this many thresholds from rest (the real coarse and dense clips that
+    /// settle and waggle before the swing sit at 0.7 to 1.1; the slow takeaway sits at 1.8).
+    static let slowTakeawayThresholds = 1.5
     /// Impact is the first frame the hands have dropped this share of the way from Top to their lowest point.
     static let impactShareOfDrop = 0.95
     /// The finish is searched for this long after Impact: this many Top-to-Impact times, and never less than this.
@@ -134,6 +144,7 @@ public enum SwingKeyframeDetector {
                 break
             }
         }
+        address = settleOnRest(address: address, top: top, track: track, times: times, lookback: lookback, threshold: threshold)
         guard track[address].y - track[top].y > threshold else { throw SwingAnalysisError.keyframesNotFound }
 
         // Impact: first frame the (unsmoothed) hands have dropped 95% of the way to their lowest point.
@@ -162,6 +173,40 @@ public enum SwingKeyframeDetector {
         let keyframes = SwingKeyframes(address: address, top: top, impact: impact, finish: finish)
         guard keyframes.isStrictlyOrdered else { throw SwingAnalysisError.keyframesNotFound }
         return keyframes
+    }
+
+    /// A slow takeaway (slow motion, or a deliberate start) moves the hands less than the still test per frame, so the
+    /// frame-to-frame pick above can land a third of the way into the backswing. This walks back from that pick to the
+    /// last frame (walking back from it) whose hands are still within `restDisplacementShare` of a movement threshold of the rest position:
+    /// the median hand position over the quietest `restWindowFrames` stretch before the pick. The result is only ever
+    /// earlier than the pick, and only when a still stretch exists.
+    static func settleOnRest(address: Int, top: Int, track: [NormalizedPoint], times: [Double], lookback: Double,
+                             threshold: Double) -> Int {
+        let first = (0..<top).first { times[top] - times[$0] <= lookback } ?? 0
+        guard address - first + 1 >= restWindowFrames else { return address }
+        // Quietest stretch: the window with the smallest hand path length.
+        var bestStart = -1
+        var bestPath = Double.infinity
+        for start in first...(address - restWindowFrames + 1) {
+            var path = 0.0
+            for q in (start + 1)..<(start + restWindowFrames) { path += distance(track[q], track[q - 1]) }
+            if path < bestPath {
+                bestPath = path
+                bestStart = start
+            }
+        }
+        guard bestStart >= 0, bestPath <= restWindowPathThresholds * threshold else { return address }
+        let window = bestStart..<(bestStart + restWindowFrames)
+        guard let rx = SwingTurnMath.median(window.map { track[$0].x }),
+              let ry = SwingTurnMath.median(window.map { track[$0].y }) else { return address }
+        let rest = NormalizedPoint(x: rx, y: ry)
+        // A pick that is still within a threshold or so of rest is a genuinely still address.
+        guard distance(track[address], rest) > slowTakeawayThresholds * threshold else { return address }
+        // Walking back from the pick: the last frame still near rest.
+        guard let found = stride(from: address, through: bestStart, by: -1).first(where: {
+            distance(track[$0], rest) <= restDisplacementShare * threshold
+        }) else { return address }
+        return min(address, found)
     }
 
     static func movementThreshold(_ frames: [SwingPoseFrame], aspectRatio: Double) -> Double {
