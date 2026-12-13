@@ -15,10 +15,12 @@ BRAND_PATTERN="$(printf '%s' "$BRAND_PATTERNS_B64" | base64 -d)"
 REFERENCE_PATTERNS_B64='dGhlWyAtXW1hdGNofHRoZW1hdGNofGVhZ2xlID9leWV8d2lzcHI='
 REFERENCE_PATTERN="$(printf '%s' "$REFERENCE_PATTERNS_B64" | base64 -d)"
 
-CODE_PATHS=(Packages/SpokaneGolfCore/Sources Packages/SpokaneGolfCore/Tests Packages/SpokaneGolfCore/Package.swift App project.yml db scripts server/src server/tests server/package.json)
-CODE_INCLUDES=(--include='*.swift' --include='*.yml' --include='*.plist' --include='*.entitlements' --include='*.sql' --include='*.sh' --include='*.py' --include='*.ts' --include='*.json')
+CODE_PATHS=(Packages/SpokaneGolfCore/Sources Packages/SpokaneGolfCore/Tests Packages/SpokaneGolfCore/Package.swift App project.yml db scripts server/src server/tests server/package.json web android)
+CODE_INCLUDES=(--include='*.swift' --include='*.yml' --include='*.plist' --include='*.entitlements' --include='*.sql' --include='*.sh' --include='*.py' --include='*.ts' --include='*.json'
+  --include='*.js' --include='*.html' --include='*.css' --include='*.webmanifest' --include='*.kt' --include='*.kts' --include='*.xml' --include='*.toml')
 # This script names the patterns it looks for, so it never scans itself.
-CODE_EXCLUDES=(--exclude=guardrail-check.sh)
+# Generated folders (Gradle output, caches, installed packages) are never scanned.
+CODE_EXCLUDES=(--exclude=guardrail-check.sh --exclude-dir=build --exclude-dir=.gradle --exclude-dir=node_modules)
 # App code only (no network APIs at all); scripts/ legitimately fetch public data at build time, outside the app.
 APP_PATHS=(Packages/SpokaneGolfCore/Sources App project.yml)
 
@@ -102,10 +104,45 @@ fi
 check_code "no SQLite"                            'import[[:space:]]+SQLite|sqlite3|\.sqlite\b|SQLite\.swift'
 check_code "no gcos_app_snapshot"                 'gcos_app_snapshot'
 check_code "no floating point cents fields"       '[A-Za-z_]*[Cc]ents[A-Za-z_]*[[:space:]]*:[[:space:]]*(Double|Float|CGFloat|Decimal)\b|(Double|Float|CGFloat|Decimal)\b[^\n]*[Cc]ents[[:space:]]*(=|:)'
+# Kotlin (val stakeCents: Double, var cents = 0.0, toDouble()) and JavaScript (parseFloat, Number(x) * 100, .toFixed money).
+check_code "no floating point cents in Kotlin and JS" '(val|var)[[:space:]]+[A-Za-z_]*[Cc]ents[A-Za-z_]*[[:space:]]*(:[[:space:]]*(Double|Float)\b|=[[:space:]]*[0-9]+\.[0-9])|[Cc]ents[A-Za-z_]*\.toDouble\(|[Dd]ollars?[A-Za-z_]*\.toDouble\(|[Cc]ents[A-Za-z_]*[[:space:]]*=[[:space:]]*parseFloat\(|\*[[:space:]]*100\b[^;]*(parseFloat|Number\()|(parseFloat|Number)\([^)]*\)[[:space:]]*\*[[:space:]]*100\b|Math\.round\([^)]*\*[[:space:]]*100\)'
+
+# Phase 1 (Dale-approved 2026-12-13): web/ (zero-install PWA) and android/ (Kotlin, Jetpack Compose).
+# The web client may call only same-origin relative paths: no absolute URL anywhere in web code, and no float money math.
+web_check() {
+  local label="$1" pattern="$2" hits
+  hits="$(grep -rInE --include='*.js' --include='*.html' --include='*.css' --include='*.webmanifest' --exclude-dir=node_modules -e "$pattern" web 2>/dev/null)"
+  if [ -n "$hits" ]; then
+    echo "FAIL: $label"
+    echo "$hits" | sed 's/^/  /'
+    failures=$((failures + 1))
+  else
+    echo "ok:   $label"
+  fi
+}
+web_check "web: no absolute http(s) or protocol-relative URLs"      'https?://|(^|[^:A-Za-z])//[A-Za-z0-9.-]+\.[a-z]{2,}[/"'"'"'[:space:]]|wss?://'
+web_check "web: network calls only to same-origin relative paths"   '(fetch|importScripts|EventSource|WebSocket|XMLHttpRequest[^;]*open)[[:space:]]*\([[:space:]]*["'"'"'`]?(https?:|wss?:|//)|new[[:space:]]+(WebSocket|EventSource)\('"'"'|navigator\.sendBeacon'
+web_check "web: no parseFloat, Number()*100 or toFixed money math"           'parseFloat|(Number|parseInt)\([^)]*\)[[:space:]]*\*[[:space:]]*100\b|toFixed\('
+android_check() {
+  local label="$1" pattern="$2" hits
+  hits="$(grep -rInE --include='*.kt' --include='*.kts' --include='*.xml' --include='*.toml' --include='*.java' --include='*.properties' --exclude-dir=build --exclude-dir=.gradle --exclude-dir=node_modules -e "$pattern" android 2>/dev/null \
+    | grep -vE '\.(kts?|java):[0-9]+:[[:space:]]*(//|\*|/\*)')"
+  if [ -n "$hits" ]; then
+    echo "FAIL: $label"
+    echo "$hits" | sed 's/^/  /'
+    failures=$((failures + 1))
+  else
+    echo "ok:   $label"
+  fi
+}
+android_check "android: no WebView"                                  'WebView|android\.webkit|CustomTabs|androidx\.browser|loadUrl\('
+android_check "android: no Play billing or in-app purchase"          'com\.android\.billingclient|BillingClient|play-services-wallet|in-app-billing|com\.android\.vending\.BILLING|InAppPurchase'
+android_check "android: no Firebase, Crashlytics, analytics or Play services SDKs" 'com\.google\.firebase|firebase-|crashlytics|com\.google\.android\.gms|play-services|google-services|com\.google\.android\.play|mixpanel|amplitude|segment\.analytics|appcenter|sentry|bugsnag|datadog|com\.facebook\.|appsflyer|adjust\.sdk|FirebaseAnalytics'
+android_check "android: no SQLite or Room"                           'androidx\.room|androidx\.sqlite|SQLiteOpenHelper|SQLiteDatabase|android\.database\.sqlite|sqlite3|\.sqlite\b|room-runtime|room-compiler|sqldelight'
 
 # Brand names are checked everywhere in the repo (code, docs, data, CI), not only in code paths.
-brand_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude-dir=node_modules --exclude-dir=dist --exclude=guardrail-check.sh -e "$BRAND_PATTERN" . 2>/dev/null)"
-reference_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=migrations --exclude=guardrail-check.sh -e "$REFERENCE_PATTERN" . 2>/dev/null)"
+brand_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=build --exclude-dir=.gradle --exclude=guardrail-check.sh -e "$BRAND_PATTERN" . 2>/dev/null)"
+reference_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=migrations --exclude-dir=build --exclude-dir=.gradle --exclude=guardrail-check.sh -e "$REFERENCE_PATTERN" . 2>/dev/null)"
 brand_hits="$(printf '%s\n%s' "$brand_hits" "$reference_hits" | sed '/^$/d')"
 if [ -n "$brand_hits" ]; then
   echo "FAIL: no third-party golf brand names"
