@@ -688,6 +688,36 @@ expect "0004 failed re-apply rolled back completely (still 35 definer functions,
 UPG4="$("${UPG[@]}" -tA -c "SELECT (SELECT count(*) FROM $S.outing_settlement_lines WHERE outing_id='$O1')||':'||(SELECT count(*) FROM $S.outing_settlement_lines l JOIN $S.outing_settlement_snapshots s ON s.id=l.snapshot_id AND s.outing_id=l.outing_id)||':'||(SELECT count(*) FROM pg_trigger WHERE tgname='outing_lines_guard' AND tgenabled='O')")"
 if [ "$UPG4" = "2:2:1" ]; then ok "0004 upgrades a database with 0003-era settlement lines (outing_id backfilled, guard trigger re-enabled)"; else bad "0004 upgrades a database with 0003-era settlement lines" "got $UPG4"; fi
 
+
+# ---------------------------------------------------------------- 0005: rows already 'final' without a snapshot
+echo "-- 0005: a database with an outing left 'final' without a settlement snapshot by 0003 is refused clearly"
+MIG5="${ROOT}/db/migrations/0005_check_final_outings_have_snapshot.sql"
+O5B='00000000-0000-4000-8000-00000000e501'
+make_probe() {  # ${1} database name: apply 0001..0003 and add the two golfers
+  "${PSQL[@]}" -c "CREATE DATABASE ${1}" >/dev/null
+  local P=("${PSQL_BIN}" -X -q -v ON_ERROR_STOP=1 -h "${TMP}" -p "${PORT}" -U owner -d "${1}")
+  "${P[@]}" -f "${ROOT}/db/migrations/0001_spokane_golf_core.sql" >/dev/null
+  "${P[@]}" -f "${ROOT}/db/migrations/0002_spokane_courses_seed.sql" >/dev/null
+  "${P[@]}" -f "${MIG3}" >/dev/null
+  "${P[@]}" -c "INSERT INTO ${S}.golfer_profiles (id, tenant_id, auth_subject, display_name) VALUES ('${GA}','${CITY}','sub-a','Golfer A'), ('${GB}','${CITY}','sub-b','Golfer B')" >/dev/null
+}
+probe() { "${PSQL_BIN}" -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -h "${TMP}" -p "${PORT}" -U owner -d "${1}" "${@:2}"; }
+
+make_probe probe_0005_bad
+probe probe_0005_bad -c "INSERT INTO ${S}.outings (id, tenant_id, outing_code, course_slug, created_by_golfer_id) VALUES ('${O5B}','${CITY}','BAD234','downriver','${GA}'); INSERT INTO ${S}.outing_players (tenant_id, outing_id, golfer_id) VALUES ('${CITY}','${O5B}','${GA}'), ('${CITY}','${O5B}','${GB}'); UPDATE ${S}.outings SET status='final', finalized_at=now() WHERE id='${O5B}'" >/dev/null
+probe probe_0005_bad -f "${MIG4}" >/dev/null
+set +e; OUT="$(probe probe_0005_bad -f "${MIG5}" 2>&1)"; RC=${?}; set -e
+if [ "${RC}" -ne 0 ] && printf '%s' "${OUT}" | grep -qF 'ERROR:  23514: migration 0005 refused: 1 finalized outing(s) have no settlement snapshot: BAD234 ('"${O5B}"')'; then ok "0005 refuses a database where a 0003-era outing is final without a settlement snapshot, and names it"; else bad "0005 refuses a database where a 0003-era outing is final without a settlement snapshot" "exit ${RC}: ${OUT}"; fi
+LEFT="$(probe probe_0005_bad -tA -c "SELECT (SELECT status FROM ${S}.outings WHERE id='${O5B}')||':'||(SELECT count(*) FROM ${S}.outing_settlement_snapshots)")"
+if [ "${LEFT}" = "final:0" ]; then ok "0005 refusal leaves the database as it was (the bad row is reported, not changed)"; else bad "0005 refusal leaves the database as it was" "got ${LEFT}"; fi
+
+make_probe probe_0005_clean
+probe probe_0005_clean -f "${MIG4}" >/dev/null
+set +e; OUT="$(probe probe_0005_clean -f "${MIG5}" 2>&1)"; RC=${?}; set -e
+if [ "${RC}" -eq 0 ]; then ok "0005 applies to a clean database (no outing is final without a snapshot)"; else bad "0005 applies to a clean database" "exit ${RC}: ${OUT}"; fi
+set +e; OUT="$(probe probe_0005_clean -f "${MIG5}" 2>&1)"; RC=${?}; set -e
+if [ "${RC}" -eq 0 ]; then ok "0005 is a check only: applying it again succeeds"; else bad "0005 is a check only: applying it again succeeds" "exit ${RC}: ${OUT}"; fi
+
 total=$((passes+fails))
 if [ "$fails" -gt 0 ]; then echo "verify-migrations: $passes passed, $fails failed (of $total)"; exit 1; fi
 echo "verify-migrations: all checks passed ($passes/$total)"
