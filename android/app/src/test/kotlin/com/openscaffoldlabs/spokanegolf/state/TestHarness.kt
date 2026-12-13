@@ -1,0 +1,57 @@
+package com.openscaffoldlabs.spokanegolf.state
+
+import com.openscaffoldlabs.spokanegolf.core.api.HttpRequest
+import com.openscaffoldlabs.spokanegolf.core.api.HttpResponse
+import com.openscaffoldlabs.spokanegolf.core.api.HttpTransport
+import com.openscaffoldlabs.spokanegolf.core.api.InMemoryOutboxStore
+import com.openscaffoldlabs.spokanegolf.core.api.InMemoryTokenStore
+import com.openscaffoldlabs.spokanegolf.core.api.SpokaneApiClient
+import com.openscaffoldlabs.spokanegolf.core.api.TransportFailure
+import com.openscaffoldlabs.spokanegolf.data.LocalOuting
+import com.openscaffoldlabs.spokanegolf.data.LocalProfile
+import com.openscaffoldlabs.spokanegolf.data.MemoryValueStore
+import com.openscaffoldlabs.spokanegolf.data.RoundState
+import com.openscaffoldlabs.spokanegolf.data.Settings
+import com.openscaffoldlabs.spokanegolf.data.SharedOutingState
+import com.openscaffoldlabs.spokanegolf.data.Account
+import java.io.File
+
+object Fixtures {
+    private val root = File(System.getProperty("repo.root") ?: "../..").canonicalFile
+    fun read(name: String): String = File(root, "server/tests/fixtures/$name").readText()
+}
+
+/** A fake server: [route] answers each request; null means the network is down. */
+class FakeServer(var route: (HttpRequest) -> Pair<Int, String>?) : HttpTransport {
+    val requests = mutableListOf<HttpRequest>()
+    override fun send(request: HttpRequest): HttpResponse {
+        requests += request
+        val reply = route(request) ?: throw TransportFailure("down")
+        return HttpResponse(reply.first, reply.second.toByteArray())
+    }
+}
+
+class Harness(val server: FakeServer = FakeServer { 404 to "{}" }, settings: Settings = Settings()) {
+    val tokens = InMemoryTokenStore()
+    val outbox = InMemoryOutboxStore()
+    val settingsStore = MemoryValueStore(settings)
+    val profileStore = MemoryValueStore(LocalProfile())
+    val accountStore = MemoryValueStore<Account?>(null)
+    val roundStore = MemoryValueStore(RoundState())
+    val localStore = MemoryValueStore<LocalOuting?>(null)
+    val sharedStore = MemoryValueStore<SharedOutingState?>(null)
+    var now = 1_000_000L
+
+    fun controller() = AppController(
+        AppDependencies(
+            settings = settingsStore, profile = profileStore, account = accountStore, round = roundStore,
+            local = localStore, shared = sharedStore, tokens = tokens, outbox = outbox,
+            clientFor = { base, t -> SpokaneApiClient(base, t, server) },
+            clock = { now },
+        ),
+    )
+}
+
+val ok = 200
+fun envelope(data: String, code: String? = null) =
+    """{"schemaVersion":1${if (code != null) ""","outingCode":"$code"""" else ""},"data":$data}"""

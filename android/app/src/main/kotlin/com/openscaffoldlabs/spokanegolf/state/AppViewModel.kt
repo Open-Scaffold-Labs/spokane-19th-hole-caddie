@@ -1,0 +1,67 @@
+package com.openscaffoldlabs.spokanegolf.state
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.openscaffoldlabs.spokanegolf.core.api.FileOutboxStore
+import com.openscaffoldlabs.spokanegolf.core.api.SpokaneApiClient
+import com.openscaffoldlabs.spokanegolf.data.Account
+import com.openscaffoldlabs.spokanegolf.data.FileTokenStore
+import com.openscaffoldlabs.spokanegolf.data.JsonFileStore
+import com.openscaffoldlabs.spokanegolf.data.LocalOuting
+import com.openscaffoldlabs.spokanegolf.data.LocalProfile
+import com.openscaffoldlabs.spokanegolf.data.RoundState
+import com.openscaffoldlabs.spokanegolf.data.Settings
+import com.openscaffoldlabs.spokanegolf.data.SharedOutingState
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.nullable
+import java.io.File
+
+/**
+ * Holds the controller across rotation and fold/unfold. Local edits and network calls each run one at a time on their
+ * own background thread, so a slow connection never delays a score tap.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class AppViewModel(application: Application) : AndroidViewModel(application) {
+    private val localThread: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val netThread: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1)
+
+    val controller: AppController = run {
+        val files = application.filesDir
+        AppController(
+            AppDependencies(
+                settings = JsonFileStore(File(files, "settings.json"), Settings.serializer()) { Settings() },
+                profile = JsonFileStore(File(files, "profile.json"), LocalProfile.serializer()) { LocalProfile() },
+                account = JsonFileStore(File(files, "account.json"), Account.serializer().nullable) { null },
+                round = JsonFileStore(File(files, "round.json"), RoundState.serializer()) { RoundState() },
+                local = JsonFileStore(File(files, "local-outing.json"), LocalOuting.serializer().nullable) { null },
+                shared = JsonFileStore(File(files, "shared-outing.json"), SharedOutingState.serializer().nullable) { null },
+                tokens = FileTokenStore(File(application.noBackupFilesDir, "session.json")),
+                outbox = FileOutboxStore(File(files, "score-outbox.json")),
+                clientFor = { base, tokens -> SpokaneApiClient(base, tokens) },
+            ),
+        )
+    }
+
+    val state: StateFlow<AppState> get() = controller.state
+
+    /** A quick local change (never touches the network). */
+    fun local(block: AppController.() -> Unit) {
+        viewModelScope.launch(localThread) { controller.block() }
+    }
+
+    /** A call that may use the network. */
+    fun net(block: AppController.() -> Unit) {
+        viewModelScope.launch(netThread) { controller.block() }
+    }
+
+    /** A local change that answers with a value, such as a validation message. */
+    suspend fun <T> ask(block: AppController.() -> T): T = withContext(localThread) { controller.block() }
+
+    suspend fun <T> askNet(block: AppController.() -> T): T = withContext(netThread) { controller.block() }
+}
