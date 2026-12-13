@@ -30,7 +30,6 @@ struct PlayView: View {
             VStack(alignment: .leading, spacing: 16) {
                 YardageHeader(title: "Play", subtitle: "\(model.selectedCourse.displayName) · Hole \(model.selectedHole)")
                 roundCard
-                PlayGuidanceCards()
                 yardageCard
                 VStack(alignment: .leading, spacing: 10) {
                     CompetitionModeRow()
@@ -50,6 +49,7 @@ struct PlayView: View {
                 .sheetCard()
                 VoiceCaddieBar()
                 CaddieHoleCardContent(showsHeader: false)
+                PlayGuidanceCards()
             }
             .padding(16)
         }
