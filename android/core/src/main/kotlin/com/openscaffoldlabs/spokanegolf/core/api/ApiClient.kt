@@ -31,6 +31,7 @@ sealed class ApiException(override val message: String) : Exception(message) {
 }
 
 /** A signed-in session as the phone keeps it. */
+@kotlinx.serialization.Serializable
 data class StoredSession(val token: String, val golferId: String, val tenantId: String)
 
 /** Where the session token lives. The app supplies a file-backed store; tests use [InMemoryTokenStore]. */

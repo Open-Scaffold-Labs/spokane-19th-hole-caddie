@@ -63,14 +63,25 @@ class SyncCoordinator(
         return synchronized(lock) { outbox.pendingFor(session.golferId, session.tenantId).size }
     }
 
-    /** Records a score as the signed-in golfer and tries to send. Queues nothing when sharing is off or nobody is signed in. */
-    fun queueScore(outingCode: String, hole: Int, strokes: Int, golferId: String? = null): Report {
-        if (client == null || !client.isConfigured) return Report(skipped = SkipReason.NOT_CONFIGURED)
-        val session = client.currentSession() ?: return Report(skipped = SkipReason.SIGNED_OUT)
+    /**
+     * Records a score as the signed-in golfer without touching the network. Returns false (and queues nothing) when
+     * sharing is off or nobody is signed in.
+     */
+    fun enqueue(outingCode: String, hole: Int, strokes: Int, golferId: String? = null): Boolean {
+        if (client == null || !client.isConfigured) return false
+        val session = client.currentSession() ?: return false
         synchronized(lock) {
             outbox.enqueue(outingCode, hole, strokes, golferId, session.golferId, session.tenantId, clock())
             store.save(outbox)
         }
+        return true
+    }
+
+    /** Records a score as the signed-in golfer and tries to send. Queues nothing when sharing is off or nobody is signed in. */
+    fun queueScore(outingCode: String, hole: Int, strokes: Int, golferId: String? = null): Report {
+        if (client == null || !client.isConfigured) return Report(skipped = SkipReason.NOT_CONFIGURED)
+        if (client.currentSession() == null) return Report(skipped = SkipReason.SIGNED_OUT)
+        enqueue(outingCode, hole, strokes, golferId)
         // A fresh score is worth trying straight away even when an earlier failure is still backing off.
         return flush(force = true)
     }
