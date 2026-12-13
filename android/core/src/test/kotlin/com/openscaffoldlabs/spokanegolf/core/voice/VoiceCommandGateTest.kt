@@ -17,6 +17,7 @@ class VoiceCommandGateTest {
         ParsedVoiceCommand.HoleResult(HoleDraft(hole = 3, strokes = 4)),
         ParsedVoiceCommand.SetHole(5),
         ParsedVoiceCommand.NextHole,
+        ParsedVoiceCommand.PreviousHole,
         ParsedVoiceCommand.Undo,
         ParsedVoiceCommand.Redo,
         ParsedVoiceCommand.Note("windy"),

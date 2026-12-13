@@ -108,6 +108,7 @@ object VoiceCaddieReplyBuilder {
         }
         is ParsedVoiceCommand.SetHole -> holeReply(command.hole)
         ParsedVoiceCommand.NextHole -> VoiceReply("Next hole.", ReplyHaptic.SHORT_TAP)
+        ParsedVoiceCommand.PreviousHole -> VoiceReply("Previous hole.", ReplyHaptic.SHORT_TAP)
         ParsedVoiceCommand.Undo -> VoiceReply("Undone.", ReplyHaptic.SHORT_TAP)
         ParsedVoiceCommand.Redo -> VoiceReply("Restored.", ReplyHaptic.SHORT_TAP)
         is ParsedVoiceCommand.EditLastClub -> VoiceReply("Changed to ${command.club.displayName.lowercase()}.", ReplyHaptic.SHORT_TAP)

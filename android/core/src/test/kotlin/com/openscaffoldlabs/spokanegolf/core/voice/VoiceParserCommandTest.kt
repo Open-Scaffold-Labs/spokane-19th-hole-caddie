@@ -57,6 +57,12 @@ class VoiceParserCommandTest {
         assertEquals(ParsedVoiceCommand.Unknown("hole twenty"), command("hole twenty"))
     }
 
+    @Test fun previousHole() {
+        assertEquals(ParsedVoiceCommand.PreviousHole, command("previous hole"))
+        assertEquals(ParsedVoiceCommand.PreviousHole, command("go back a hole"))
+        assertEquals("Previous hole.", VoiceCaddieReplyBuilder.loggedReply(ParsedVoiceCommand.PreviousHole).text)
+    }
+
     @Test fun notePreservesOriginalCase() {
         assertEquals(ParsedVoiceCommand.Note("pin was tucked behind the Bunker"), command("Note, pin was tucked behind the Bunker"))
     }

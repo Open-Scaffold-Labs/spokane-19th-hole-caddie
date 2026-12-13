@@ -71,6 +71,8 @@ class VoiceCaddieControllerTest {
         val c = controller(host)
         c.submit("next hole")
         assertEquals(4, host.currentHole)
+        c.submit("previous hole")
+        assertEquals(3, host.currentHole)
         c.submit("go to hole 12")
         assertEquals(12, host.currentHole)
         c.submit("what hole am I on")

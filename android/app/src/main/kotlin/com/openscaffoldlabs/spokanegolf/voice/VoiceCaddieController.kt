@@ -136,6 +136,11 @@ class VoiceCaddieController(
                 host.selectHole(next)
                 present(VoiceCaddieReplyBuilder.holeReply(next))
             }
+            ParsedVoiceCommand.PreviousHole -> {
+                val previous = maxOf(host.currentHole - 1, Scoring.HOLES.first)
+                host.selectHole(previous)
+                present(VoiceCaddieReplyBuilder.holeReply(previous))
+            }
             is ParsedVoiceCommand.Query -> answer(c)
             is ParsedVoiceCommand.SetCompetitionMode -> setCompetition(c.on)
             is ParsedVoiceCommand.Onboarding -> present(VoiceReply(ONBOARDING_NOT_HERE, ReplyHaptic.SHORT_TAP))

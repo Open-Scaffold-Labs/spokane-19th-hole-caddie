@@ -117,6 +117,9 @@ sealed interface ParsedVoiceCommand {
     data class HoleResult(val draft: HoleDraft) : ParsedVoiceCommand
     data class SetHole(val hole: Int) : ParsedVoiceCommand
     data object NextHole : ParsedVoiceCommand
+
+    /** Not in the Swift parser; added for Android hole navigation. */
+    data object PreviousHole : ParsedVoiceCommand
     data object Undo : ParsedVoiceCommand
     data object Redo : ParsedVoiceCommand
     data class EditLastClub(val club: Club) : ParsedVoiceCommand

@@ -297,6 +297,9 @@ class VoiceCaddieParser {
             if (joined == "next hole" || joined == "on to the next hole" || joined == "moving on" || joined == "next" ||
                 joined == "on to the next"
             ) return ParsedVoiceCommand.NextHole
+            if (joined == "previous hole" || joined == "last hole" || joined == "back a hole" || joined == "go back a hole" ||
+                joined == "previous" || joined == "go back one hole" || joined == "back one hole"
+            ) return ParsedVoiceCommand.PreviousHole
             if (joined.contains("competition mode")) {
                 if (joined.contains(" off") || joined.endsWith("off") || joined.contains("turn off") || joined.contains("disable")) {
                     return ParsedVoiceCommand.SetCompetitionMode(false)
