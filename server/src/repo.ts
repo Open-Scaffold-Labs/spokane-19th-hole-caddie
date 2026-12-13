@@ -168,6 +168,22 @@ export async function upsertGame(c: Conn, tenantId: string, outingId: string, g:
   );
 }
 
+/** Serializes writers of one outing's game settings until the transaction ends, so a check-then-write cannot interleave. */
+export async function lockOutingGames(c: Conn, outingId: string): Promise<void> {
+  await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1::text, 7))`, [`outing_games:${outingId}`]);
+}
+
+export async function loadGames(c: Conn, outingId: string): Promise<GameConfig[]> {
+  const { rows } = await c.query(
+    `SELECT game_kind, stake_cents, enabled, skins_carryover, nassau_auto_press FROM ${S}.outing_games WHERE outing_id = $1`,
+    [outingId],
+  );
+  return rows.map((g) => ({
+    gameKind: g.game_kind as GameKind, stakeCents: Number(g.stake_cents), enabled: g.enabled as boolean,
+    skinsCarryover: g.skins_carryover as boolean, nassauAutoPress: g.nassau_auto_press as boolean,
+  }));
+}
+
 /** Everything the outing view needs. Null when the caller cannot see this outing (RLS) or it does not exist. */
 export async function loadOutingData(c: Conn, outingId: string): Promise<OutingData | null> {
   const o = await c.query(

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<title>Spokane 19th Hole</title>
+<rect width="512" height="512" rx="96" fill="#1d4e89"/>
+<polygon points="262,96 396,150 262,204" fill="#ffffff"/>
+<rect x="250" y="96" width="12" height="276" fill="#ffffff"/>
+<ellipse cx="261" cy="374" rx="85" ry="22" fill="#f6f5f2"/>
+<ellipse cx="256" cy="370" rx="28" ry="10" fill="#146c43"/>
+<path d="M104 380 A152 50 0 0 0 408 380" fill="none" stroke="#ffffff" stroke-width="7"/>
+<path d="M64 402 A192 59 0 0 0 448 402" fill="none" stroke="#ffffff" stroke-width="7"/>
+</svg>

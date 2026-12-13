@@ -9,12 +9,13 @@ import { CLUBS, GAME_KINDS, HANDICAP_RANGES, MAX_STAKE_CENTS, STAKE_TOO_LARGE_ME
 import { generateOutingCode, normalizeOutingCode } from "./outingCode.ts";
 import { hashPassword, verifyPassword } from "./password.ts";
 import { RateLimiter } from "./rateLimit.ts";
+import { createStaticHandler } from "./static.ts";
 import * as repo from "./repo.ts";
 import { hashToken, looksLikeToken, newSessionToken } from "./tokens.ts";
 import {
   expectObject, isUuid, normalizeEmail, oneOf, optionalBool, optionalString, requireInt, requireString, strictKeys, type Body,
 } from "./validate.ts";
-import { buildOutingView, envelope, iso } from "./view.ts";
+import { buildOutingView, envelope, gamesVersion, iso } from "./view.ts";
 
 interface Session {
   sessionId: string;
@@ -34,6 +35,7 @@ export function createApp(config: Config, pool: Pool): Server {
   let dummyHash: Promise<string> | undefined;
   const getDummyHash = () => (dummyHash ??= hashPassword(randomUUID()));
 
+  const serveStatic = createStaticHandler();
   const server = createServer((req, res) => {
     handle(req, res).catch((err) => respondError(res, err));
   });
@@ -41,6 +43,10 @@ export function createApp(config: Config, pool: Pool): Server {
   server.headersTimeout = 10000;
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    // The web client (web/): the page, /join/CODE and an explicit list of its files. Never reaches the API routes.
+    const asked = serveStatic(req, res);
+    if (asked === "served") return;
+    if (asked === "method_not_allowed") throw new ApiError(405, "method_not_allowed", "That request method is not supported here.");
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname.replace(/\/+$/, "") || "/";
     const method = req.method ?? "GET";
@@ -384,14 +390,15 @@ export function createApp(config: Config, pool: Pool): Server {
     });
   }
 
-  function parseGames(raw: unknown): repo.GameInput[] {
+  function parseGames(raw: unknown): { games: repo.GameInput[]; baseVersion: string | undefined } {
     const body = expectObject(raw);
-    strictKeys(body, ["games"]);
+    strictKeys(body, ["games", "baseVersion"]);
+    const baseVersion = optionalString(body, "baseVersion", "The version", 64);
     if (!Array.isArray(body.games) || body.games.length === 0 || body.games.length > GAME_KINDS.length) {
       throw badRequest("Send a list of games, each kind at most once.");
     }
     const seen = new Set<string>();
-    return body.games.map((g) => {
+    const games = body.games.map((g) => {
       const e: Body = expectObject(g, "Each game");
       strictKeys(e, ["gameKind", "stakeCents", "enabled", "skinsCarryover", "nassauAutoPress"]);
       const gameKind = oneOf<GameKind>(e.gameKind, GAME_KINDS, "That is not a game the 19th Hole knows.");
@@ -404,13 +411,27 @@ export function createApp(config: Config, pool: Pool): Server {
       if (gameKind !== "nassau" && nassauAutoPress) throw badRequest("Auto press only applies to Nassau.");
       return { gameKind, stakeCents, enabled: optionalBool(e, "enabled", "The on/off switch") ?? true, skinsCarryover, nassauAutoPress };
     });
+    return { games, baseVersion };
   }
 
   async function putGames(s: Session, ip: string, rawCode: string, raw: unknown) {
-    const games = parseGames(raw);
+    const { games, baseVersion } = parseGames(raw);
     return withTx(pool, T, s.golferId, async (c) => {
       const found = await findMemberOuting(c, s, ip, rawCode);
       await requireOpenOuting(c, found);
+      // Writers of one outing's games take turns, so the version check and the write below cannot interleave with
+      // another save. A client that says which settings it based its edit on is refused if they have changed since.
+      await repo.lockOutingGames(c, found.id);
+      if (baseVersion !== undefined) {
+        const current = await repo.loadGames(c, found.id);
+        const currentVersion = gamesVersion(current);
+        if (currentVersion !== baseVersion) {
+          const err = conflict("Someone changed the stakes while you were editing. Nothing was saved. Choose which values to keep, then save again.", "games_changed");
+          (err as ApiError & { games?: unknown; gamesVersion?: string }).games = current;
+          (err as ApiError & { games?: unknown; gamesVersion?: string }).gamesVersion = currentVersion;
+          throw err;
+        }
+      }
       try {
         for (const g of games) await repo.upsertGame(c, T, found.id, g, s.golferId);
       } catch (err) {
@@ -502,8 +523,11 @@ function send(res: ServerResponse, status: number, json: unknown): void {
 
 function respondError(res: ServerResponse, err: unknown): void {
   if (err instanceof ApiError) {
-    const games = (err as ApiError & { games?: unknown }).games;
-    send(res, err.status, { schemaVersion: 1, error: { code: err.code, message: err.message, ...(games ? { games } : {}) } });
+    const extra = err as ApiError & { games?: unknown; gamesVersion?: string };
+    send(res, err.status, {
+      schemaVersion: 1,
+      error: { code: err.code, message: err.message, ...(extra.games ? { games: extra.games } : {}), ...(extra.gamesVersion ? { gamesVersion: extra.gamesVersion } : {}) },
+    });
     return;
   }
   // Never send a stack, SQL or driver text to the client. Log only the error code and name for the operator.

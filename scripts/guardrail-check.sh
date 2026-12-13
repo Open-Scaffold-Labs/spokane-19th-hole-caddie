@@ -15,10 +15,14 @@ BRAND_PATTERN="$(printf '%s' "$BRAND_PATTERNS_B64" | base64 -d)"
 REFERENCE_PATTERNS_B64='dGhlWyAtXW1hdGNofHRoZW1hdGNofGVhZ2xlID9leWV8d2lzcHI='
 REFERENCE_PATTERN="$(printf '%s' "$REFERENCE_PATTERNS_B64" | base64 -d)"
 
-CODE_PATHS=(Packages/SpokaneGolfCore/Sources Packages/SpokaneGolfCore/Tests Packages/SpokaneGolfCore/Package.swift App project.yml db scripts server/src server/tests server/package.json)
-CODE_INCLUDES=(--include='*.swift' --include='*.yml' --include='*.plist' --include='*.entitlements' --include='*.sql' --include='*.sh' --include='*.py' --include='*.ts' --include='*.json')
+CODE_PATHS=(Packages/SpokaneGolfCore/Sources Packages/SpokaneGolfCore/Tests Packages/SpokaneGolfCore/Package.swift App project.yml db scripts server/src server/tests server/package.json web android)
+CODE_INCLUDES=(--include='*.swift' --include='*.yml' --include='*.plist' --include='*.entitlements' --include='*.sql' --include='*.sh' --include='*.py' --include='*.ts' --include='*.json'
+  --include='*.js' --include='*.html' --include='*.css' --include='*.webmanifest' --include='*.kt' --include='*.kts' --include='*.xml' --include='*.toml')
 # This script names the patterns it looks for, so it never scans itself.
 CODE_EXCLUDES=(--exclude=guardrail-check.sh)
+# Generated folders (Gradle output and caches under android/, installed packages under web/) are dropped after grep, by
+# path, so a directory that merely shares the name (App/.../build, say) is still scanned.
+drop_generated() { grep -vE '^(\./)?(android/(.*/)?(build|\.gradle|node_modules)|web/(.*/)?node_modules)/'; }
 # App code only (no network APIs at all); scripts/ legitimately fetch public data at build time, outside the app.
 APP_PATHS=(Packages/SpokaneGolfCore/Sources App project.yml)
 
@@ -27,7 +31,7 @@ failures=0
 check_code() {
   local label="$1" pattern="$2" hits
   # Comment-only lines in SQL and shell/Python (for example "-- no SQLite blobs") document a rule; they do not break it.
-  hits="$(grep -rInE "${CODE_INCLUDES[@]}" "${CODE_EXCLUDES[@]}" -e "$pattern" "${CODE_PATHS[@]}" 2>/dev/null \
+  hits="$(grep -rInE "${CODE_INCLUDES[@]}" "${CODE_EXCLUDES[@]}" -e "$pattern" "${CODE_PATHS[@]}" 2>/dev/null | drop_generated \
     | grep -vE '\.sql:[0-9]+:[[:space:]]*--|\.(sh|py):[0-9]+:[[:space:]]*#')"
   if [ -n "$hits" ]; then
     echo "FAIL: $label"
@@ -56,7 +60,7 @@ check_app() {
 SCOPED_DIRS_REGEX='^App/Spokane19thHoleCaddie/(Voice|Location|Intents)/'
 check_scoped() {
   local label="$1" pattern="$2" extra_dir="${3:-}" hits
-  hits="$(grep -rInE "${CODE_INCLUDES[@]}" "${CODE_EXCLUDES[@]}" -e "$pattern" "${CODE_PATHS[@]}" 2>/dev/null \
+  hits="$(grep -rInE "${CODE_INCLUDES[@]}" "${CODE_EXCLUDES[@]}" -e "$pattern" "${CODE_PATHS[@]}" 2>/dev/null | drop_generated \
     | grep -vE '\.sql:[0-9]+:[[:space:]]*--|\.(sh|py):[0-9]+:[[:space:]]*#' | grep -vE "$SCOPED_DIRS_REGEX")"
   if [ -n "$extra_dir" ]; then hits="$(printf '%s\n' "$hits" | grep -vE "^App/Spokane19thHoleCaddie/${extra_dir}/" | sed '/^$/d')"; fi
   if [ -n "$hits" ]; then
@@ -79,7 +83,7 @@ check_scoped "AppIntents only in App/.../Intents"         'import[[:space:]]+App
 # App/Spokane19thHoleCaddie/Sync/. Everywhere else, including SpokaneGolfCore, they still fail. Web sockets, web views,
 # Network.framework, openURL and the other network APIs stay blocked everywhere, Sync included.
 SYNC_DIR_REGEX='^App/Spokane19thHoleCaddie/Sync/'
-sync_hits="$(grep -rInE "${CODE_INCLUDES[@]}" "${CODE_EXCLUDES[@]}" -e 'URLSession|URLRequest|FoundationNetworking' "${CODE_PATHS[@]}" 2>/dev/null \
+sync_hits="$(grep -rInE "${CODE_INCLUDES[@]}" "${CODE_EXCLUDES[@]}" -e 'URLSession|URLRequest|FoundationNetworking' "${CODE_PATHS[@]}" 2>/dev/null | drop_generated \
   | grep -vE '\.sql:[0-9]+:[[:space:]]*--|\.(sh|py):[0-9]+:[[:space:]]*#' | grep -vE "$SYNC_DIR_REGEX")"
 if [ -n "$sync_hits" ]; then
   echo "FAIL: URLSession and URLRequest only in App/.../Sync"
@@ -104,10 +108,75 @@ fi
 check_code "no SQLite"                            'import[[:space:]]+SQLite|sqlite3|\.sqlite\b|SQLite\.swift'
 check_code "no gcos_app_snapshot"                 'gcos_app_snapshot'
 check_code "no floating point cents fields"       '[A-Za-z_]*[Cc]ents[A-Za-z_]*[[:space:]]*:[[:space:]]*(Double|Float|CGFloat|Decimal)\b|(Double|Float|CGFloat|Decimal)\b[^\n]*[Cc]ents[[:space:]]*(=|:)'
+# Kotlin (val stakeCents: Double, var cents = 0.0, toDouble()) and JavaScript (parseFloat, Number(x) * 100, .toFixed money).
+check_code "no floating point cents in Kotlin and JS" '(val|var)[[:space:]]+[A-Za-z_]*[Cc]ents[A-Za-z_]*[[:space:]]*(:[[:space:]]*(Double|Float)\b|=[[:space:]]*[0-9]+\.[0-9])|[Cc]ents[A-Za-z_]*\.toDouble\(|[Dd]ollars?[A-Za-z_]*\.toDouble\(|[Cc]ents[A-Za-z_]*[[:space:]]*=[[:space:]]*parseFloat\(|\*[[:space:]]*100\b[^;]*(parseFloat|Number\()|(parseFloat|Number)\([^)]*\)[[:space:]]*\*[[:space:]]*100\b|Math\.round\([^)]*\*[[:space:]]*100\)'
+
+# Phase 1 (Dale-approved 2026-12-13): web/ (zero-install PWA) and android/ (Kotlin, Jetpack Compose).
+# The web client may call only same-origin relative paths: no absolute URL anywhere in web code, and no float money math.
+web_check() {
+  local label="$1" pattern="$2" hits
+  hits="$(grep -rInE --include='*.js' --include='*.html' --include='*.css' --include='*.webmanifest' --exclude-dir=node_modules -e "$pattern" web 2>/dev/null)"
+  if [ -n "$hits" ]; then
+    echo "FAIL: $label"
+    echo "$hits" | sed 's/^/  /'
+    failures=$((failures + 1))
+  else
+    echo "ok:   $label"
+  fi
+}
+web_check "web: no absolute http(s) or protocol-relative URLs"      'https?://|(^|[^:A-Za-z])//[A-Za-z0-9.-]+\.[a-z]{2,}[/"'"'"'[:space:]]|wss?://'
+web_check "web: network calls only to same-origin relative paths"   '(fetch|importScripts|EventSource|WebSocket|XMLHttpRequest[^;]*open)[[:space:]]*\([[:space:]]*["'"'"'`]?(https?:|wss?:|//)|new[[:space:]]+(WebSocket|EventSource)\('"'"'|navigator\.sendBeacon'
+web_check "web: no parseFloat, Number()*100 or toFixed money math"           'parseFloat|(Number|parseInt)\([^)]*\)[[:space:]]*\*[[:space:]]*100\b|toFixed\('
+android_check() {
+  local label="$1" pattern="$2" hits
+  hits="$(grep -rInE --include='*.kt' --include='*.kts' --include='*.xml' --include='*.toml' --include='*.java' --include='*.properties' --exclude-dir=build --exclude-dir=.gradle --exclude-dir=node_modules -e "$pattern" android 2>/dev/null \
+    | grep -vE '\.(kts?|java):[0-9]+:[[:space:]]*(//|\*|/\*)')"
+  if [ -n "$hits" ]; then
+    echo "FAIL: $label"
+    echo "$hits" | sed 's/^/  /'
+    failures=$((failures + 1))
+  else
+    echo "ok:   $label"
+  fi
+}
+android_check "android: no WebView"                                  'WebView|android\.webkit|CustomTabs|androidx\.browser|loadUrl\('
+android_check "android: no Play billing or in-app purchase"          'com\.android\.billingclient|BillingClient|play-services-wallet|in-app-billing|com\.android\.vending\.BILLING|InAppPurchase'
+android_check "android: no Firebase, Crashlytics, analytics or Play services SDKs" 'com\.google\.firebase|firebase-|crashlytics|com\.google\.android\.gms|play-services|google-services|com\.google\.android\.play|mixpanel|amplitude|segment\.analytics|appcenter|sentry|bugsnag|datadog|com\.facebook\.|appsflyer|adjust\.sdk|FirebaseAnalytics'
+android_check "android: no SQLite or Room"                           'androidx\.room|androidx\.sqlite|SQLiteOpenHelper|SQLiteDatabase|android\.database\.sqlite|sqlite3|\.sqlite\b|room-runtime|room-compiler|sqldelight'
+
+# Android network APIs (S3-6). Raw network code may live only in android/core/src/main/kotlin/**/core/api/. Tests under
+# android/core/src/test may use local fakes (com.sun.net.httpserver). To scope another family of APIs (speech, camera) the
+# same way, add one more android_scoped call with its own pattern and allowed-path regex.
+android_scoped() {
+  local label="$1" pattern="$2" allowed="$3" hits
+  hits="$(grep -rInE --include='*.kt' --include='*.kts' --include='*.java' --exclude-dir=build --exclude-dir=.gradle --exclude-dir=node_modules -e "$pattern" android 2>/dev/null \
+    | grep -vE '\.(kts?|java):[0-9]+:[[:space:]]*(//|\*|/\*)' | grep -vE "$allowed")"
+  if [ -n "$hits" ]; then
+    echo "FAIL: $label"
+    echo "$hits" | sed 's/^/  /'
+    failures=$((failures + 1))
+  else
+    echo "ok:   $label"
+  fi
+}
+ANDROID_NET_PATTERN='HttpURLConnection|HttpsURLConnection|java\.net\.(URL|URLConnection|Socket|ServerSocket|DatagramSocket|http)\b|(^|[^A-Za-z_.])URL\(|\.toURL\(|(^|[^A-Za-z_])(Server|Datagram|SSL)?Socket(Factory)?\(|javax\.net\.|okhttp|OkHttp|android\.net\.http|java\.net\.http|HttpClient|retrofit|ktor|io\.ktor'
+ANDROID_NET_ALLOWED='^android/core/src/main/kotlin/[^:]*/core/api/[^:/]*\.kt:|^android/core/src/test/'
+android_scoped "android: network APIs only in core/src/main/.../core/api (tests may use local fakes)" "$ANDROID_NET_PATTERN" "$ANDROID_NET_ALLOWED"
+
+# S3-E: no HTTP or network client library may be declared in the Android version catalog or any Gradle build file
+# (okhttp, ktor, retrofit, volley, apache http, fuel and the like). The app's only network code is the JDK client in core/api.
+toml_hits="$(grep -rIniE --include='*.toml' --include='*.gradle' --include='*.gradle.kts' --exclude-dir=build --exclude-dir=.gradle -e 'okhttp|ktor|retrofit|volley|httpclient|http-client|fuel|apollo|grpc' android 2>/dev/null)"
+if [ -n "$toml_hits" ]; then
+  echo "FAIL: android: no network client library declared in gradle files or libs.versions.toml"
+  echo "$toml_hits" | sed 's/^/  /'
+  failures=$((failures + 1))
+else
+  echo "ok:   android: no network client library declared in gradle files or libs.versions.toml"
+fi
 
 # Brand names are checked everywhere in the repo (code, docs, data, CI), not only in code paths.
-brand_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude-dir=node_modules --exclude-dir=dist --exclude=guardrail-check.sh -e "$BRAND_PATTERN" . 2>/dev/null)"
-reference_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=migrations --exclude=guardrail-check.sh -e "$REFERENCE_PATTERN" . 2>/dev/null)"
+brand_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude-dir=node_modules --exclude-dir=dist --exclude=guardrail-check.sh -e "$BRAND_PATTERN" . 2>/dev/null | drop_generated)"
+reference_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=migrations --exclude=guardrail-check.sh -e "$REFERENCE_PATTERN" . 2>/dev/null | drop_generated)"
 brand_hits="$(printf '%s\n%s' "$brand_hits" "$reference_hits" | sed '/^$/d')"
 if [ -n "$brand_hits" ]; then
   echo "FAIL: no third-party golf brand names"

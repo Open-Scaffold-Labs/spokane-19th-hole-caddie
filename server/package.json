@@ -10,7 +10,7 @@
   "scripts": {
     "start": "node src/index.ts",
     "build": "tsc --noEmit",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p ../web",
     "test": "node --test --test-concurrency=1 \"tests/**/*.test.ts\""
   },
   "dependencies": {

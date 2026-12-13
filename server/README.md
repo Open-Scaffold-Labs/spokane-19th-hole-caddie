@@ -36,6 +36,25 @@ a member of `spokane_golf_app`. Every authenticated database call runs as
 `BEGIN; SET LOCAL ROLE spokane_golf_app; select set_config('app.tenant_id', ..., true), set_config('app.golfer_id', ..., true); ...; COMMIT`,
 so Postgres decides who sees what, not the Node code.
 
+## The web client (Phase 1)
+
+The same process also serves the zero-install mobile web client in `../web/` (see `web/README.md`), so a golfer can scan a
+QR code or open a shared link such as `/join/K7M2PQ` on any phone and be in the outing. Run the server as above, then open
+`http://127.0.0.1:8787/` on the same machine or phone (behind TLS for anything beyond local testing).
+
+- Served: `GET` and `HEAD` for `/`, `/join/<1 to 16 letters, digits or dashes>` (the page checks the code itself) and an
+  explicit list of files in `src/static.ts` (`STATIC_FILES`). There is no directory serving: files are read into memory at
+  startup, the raw request path must match the list exactly, and `/%2e%2e/`, `/join/../x` and similar are plain 404s. Other
+  methods on those paths get the usual JSON 405. Restart the server after editing `web/`.
+- Headers on every page and file: `Content-Security-Policy` (`default-src 'self'`, no inline script, `img-src 'self' data:`,
+  `connect-src 'self'`, `frame-ancestors 'none'`, `base-uri 'none'`), `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`. The HTML, scripts, styles, manifest and `sw.js` are `no-cache` with an `ETag` (a repeat
+  visit is a 304); icons cache for a day and the self-hosted font for a year.
+- API routes are unchanged, and unknown `/api/*` paths still return the JSON 404. The service worker never caches `/api/`.
+- Tests: `tests/web.static.test.ts` (static routes, headers, traversal), `tests/web.lib.test.ts` and `tests/web.qr.test.ts`
+  (client helpers and the QR encoder against `tests/fixtures/qr-vectors.json`), and `tests/web.flow.test.ts` (the exact
+  API sequence the page performs for two golfers, on live Postgres).
+
 ## Endpoints
 
 JSON, camelCase. Success bodies are `{ "schemaVersion": 1, "data": ... }` (outing responses also carry `"outingCode"`).
@@ -56,7 +75,7 @@ Writes need `Content-Type: application/json`, are capped at 64 KiB, and reject u
 | `POST /api/v1/outings/:code/join` | Self-join an open outing by code (max 8 players) |
 | `GET /api/v1/outings/:code` | Course, players, hole scores, games, gross leaderboard and settle-the-tab (players only; anyone else gets the same 404 as a missing code) |
 | `PUT /api/v1/outings/:code/scores` | `{ hole 1..18, strokes 1..20, golferId? }`; `golferId` other than your own is allowed for the creator only |
-| `PUT /api/v1/outings/:code/games` | `{ games: [{ gameKind, stakeCents 0..100000, enabled?, skinsCarryover?, nassauAutoPress? }] }` |
+| `PUT /api/v1/outings/:code/games` | `{ games: [{ gameKind, stakeCents 0..100000, enabled?, skinsCarryover?, nassauAutoPress? }], baseVersion? }`. The outing view carries `gamesVersion`, a fingerprint of the game settings. Send it back as `baseVersion` to say which settings the edit was based on; if someone saved different settings since, nothing is saved and the answer is 409 `games_changed` with the current `games` and `gamesVersion`. Saves to one outing's games take turns (a transaction advisory lock), so two saves based on the same version cannot both win. `baseVersion` is optional; without it the save overwrites as before. No schema change |
 | `POST /api/v1/outings/:code/finalize` | Creator only. Body optional: `{ voidGames?: [gameKind] }`. Refused with 409 `unresolved_games` (listing each game and why) while any enabled game is `inProgress` or `needsSetup`, unless that kind is listed in `voidGames`; a voided game is stored as voided with zero money (`outing_settlement_lines.voided`). Only unfinished games can be voided (400 otherwise). Then one database function (`finalize_outing`, migration 0004) stores the snapshot and its lines and freezes the outing in a single locked transaction; the app role has no direct write access to snapshots, lines or outing status. Not in the original endpoint list; it is the only way the immutable-after-final rule and the snapshot tables get used |
 
 ### Outing codes are not an existence oracle
