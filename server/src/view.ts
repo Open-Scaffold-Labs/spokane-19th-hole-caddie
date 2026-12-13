@@ -1,0 +1,102 @@
+import { SCORING_BASIS, SCORING_BASIS_LABEL, type GameKind } from "./games.ts";
+import { grossLeaderboard } from "./leaderboard.ts";
+import { combineNet, settleOuting, tabTransfers, type GameConfig, type GameSettlement, type Pars, type Scores } from "./settlement.ts";
+
+// The JSON an outing is served as. Pure: rows in, JSON out, so tests and the Swift fixture check the exact bytes.
+// Optional fields are omitted when empty (never null) so Swift's synthesized Codable round-trips them exactly.
+
+export interface OutingData {
+  outing: {
+    code: string;
+    courseSlug: string;
+    courseName: string;
+    status: "open" | "final";
+    createdByGolferId: string;
+    createdAt: Date;
+    finalizedAt: Date | null;
+  };
+  /** In join order. */
+  players: { golferId: string; name: string; joinedAt: Date }[];
+  scores: { golferId: string; hole: number; strokes: number; enteredByGolferId: string; enteredAt: Date }[];
+  games: GameConfig[];
+  pars: Pars;
+  /** The stored settlement of a finalized outing. */
+  snapshot: { computedAt: Date; lines: { golferId: string; gameKind: GameKind; netCents: number }[] } | null;
+}
+
+export const SCHEMA_VERSION = 1;
+
+/** ISO-8601 with whole seconds (Swift's .iso8601 decoder does not read fractions). */
+export function iso(d: Date): string {
+  return d.toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+function scoreMap(data: OutingData): Scores {
+  const scores: Scores = {};
+  for (const s of data.scores) (scores[s.golferId] ??= {})[s.hole] = s.strokes;
+  return scores;
+}
+
+function netList(ids: string[], net: Record<string, number>) {
+  return ids.map((golferId) => ({ golferId, netCents: net[golferId] ?? 0 }));
+}
+
+export function settlementFor(data: OutingData): GameSettlement[] {
+  return settleOuting(data.players.map((p) => p.golferId), data.games, scoreMap(data), data.pars);
+}
+
+export function buildOutingView(data: OutingData) {
+  const ids = data.players.map((p) => p.golferId);
+  const scores = scoreMap(data);
+  const live = settlementFor(data);
+  // A finalized outing is settled from its stored snapshot, not recomputed.
+  const settlements: GameSettlement[] = data.snapshot
+    ? live.map((g) => {
+        const stored = Object.fromEntries(ids.map((id) => [id, 0]));
+        for (const line of data.snapshot!.lines) if (line.gameKind === g.gameKind) stored[line.golferId] = line.netCents;
+        return { ...g, net: stored };
+      })
+    : live;
+  const combined = combineNet(ids, settlements);
+  const order = new Map(ids.map((id, i) => [id, i]));
+  return {
+    outing: {
+      code: data.outing.code,
+      courseSlug: data.outing.courseSlug,
+      courseName: data.outing.courseName,
+      status: data.outing.status,
+      scoringBasis: SCORING_BASIS,
+      scoringBasisLabel: SCORING_BASIS_LABEL,
+      createdByGolferId: data.outing.createdByGolferId,
+      createdAt: iso(data.outing.createdAt),
+      ...(data.outing.finalizedAt ? { finalizedAt: iso(data.outing.finalizedAt) } : {}),
+    },
+    players: data.players.map((p) => ({ golferId: p.golferId, name: p.name, joinedAt: iso(p.joinedAt) })),
+    scores: [...data.scores]
+      .sort((a, b) => (order.get(a.golferId) ?? 0) - (order.get(b.golferId) ?? 0) || a.hole - b.hole)
+      .map((s) => ({ golferId: s.golferId, hole: s.hole, strokes: s.strokes, enteredByGolferId: s.enteredByGolferId, enteredAt: iso(s.enteredAt) })),
+    games: data.games.map((g) => ({
+      gameKind: g.gameKind, stakeCents: g.stakeCents, enabled: g.enabled, skinsCarryover: g.skinsCarryover, nassauAutoPress: g.nassauAutoPress,
+    })),
+    leaderboard: grossLeaderboard(data.players, scores, data.pars).map((r) => ({
+      rank: r.rank, golferId: r.golferId, name: r.name, thru: r.thru, grossStrokes: r.grossStrokes, toPar: r.toPar, isTied: r.isTied,
+    })),
+    settlement: {
+      scoringBasis: SCORING_BASIS,
+      scoringBasisLabel: SCORING_BASIS_LABEL,
+      fromSnapshot: data.snapshot !== null,
+      games: settlements.map((g) => ({
+        gameKind: g.gameKind, stakeCents: g.stakeCents, status: g.status, ...(g.message ? { message: g.message } : {}), netCents: netList(ids, g.net),
+      })),
+      netCents: netList(ids, combined),
+      transfers: tabTransfers(combined).map((t) => ({ from: t.from, to: t.to, cents: t.cents })),
+    },
+  };
+}
+
+export type OutingView = ReturnType<typeof buildOutingView>;
+
+/** Every successful response is wrapped like this; outing responses also carry the code. */
+export function envelope<T>(data: T, outingCode?: string) {
+  return { schemaVersion: SCHEMA_VERSION, ...(outingCode ? { outingCode } : {}), data };
+}

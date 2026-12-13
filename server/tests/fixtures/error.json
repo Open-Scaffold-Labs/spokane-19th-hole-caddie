@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "error": {
+    "code": "not_found",
+    "message": "There is no outing with that code that you have joined."
+  }
+}
