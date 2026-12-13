@@ -21,4 +21,10 @@ object VoiceCommandGate {
         }
         return GateDecision.Allowed
     }
+
+    /**
+     * Whether an earlier reply may be shown or spoken again right now. A reply that carried club or plays-like advice
+     * is never replayed while Competition Mode is on, even if it was given before the mode was turned on.
+     */
+    fun mayReplay(reply: VoiceReply, competitionMode: Boolean): Boolean = !(competitionMode && reply.containsAdvice)
 }

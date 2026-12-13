@@ -51,4 +51,36 @@ class VoiceCommandGateTest {
             assertEquals(text, GateDecision.Allowed, VoiceCommandGate.decide(parser.parse(text, ctx).command, true))
         }
     }
+
+    @Test fun repliesWithClubOrPlaysLikeAdviceAreMarkedAndNeverReplayedInCompetitionMode() {
+        val club = VoiceCaddieReplyBuilder.clubReply(Club.IRON7, competitionMode = false)
+        val withClub = VoiceCaddieReplyBuilder.distanceReply(
+            DistanceReading(com.openscaffoldlabs.spokanegolf.core.GreenDistances(142, 150, 158, com.openscaffoldlabs.spokanegolf.core.GreenDistances.Source.GPS), suggestedClub = Club.IRON7),
+            competitionMode = false,
+        )
+        val plays = VoiceCaddieReplyBuilder.distanceReply(
+            DistanceReading(com.openscaffoldlabs.spokanegolf.core.GreenDistances(142, 150, 158, com.openscaffoldlabs.spokanegolf.core.GreenDistances.Source.GPS), elevationDeltaFeet = 20.0),
+            competitionMode = false,
+        )
+        for (reply in listOf(club, withClub, plays)) {
+            assertEquals(reply.text, true, reply.containsAdvice)
+            assertEquals(reply.text, false, VoiceCommandGate.mayReplay(reply, competitionMode = true))
+            assertEquals(reply.text, true, VoiceCommandGate.mayReplay(reply, competitionMode = false))
+        }
+    }
+
+    @Test fun flatRepliesAreNotAdviceAndCanAlwaysBeReplayed() {
+        val flat = VoiceCaddieReplyBuilder.distanceReply(
+            DistanceReading(com.openscaffoldlabs.spokanegolf.core.GreenDistances(142, 150, 158, com.openscaffoldlabs.spokanegolf.core.GreenDistances.Source.GPS), suggestedClub = Club.IRON7),
+            competitionMode = true,
+        )
+        val edge = VoiceCaddieReplyBuilder.distanceReply(
+            DistanceReading(com.openscaffoldlabs.spokanegolf.core.GreenDistances(142, 150, 158, com.openscaffoldlabs.spokanegolf.core.GreenDistances.Source.GPS), suggestedClub = Club.IRON7),
+            competitionMode = false, edge = DistanceEdge.BACK,
+        )
+        for (reply in listOf(flat, edge, VoiceCaddieReplyBuilder.holeReply(4), VoiceCaddieReplyBuilder.clubReply(null, competitionMode = true))) {
+            assertEquals(reply.text, false, reply.containsAdvice)
+            assertEquals(reply.text, true, VoiceCommandGate.mayReplay(reply, competitionMode = true))
+        }
+    }
 }

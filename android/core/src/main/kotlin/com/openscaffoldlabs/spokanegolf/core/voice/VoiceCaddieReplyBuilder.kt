@@ -6,7 +6,11 @@ import com.openscaffoldlabs.spokanegolf.core.GreenDistances
 /** What the phone should do with a reply when no earbuds are connected. */
 enum class ReplyHaptic { NONE, SHORT_TAP, LONG_TAP }
 
-data class VoiceReply(val text: String, val haptic: ReplyHaptic = ReplyHaptic.SHORT_TAP) {
+/**
+ * One reply. [containsAdvice] is true when the text carries club or plays-like advice; such a reply must never be shown
+ * or spoken again while Competition Mode is on (see [VoiceCommandGate.mayReplay]).
+ */
+data class VoiceReply(val text: String, val haptic: ReplyHaptic = ReplyHaptic.SHORT_TAP, val containsAdvice: Boolean = false) {
     /** Short version for earbuds: at most [MAX_SPOKEN_WORDS] words. */
     val spoken: String = truncateToWords(text, MAX_SPOKEN_WORDS)
 
@@ -66,21 +70,28 @@ object VoiceCaddieReplyBuilder {
         val flat = "Front ${d.front}, center ${d.center}, back ${d.back}."
         if (competitionMode) return VoiceReply(flat, ReplyHaptic.LONG_TAP)
         var text = "${d.center} to the center"
+        var advice = false
         val delta = reading.elevationDeltaFeet
         if (delta != null && kotlin.math.abs(delta) >= 3) {
             val plays = PlaysLikeCalculator(competitionMode = false).playsLikeYards(d.center, delta)
-            if (plays != d.center) text += ", plays $plays ${if (delta > 0) "uphill" else "downhill"}"
+            if (plays != d.center) {
+                text += ", plays $plays ${if (delta > 0) "uphill" else "downhill"}"
+                advice = true
+            }
         }
         text += ". $flat"
-        reading.suggestedClub?.let { text += " Smooth ${it.displayName.lowercase()}." }
-        return VoiceReply(text, ReplyHaptic.LONG_TAP)
+        reading.suggestedClub?.let {
+            text += " Smooth ${it.displayName.lowercase()}."
+            advice = true
+        }
+        return VoiceReply(text, ReplyHaptic.LONG_TAP, containsAdvice = advice)
     }
 
     /** "What club?" in either mode. */
     fun clubReply(club: Club?, competitionMode: Boolean): VoiceReply {
         if (competitionMode) return VoiceReply(COMPETITION_CLUB_REFUSAL, ReplyHaptic.SHORT_TAP)
         if (club == null) return VoiceReply("I need a few more logged shots before I suggest a club.", ReplyHaptic.SHORT_TAP)
-        return VoiceReply("Smooth ${club.displayName.lowercase()}.", ReplyHaptic.SHORT_TAP)
+        return VoiceReply("Smooth ${club.displayName.lowercase()}.", ReplyHaptic.SHORT_TAP, containsAdvice = true)
     }
 
     fun holeReply(hole: Int): VoiceReply = VoiceReply("You're on hole $hole.", ReplyHaptic.SHORT_TAP)
