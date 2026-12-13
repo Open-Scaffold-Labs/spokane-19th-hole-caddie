@@ -30,6 +30,8 @@
 	<array>
 		<string>location</string>
 	</array>
+	<key>SpokaneAPIBaseURL</key>
+	<string></string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>

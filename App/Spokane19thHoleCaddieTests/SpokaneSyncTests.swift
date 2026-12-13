@@ -1,0 +1,301 @@
+import XCTest
+import SpokaneGolfCore
+@testable import Spokane19thHoleCaddie
+
+/// Phase 0 sync: configuration, the API client and the offline-first coordinator, against a scripted server. No network.
+/// scripts/sync-compile-check.sh also builds and runs this file on Linux against the real Sync sources.
+final class SpokaneSyncTests: XCTestCase {
+    // MARK: Scripted server
+
+    /// Replies in order, one per request, and records every request it saw.
+    final class ScriptedTransport: SpokaneHTTPTransport, @unchecked Sendable {
+        enum Step {
+            case reply(status: Int, body: String)
+            case fail
+        }
+
+        private let lock = NSLock()
+        private var steps: [Step]
+        private(set) var requests: [SpokaneHTTPRequest] = []
+
+        init(_ steps: [Step]) { self.steps = steps }
+
+        func send(_ request: SpokaneHTTPRequest) async throws -> SpokaneHTTPResponse {
+            let step: Step = lock.withLock {
+                requests.append(request)
+                return steps.isEmpty ? .reply(status: 500, body: "{}") : steps.removeFirst()
+            }
+            switch step {
+            case .fail: throw SpokaneTransportFailure.unreachable
+            case let .reply(status, body): return SpokaneHTTPResponse(status: status, body: Data(body.utf8))
+            }
+        }
+    }
+
+    private let config = SpokaneAPIConfiguration(baseURLString: "https://api.example.org/")!
+    private let token = String(repeating: "T", count: 43)
+
+    private func envelope(_ data: String, code: String? = "K7M2PQ") -> String {
+        #"{"schemaVersion":1,\#(code.map { #""outingCode":"\#($0)","# } ?? "")"data":\#(data)}"#
+    }
+
+    private func error(_ code: String, _ message: String) -> String {
+        #"{"schemaVersion":1,"error":{"code":"\#(code)","message":"\#(message)"}}"#
+    }
+
+    private func makeClient(_ steps: [ScriptedTransport.Step], signedIn: Bool = true) -> (SpokaneAPIClient, ScriptedTransport, InMemoryTokenStore) {
+        let transport = ScriptedTransport(steps)
+        let tokens = InMemoryTokenStore(token: signedIn ? token : nil)
+        return (SpokaneAPIClient(configuration: config, tokens: tokens, transport: transport), transport, tokens)
+    }
+
+    /// The outing JSON a score write returns (the shared fixture has the full shape; the client only needs it to decode).
+    private var outingBody: String {
+        envelope(#"{"outing":{"code":"K7M2PQ","courseSlug":"downriver","courseName":"Downriver","status":"open","scoringBasis":"gross-stroke-index-pending","scoringBasisLabel":"Gross (stroke index pending)","createdByGolferId":"g1","createdAt":"2026-12-13T18:00:00Z"},"players":[],"scores":[],"games":[],"leaderboard":[],"settlement":{"scoringBasis":"gross-stroke-index-pending","scoringBasisLabel":"Gross (stroke index pending)","fromSnapshot":false,"games":[],"netCents":[],"transfers":[]}}"#)
+    }
+
+    // MARK: Configuration
+
+    func testNoBaseURLMeansNotConfigured() {
+        XCTAssertNil(SpokaneAPIConfiguration(baseURLString: nil))
+        XCTAssertNil(SpokaneAPIConfiguration(baseURLString: ""))
+        XCTAssertNil(SpokaneAPIConfiguration(baseURLString: "   "))
+    }
+
+    func testOnlySafeBaseURLsAreAccepted() {
+        XCTAssertEqual(SpokaneAPIConfiguration(baseURLString: "https://api.example.org/")?.baseURL.absoluteString, "https://api.example.org")
+        XCTAssertEqual(SpokaneAPIConfiguration(baseURLString: "https://api.example.org/v1//")?.baseURL.absoluteString, "https://api.example.org/v1")
+        XCTAssertEqual(SpokaneAPIConfiguration(baseURLString: "http://localhost:8787")?.baseURL.absoluteString, "http://localhost:8787")
+        for bad in ["http://api.example.org", "ftp://api.example.org", "api.example.org", "https://user:pw@api.example.org", "https://api.example.org?x=1", "https://api.example.org#f", "https://"] {
+            XCTAssertNil(SpokaneAPIConfiguration(baseURLString: bad), bad)
+        }
+    }
+
+    func testShippedInfoPlistIsLocalOnly() {
+        // Only meaningful inside the app's test bundle; the Linux harness has no Info.plist and skips it.
+        guard Bundle.main.object(forInfoDictionaryKey: "CFBundleIdentifier") != nil else { return }
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: SpokaneAPIConfiguration.infoPlistKey) as? String, "")
+        XCTAssertNil(SpokaneAPIConfiguration.fromBundle())
+    }
+
+    // MARK: Client
+
+    func testRegisterStoresTheTokenAndSendsJSON() async throws {
+        let (client, transport, tokens) = makeClient([.reply(status: 201, body: envelope(#"{"token":"\#(token)","expiresAt":"2027-01-12T18:00:00Z","golferId":"g1"}"#, code: nil))], signedIn: false)
+        let session = try await client.register(SyncRegisterRequest(email: "a@example.org", password: "long enough password", name: "Dale"))
+        XCTAssertEqual(session.golferId, "g1")
+        XCTAssertEqual(tokens.token(), token)
+        XCTAssertTrue(client.isSignedIn)
+        let request = try XCTUnwrap(transport.requests.first)
+        XCTAssertEqual(request.url.absoluteString, "https://api.example.org/api/v1/auth/register")
+        XCTAssertEqual(request.method, "POST")
+        XCTAssertEqual(request.headers["Content-Type"], "application/json")
+        XCTAssertNil(request.headers["Authorization"], "registering sends no token")
+        let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.body)) as? NSDictionary)
+        XCTAssertEqual(sent["name"] as? String, "Dale")
+    }
+
+    func testAuthorizedCallsSendTheBearerToken() async throws {
+        let (client, transport, _) = makeClient([.reply(status: 200, body: outingBody)])
+        let view = try await client.putScore(code: XCTUnwrap(OutingCode("k7m-2pq")), SyncScoreRequest(hole: 4, strokes: 5))
+        XCTAssertEqual(view.outing.code, "K7M2PQ")
+        let request = try XCTUnwrap(transport.requests.first)
+        XCTAssertEqual(request.url.absoluteString, "https://api.example.org/api/v1/outings/K7M2PQ/scores")
+        XCTAssertEqual(request.method, "PUT")
+        XCTAssertEqual(request.headers["Authorization"], "Bearer \(token)")
+    }
+
+    func testSignedOutCallsFailBeforeAnyRequest() async throws {
+        let (client, transport, _) = makeClient([], signedIn: false)
+        do {
+            _ = try await client.profile()
+            XCTFail("expected notSignedIn")
+        } catch {
+            XCTAssertEqual(error as? SpokaneAPIError, .notSignedIn)
+        }
+        XCTAssertTrue(transport.requests.isEmpty)
+    }
+
+    func testServerErrorsCarryTheServersPlainMessage() async throws {
+        let (client, _, _) = makeClient([.reply(status: 409, body: error("outing_final", "This outing is finished, so it can no longer change."))])
+        do {
+            _ = try await client.putScore(code: XCTUnwrap(OutingCode("K7M2PQ")), SyncScoreRequest(hole: 1, strokes: 4))
+            XCTFail("expected a server error")
+        } catch let failure as SpokaneAPIError {
+            XCTAssertEqual(failure, .server(status: 409, code: "outing_final", message: "This outing is finished, so it can no longer change."))
+            XCTAssertTrue(failure.isPermanentRejection)
+        }
+    }
+
+    func testARejectedTokenIsForgotten() async throws {
+        let (client, _, tokens) = makeClient([.reply(status: 401, body: error("unauthorized", "Please sign in again."))])
+        do {
+            _ = try await client.me()
+            XCTFail("expected 401")
+        } catch let failure as SpokaneAPIError {
+            XCTAssertFalse(failure.isPermanentRejection, "a 401 means sign in again, not give up on the score")
+        }
+        XCTAssertNil(tokens.token())
+    }
+
+    func testAWrongPasswordDoesNotTouchAStoredToken() async throws {
+        let (client, _, tokens) = makeClient([.reply(status: 401, body: error("unauthorized", "That email or password is incorrect."))])
+        tokens.save("kept")
+        do {
+            _ = try await client.login(SyncLoginRequest(email: "a@example.org", password: "nope"))
+            XCTFail("expected 401")
+        } catch {}
+        XCTAssertEqual(tokens.token(), "kept")
+    }
+
+    func testUnreachableServerReadsAsOffline() async throws {
+        let (client, _, _) = makeClient([.fail])
+        do {
+            _ = try await client.me()
+            XCTFail("expected offline")
+        } catch {
+            XCTAssertEqual(error as? SpokaneAPIError, .offline)
+            XCTAssertFalse((error as? SpokaneAPIError)?.isPermanentRejection ?? true)
+        }
+    }
+
+    func testAnUnknownSchemaVersionIsRefused() async throws {
+        let (client, _, _) = makeClient([.reply(status: 200, body: #"{"schemaVersion":2,"data":{"signedOut":true}}"#)])
+        do {
+            _ = try await client.me()
+            XCTFail("expected a schema error")
+        } catch {
+            XCTAssertNotNil(error as? SpokaneAPIError)
+        }
+    }
+
+    func testLogoutForgetsTheTokenEvenWhenOffline() async throws {
+        let (client, transport, tokens) = makeClient([.fail])
+        await client.logout()
+        XCTAssertNil(tokens.token())
+        XCTAssertEqual(transport.requests.count, 1)
+    }
+
+    // MARK: Coordinator
+
+    private func makeCoordinator(_ steps: [ScriptedTransport.Step], signedIn: Bool = true) -> (SpokaneSyncCoordinator, ScriptedTransport, InMemoryOutboxStore) {
+        let (client, transport, _) = makeClient(steps, signedIn: signedIn)
+        let store = InMemoryOutboxStore()
+        return (SpokaneSyncCoordinator(client: client, store: store), transport, store)
+    }
+
+    func testUnconfiguredCoordinatorDoesNothingAndQueuesNothing() async throws {
+        let store = InMemoryOutboxStore()
+        let coordinator = SpokaneSyncCoordinator(client: nil, store: store)
+        let report = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 1, strokes: 4)
+        XCTAssertEqual(report.skipped, .notConfigured)
+        XCTAssertEqual(report.sent, 0)
+        let pending = await coordinator.pendingCount
+        XCTAssertEqual(pending, 0)
+        XCTAssertTrue(store.load().isEmpty)
+        let flushed = await coordinator.flush()
+        XCTAssertEqual(flushed.skipped, .notConfigured)
+    }
+
+    func testSignedOutCoordinatorSendsNothingAndQueuesNothing() async throws {
+        let (coordinator, transport, store) = makeCoordinator([], signedIn: false)
+        let report = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 1, strokes: 4)
+        XCTAssertEqual(report.skipped, .signedOut)
+        XCTAssertTrue(transport.requests.isEmpty)
+        XCTAssertTrue(store.load().isEmpty)
+    }
+
+    func testAScoreIsSentRightAwayWhenOnline() async throws {
+        let (coordinator, transport, store) = makeCoordinator([.reply(status: 200, body: outingBody)])
+        let report = try await coordinator.queueScore(outingCode: "k7m-2pq", hole: 7, strokes: 5)
+        XCTAssertEqual(report.sent, 1)
+        XCTAssertEqual(report.remaining, 0)
+        XCTAssertNil(report.skipped)
+        XCTAssertEqual(transport.requests.count, 1)
+        XCTAssertTrue(store.load().isEmpty)
+    }
+
+    func testOfflineScoresWaitInOrderThenGoUpWhenBackOnline() async throws {
+        let (coordinator, transport, store) = makeCoordinator([
+            .fail,
+            .reply(status: 200, body: outingBody), .reply(status: 200, body: outingBody),
+        ])
+        let first = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 1, strokes: 4)
+        XCTAssertEqual(first.skipped, .offline)
+        XCTAssertEqual(first.remaining, 1)
+        XCTAssertEqual(store.load().count, 1, "the queue is saved to disk before any send")
+        // Hole 1 was in flight and failed; hole 2 arrives; both are still queued, hole 1 first.
+        let second = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 2, strokes: 6)
+        XCTAssertEqual(second.sent, 2)
+        XCTAssertEqual(second.remaining, 0)
+        let bodies = try transport.requests.dropFirst().map { try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap($0.body)) as? NSDictionary) }
+        XCTAssertEqual(bodies.map { $0["hole"] as? Int }, [1, 2])
+        XCTAssertTrue(store.load().isEmpty)
+    }
+
+    func testACorrectionWhileOfflineReplacesTheWaitingScore() async throws {
+        let (coordinator, transport, _) = makeCoordinator([.fail, .fail, .reply(status: 200, body: outingBody)])
+        _ = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 3, strokes: 7)
+        _ = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 3, strokes: 5)
+        let pendingBefore = await coordinator.pendingCount
+        XCTAssertEqual(pendingBefore, 1)
+        let report = await coordinator.flush()
+        XCTAssertEqual(report.sent, 1)
+        let last = try XCTUnwrap(transport.requests.last?.body)
+        XCTAssertEqual((try JSONSerialization.jsonObject(with: last) as? NSDictionary)?["strokes"] as? Int, 5)
+    }
+
+    func testAPermanentRefusalIsDroppedSoItCannotJamTheQueue() async throws {
+        let (coordinator, _, store) = makeCoordinator([
+            .fail,
+            .reply(status: 409, body: error("outing_final", "This outing is finished, so it can no longer change.")),
+            .reply(status: 200, body: outingBody),
+        ])
+        _ = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 1, strokes: 4)
+        let report = try await coordinator.queueScore(outingCode: "ABC234", hole: 2, strokes: 5)
+        XCTAssertEqual(report.dropped.count, 1)
+        XCTAssertEqual(report.dropped.first?.message, "This outing is finished, so it can no longer change.")
+        XCTAssertEqual(report.sent, 1, "the next score still goes")
+        XCTAssertTrue(store.load().isEmpty)
+    }
+
+    func testAnExpiredSessionKeepsTheScoresAndStops() async throws {
+        let (coordinator, _, store) = makeCoordinator([.reply(status: 401, body: error("unauthorized", "Please sign in again."))])
+        let report = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 1, strokes: 4)
+        XCTAssertEqual(report.sent, 0)
+        XCTAssertEqual(report.skipped, .signedOut)
+        XCTAssertEqual(store.load().count, 1, "nothing is lost; it goes up after the golfer signs in again")
+    }
+
+    func testAServerHiccupKeepsTheScoreForLater() async throws {
+        let (coordinator, _, store) = makeCoordinator([.reply(status: 503, body: "{}")])
+        let report = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 1, strokes: 4)
+        XCTAssertEqual(report.dropped.count, 0)
+        XCTAssertEqual(store.load().count, 1)
+    }
+
+    func testBadScoresAreRejectedLocallyAndNeverQueued() async throws {
+        let (coordinator, transport, store) = makeCoordinator([])
+        do {
+            _ = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 1, strokes: 21)
+            XCTFail("strokes above 20 must be refused")
+        } catch {
+            XCTAssertEqual(error as? ScoreOutboxError, .invalidStrokes(21))
+        }
+        XCTAssertTrue(store.load().isEmpty)
+        XCTAssertTrue(transport.requests.isEmpty)
+    }
+
+    func testOutboxFileStoreSurvivesARelaunch() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("spokane-outbox-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = FileOutboxStore(url: url)
+        XCTAssertTrue(store.load().isEmpty, "no file yet means an empty queue")
+        var outbox = SpokaneScoreOutbox()
+        try outbox.enqueue(outingCode: "K7M2PQ", hole: 5, strokes: 4)
+        try store.save(outbox)
+        XCTAssertEqual(FileOutboxStore(url: url).load().pending.map(\.hole), [5])
+        try Data("not json".utf8).write(to: url)
+        XCTAssertTrue(FileOutboxStore(url: url).load().isEmpty, "a damaged file never crashes the app")
+    }
+}
