@@ -102,6 +102,12 @@ class AppController(private val deps: AppDependencies) {
     @Volatile private var sync: SyncCoordinator? = null
     private var builtFor: String? = null
 
+    /**
+     * Held while the server address changes and while a finished send is checked and applied, so the check "is this still
+     * the current server" and the saving of that send's view can never be split by an address change.
+     */
+    private val serverLane = Any()
+
     init {
         val settings = deps.settings.load()
         _state.value = AppState(
@@ -172,7 +178,7 @@ class AppController(private val deps: AppDependencies) {
         is ApiBaseUrl.Result.Valid -> { applyBaseUrl(result.url); null }
     }
 
-    private fun applyBaseUrl(url: String) {
+    private fun applyBaseUrl(url: String) = synchronized(serverLane) {
         val changed = _state.value.settings.apiBaseUrl != url
         update(settings = _state.value.settings.copy(apiBaseUrl = url))
         if (changed) {
@@ -289,11 +295,11 @@ class AppController(private val deps: AppDependencies) {
         }
     }
 
-    private fun afterSync(report: SyncCoordinator.Report, from: SyncCoordinator) {
+    private fun afterSync(report: SyncCoordinator.Report, from: SyncCoordinator) = synchronized(serverLane) {
         // The address changed while this send ran: its outing view and refusals belong to the old server. Drop them.
         if (sync !== from) {
             refreshCounts()
-            return
+            return@synchronized
         }
         report.latestView?.let { view -> saveShared(SharedOutingState(view.outing.code, view)) }
         _state.update { it.copy(notice = report.dropped.firstOrNull()?.message ?: it.notice) }

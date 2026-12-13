@@ -35,6 +35,16 @@ class FakeServer(var route: (HttpRequest) -> Pair<Int, String>?) : HttpTransport
     }
 }
 
+/** A shared-outing store whose saves can be held up by a test, to land one between two steps of the controller. */
+class HookedValueStore(private val inner: MemoryValueStore<SharedOutingState?>) : com.openscaffoldlabs.spokanegolf.data.ValueStore<SharedOutingState?> {
+    @Volatile var beforeSave: ((SharedOutingState?) -> Unit)? = null
+    override fun load(): SharedOutingState? = inner.load()
+    override fun save(value: SharedOutingState?) {
+        beforeSave?.invoke(value)
+        inner.save(value)
+    }
+}
+
 class Harness(val server: FakeServer = FakeServer { 404 to "{}" }, settings: Settings = Settings()) {
     val tokens = InMemoryTokenStore()
     val outbox = InMemoryOutboxStore()
@@ -43,7 +53,7 @@ class Harness(val server: FakeServer = FakeServer { 404 to "{}" }, settings: Set
     val accountStore = MemoryValueStore<Account?>(null)
     val roundStore = MemoryValueStore(RoundState())
     val localStore = MemoryValueStore<LocalOuting?>(null)
-    val sharedStore = MemoryValueStore<SharedOutingState?>(null)
+    val sharedStore = HookedValueStore(MemoryValueStore<SharedOutingState?>(null))
     var now = 1_000_000L
 
     fun controller() = AppController(
