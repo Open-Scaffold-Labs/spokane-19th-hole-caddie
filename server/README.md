@@ -36,6 +36,25 @@ a member of `spokane_golf_app`. Every authenticated database call runs as
 `BEGIN; SET LOCAL ROLE spokane_golf_app; select set_config('app.tenant_id', ..., true), set_config('app.golfer_id', ..., true); ...; COMMIT`,
 so Postgres decides who sees what, not the Node code.
 
+## The web client (Phase 1)
+
+The same process also serves the zero-install mobile web client in `../web/` (see `web/README.md`), so a golfer can scan a
+QR code or open a shared link such as `/join/K7M2PQ` on any phone and be in the outing. Run the server as above, then open
+`http://127.0.0.1:8787/` on the same machine or phone (behind TLS for anything beyond local testing).
+
+- Served: `GET` and `HEAD` for `/`, `/join/<1 to 16 letters, digits or dashes>` (the page checks the code itself) and an
+  explicit list of files in `src/static.ts` (`STATIC_FILES`). There is no directory serving: files are read into memory at
+  startup, the raw request path must match the list exactly, and `/%2e%2e/`, `/join/../x` and similar are plain 404s. Other
+  methods on those paths get the usual JSON 405. Restart the server after editing `web/`.
+- Headers on every page and file: `Content-Security-Policy` (`default-src 'self'`, no inline script, `img-src 'self' data:`,
+  `connect-src 'self'`, `frame-ancestors 'none'`, `base-uri 'none'`), `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`. The HTML, scripts, styles, manifest and `sw.js` are `no-cache` with an `ETag` (a repeat
+  visit is a 304); icons cache for a day and the self-hosted font for a year.
+- API routes are unchanged, and unknown `/api/*` paths still return the JSON 404. The service worker never caches `/api/`.
+- Tests: `tests/web.static.test.ts` (static routes, headers, traversal), `tests/web.lib.test.ts` and `tests/web.qr.test.ts`
+  (client helpers and the QR encoder against `tests/fixtures/qr-vectors.json`), and `tests/web.flow.test.ts` (the exact
+  API sequence the page performs for two golfers, on live Postgres).
+
 ## Endpoints
 
 JSON, camelCase. Success bodies are `{ "schemaVersion": 1, "data": ... }` (outing responses also carry `"outingCode"`).
