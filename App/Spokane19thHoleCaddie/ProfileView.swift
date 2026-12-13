@@ -228,7 +228,7 @@ struct ProfileView: View {
                 .buttonStyle(.yardage(.secondary, fillsWidth: true))
                 .accessibilityIdentifier("profile.rerunOnboarding")
             if isConfirmingErase {
-                Text("This clears your profile, shot log and rounds from this phone. It cannot be undone.")
+                Text("This clears your profile, shot log, rounds and saved swings from this phone. It cannot be undone.")
                     .font(YardageBook.caption)
                     .foregroundStyle(YardageBook.now)
                 HStack(spacing: 8) {

@@ -182,7 +182,7 @@ final class GolferSession {
         onboardingStage = .welcome
     }
 
-    /// Resets the profile and the journal to a clean first launch. Used by "Erase everything on this phone".
+    /// Resets the profile, the journal and the saved swing history to a clean first launch. Used by "Erase everything on this phone".
     func eraseEverything() {
         try? profileStore.clear()
         try? journalStore.clear()
@@ -197,6 +197,7 @@ final class GolferSession {
         feedbackOffer = nil
         paceNotice = nil
         voice.reset()
+        app.swingCoach.eraseHistory()
         profile = GolferProfile()
         journal = ShotJournal()
         liveRound = nil
