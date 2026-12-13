@@ -18,8 +18,13 @@ protocol SpokaneTokenStore: Sendable {
     func clear()
     /// Tokens of sessions the golfer signed out of locally but the server has not confirmed revoking.
     func pendingRevocations() -> [String]
-    func addPendingRevocation(_ token: String)
+    /// Must really persist (or throw): the caller clears the active session only after this succeeds.
+    func addPendingRevocation(_ token: String) throws
     func removePendingRevocation(_ token: String)
+}
+
+enum SpokaneTokenStoreError: Error, Equatable, Sendable {
+    case couldNotSave
 }
 
 extension SpokaneTokenStore {
@@ -39,7 +44,7 @@ final class InMemoryTokenStore: SpokaneTokenStore, @unchecked Sendable {
     func save(_ session: SpokaneStoredSession) { lock.withLock { stored = session } }
     func clear() { lock.withLock { stored = nil } }
     func pendingRevocations() -> [String] { lock.withLock { pending } }
-    func addPendingRevocation(_ token: String) { lock.withLock { if !pending.contains(token) { pending.append(token) } } }
+    func addPendingRevocation(_ token: String) throws { lock.withLock { if !pending.contains(token) { pending.append(token) } } }
     func removePendingRevocation(_ token: String) { lock.withLock { pending.removeAll { $0 == token } } }
 }
 
@@ -66,12 +71,13 @@ struct KeychainTokenStore: SpokaneTokenStore {
         return result as? Data
     }
 
-    private func write(_ account: String, _ data: Data) {
+    @discardableResult
+    private func write(_ account: String, _ data: Data) -> Bool {
         SecItemDelete(query(account) as CFDictionary)
         var item = query(account)
         item[kSecValueData as String] = data
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(item as CFDictionary, nil)
+        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 
     func session() -> SpokaneStoredSession? {
@@ -90,22 +96,22 @@ struct KeychainTokenStore: SpokaneTokenStore {
         read("api-pending-revocations").flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
     }
 
-    private func savePending(_ tokens: [String]) {
+    private func savePending(_ tokens: [String]) throws {
         if tokens.isEmpty {
             SecItemDelete(query("api-pending-revocations") as CFDictionary)
-        } else if let data = try? JSONEncoder().encode(tokens) {
-            write("api-pending-revocations", data)
+        } else {
+            guard let data = try? JSONEncoder().encode(tokens), write("api-pending-revocations", data) else { throw SpokaneTokenStoreError.couldNotSave }
         }
     }
 
-    func addPendingRevocation(_ token: String) {
+    func addPendingRevocation(_ token: String) throws {
         var tokens = pendingRevocations()
         if !tokens.contains(token) { tokens.append(token) }
-        savePending(tokens)
+        try savePending(tokens)
     }
 
     func removePendingRevocation(_ token: String) {
-        savePending(pendingRevocations().filter { $0 != token })
+        try? savePending(pendingRevocations().filter { $0 != token })
     }
 }
 #endif

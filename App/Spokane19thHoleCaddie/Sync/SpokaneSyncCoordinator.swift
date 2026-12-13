@@ -45,6 +45,8 @@ struct SpokaneSignOutReport: Equatable, Sendable {
     let discardedScores: Int
     /// False when the server could not be told (offline); it will be told on the next successful sync.
     let serverRevoked: Bool
+    /// False only when the server could not be told and the token could not be saved for a retry either.
+    let revocationSaved: Bool
 }
 
 /// Offline-first score sync. Scores go into a local queue first, each stamped with the golfer and tenant who entered it,
@@ -112,15 +114,18 @@ actor SpokaneSyncCoordinator {
     func flush() async -> Report {
         guard let client else { return Report(skipped: .notConfigured) }
         await client.retryPendingRevocations()
-        guard let identity = client.identity else { return Report(remaining: 0, skipped: .signedOut) }
+        // Identity and token are captured together, once. Every send in this pass uses exactly this token, and only for
+        // scores this golfer on this tenant entered, so a session change mid-flush can never send a score under the new account.
+        guard let session = client.currentSession() else { return Report(remaining: 0, skipped: .signedOut) }
         guard !isFlushing else { return Report(remaining: remainingForSignedInGolfer(), skipped: .alreadySyncing) }
         isFlushing = true
         defer { isFlushing = false }
 
         var report = Report()
-        for post in outbox.pending(forAuthor: identity.golferId, tenantId: identity.tenantId) {
-            // The session may have changed while a send was in flight; never send one golfer's score under another's token.
-            guard client.identity?.golferId == identity.golferId, client.identity?.tenantId == identity.tenantId else {
+        for post in outbox.pending(forAuthor: session.golferId, tenantId: session.tenantId) {
+            guard post.isAuthored(by: session.golferId, tenantId: session.tenantId) else { continue }
+            // If the golfer changed since this pass began, stop; the rest stay queued for their own author.
+            guard client.currentSession() == session else {
                 report.skipped = .signedOut
                 break
             }
@@ -129,7 +134,7 @@ actor SpokaneSyncCoordinator {
                 continue
             }
             do {
-                _ = try await client.putScore(code: code, SyncScoreRequest(hole: post.hole, strokes: post.strokes, golferId: post.golferId))
+                _ = try await client.putScore(code: code, SyncScoreRequest(hole: post.hole, strokes: post.strokes, golferId: post.golferId), using: session)
                 report.sent += 1
                 finish(post)
             } catch let error as SpokaneAPIError {
@@ -152,14 +157,14 @@ actor SpokaneSyncCoordinator {
     /// Explicit sign-out: throws away this golfer's unsent scores (and says how many), forgets the session at once, and
     /// tells the server. If the server cannot be reached the revocation is kept and retried on the next sync.
     func signOut() async -> SpokaneSignOutReport {
-        guard let client else { return SpokaneSignOutReport(discardedScores: 0, serverRevoked: true) }
+        guard let client else { return SpokaneSignOutReport(discardedScores: 0, serverRevoked: true, revocationSaved: true) }
         var discarded = 0
         if let identity = client.identity {
             discarded = outbox.discard(forAuthor: identity.golferId, tenantId: identity.tenantId)
             try? store.save(outbox)
         }
-        let revoked = await client.logout()
-        return SpokaneSignOutReport(discardedScores: discarded, serverRevoked: revoked)
+        let outcome = await client.logout()
+        return SpokaneSignOutReport(discardedScores: discarded, serverRevoked: outcome.serverRevoked, revocationSaved: outcome.revocationSaved)
     }
 
     private func finish(_ post: PendingScorePost) {

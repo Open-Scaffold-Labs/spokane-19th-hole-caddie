@@ -17,10 +17,14 @@ final class SpokaneSyncTests: XCTestCase {
         private let lock = NSLock()
         private var steps: [Step]
         private(set) var requests: [SpokaneHTTPRequest] = []
+        /// Runs at the moment a request goes out, after the client has built it: lets a test change the signed-in session mid-send.
+        var onSend: (@Sendable (Int) -> Void)?
 
         init(_ steps: [Step]) { self.steps = steps }
 
         func send(_ request: SpokaneHTTPRequest) async throws -> SpokaneHTTPResponse {
+            let count = lock.withLock { requests.count + 1 }
+            onSend?(count)
             let step: Step = lock.withLock {
                 requests.append(request)
                 return steps.isEmpty ? .reply(status: 500, body: "{}") : steps.removeFirst()
@@ -175,8 +179,9 @@ final class SpokaneSyncTests: XCTestCase {
 
     func testLogoutForgetsTheSessionAtOnceAndKeepsAPendingRevocationWhenOffline() async throws {
         let (client, transport, tokens) = makeClient([.fail])
-        let confirmed = await client.logout()
-        XCTAssertFalse(confirmed)
+        let outcome = await client.logout()
+        XCTAssertFalse(outcome.serverRevoked)
+        XCTAssertTrue(outcome.revocationSaved)
         XCTAssertNil(tokens.session(), "local sign-out happens immediately")
         XCTAssertFalse(client.isSignedIn)
         XCTAssertEqual(tokens.pendingRevocations(), [token], "the token waits in the secure store to be revoked")
@@ -214,8 +219,8 @@ final class SpokaneSyncTests: XCTestCase {
 
     func testAConfirmedLogoutLeavesNothingPending() async throws {
         let (client, _, tokens) = makeClient([.reply(status: 200, body: envelope(#"{"signedOut":true}"#, code: nil))])
-        let confirmed = await client.logout()
-        XCTAssertTrue(confirmed)
+        let outcome = await client.logout()
+        XCTAssertTrue(outcome.serverRevoked)
         XCTAssertTrue(tokens.pendingRevocations().isEmpty)
         XCTAssertNil(tokens.session())
     }
@@ -444,5 +449,132 @@ final class SpokaneSyncTests: XCTestCase {
         let report = await coordinator.signOut()
         XCTAssertEqual(report.discardedScores, 0)
         XCTAssertTrue(report.serverRevoked)
+    }
+
+    // MARK: In-flight account switch
+
+    func testASessionSwitchBetweenTheIdentityCheckAndTheSendNeverSendsTheScoreUnderTheNewAccount() async throws {
+        let store = RecordingTokenStore(session: mySession)
+        let transport = ScriptedTransport([.fail, .fail, .reply(status: 200, body: outingBody)])
+        let client = SpokaneAPIClient(configuration: config, tokens: store, transport: transport)
+        let outbox = InMemoryOutboxStore()
+        let coordinator = SpokaneSyncCoordinator(client: client, store: outbox)
+        _ = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 1, strokes: 4) // A, offline
+        _ = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 2, strokes: 5) // A, still offline
+        let b = golferB()
+        // flush reads the session once to capture it and once more in its per-score identity check. Golfer B signs in
+        // right after that second read, before the request is built: exactly the window the review described.
+        store.switchSession(afterReads: 2, to: b)
+        let report = await coordinator.flush()
+        XCTAssertEqual(report.sent, 1, "A's first score went")
+        for request in transport.requests { XCTAssertNotEqual(request.headers["Authorization"], "Bearer \(b.token)", "nothing is ever sent under B") }
+        XCTAssertEqual(transport.requests.last?.headers["Authorization"], "Bearer \(token)", "sent with exactly the token captured with A's identity")
+        XCTAssertEqual(report.skipped, .signedOut, "the pass stops once the golfer changed")
+        XCTAssertEqual(outbox.load().pending.map(\.hole), [2], "A's second score stays queued for A")
+        XCTAssertEqual(store.session()?.golferId, "golfer-b")
+    }
+
+    func testTheTokenIsCapturedWithTheIdentityNotReReadLater() async throws {
+        let (client, transport, tokens) = makeClient([.reply(status: 200, body: outingBody)])
+        let captured = try XCTUnwrap(client.currentSession())
+        tokens.save(SpokaneStoredSession(token: "other-account-token", golferId: "golfer-b", tenantId: "tenant-1"))
+        _ = try await client.putScore(code: XCTUnwrap(OutingCode("K7M2PQ")), SyncScoreRequest(hole: 1, strokes: 4), using: captured)
+        XCTAssertEqual(transport.requests.first?.headers["Authorization"], "Bearer \(token)")
+        XCTAssertEqual(tokens.token(), "other-account-token", "a 401 or success for the captured token never touches the new session")
+    }
+
+    func testARejectedCapturedTokenDoesNotSignOutTheNewSession() async throws {
+        let (client, _, tokens) = makeClient([.reply(status: 401, body: error("unauthorized", "Please sign in again."))])
+        let captured = try XCTUnwrap(client.currentSession())
+        tokens.save(SpokaneStoredSession(token: "new-token", golferId: "golfer-b", tenantId: "tenant-1"))
+        do { _ = try await client.putScore(code: XCTUnwrap(OutingCode("K7M2PQ")), SyncScoreRequest(hole: 1, strokes: 4), using: captured) } catch {}
+        XCTAssertEqual(tokens.token(), "new-token")
+    }
+
+    // MARK: Logout persistence
+
+    /// A store that records the order of operations and can refuse to save a pending revocation.
+    final class RecordingTokenStore: SpokaneTokenStore, @unchecked Sendable {
+        private let inner: InMemoryTokenStore
+        private let lock = NSLock()
+        private var log: [String] = []
+        var failAdd = false
+        private var reads = 0
+        private var switchAtRead: Int?
+        private var switchTo: SpokaneStoredSession?
+
+        init(session: SpokaneStoredSession?) { inner = InMemoryTokenStore(session: session) }
+
+        /// After the `n`th `session()` read from now, replace the stored session: the read still returns the OLD value, so
+        /// the switch lands exactly between a caller's identity check and whatever it does next.
+        func switchSession(afterReads n: Int, to session: SpokaneStoredSession) {
+            lock.withLock { reads = 0; switchAtRead = n; switchTo = session }
+        }
+        var events: [String] { lock.withLock { log } }
+        private func note(_ e: String) { lock.withLock { log.append(e) } }
+
+        func session() -> SpokaneStoredSession? {
+            let value = inner.session()
+            let replacement: SpokaneStoredSession? = lock.withLock {
+                reads += 1
+                if reads == switchAtRead { switchAtRead = nil; return switchTo }
+                return nil
+            }
+            if let replacement { inner.save(replacement) }
+            return value
+        }
+        func save(_ session: SpokaneStoredSession) { note("save"); inner.save(session) }
+        func clear() { note("clear"); inner.clear() }
+        func pendingRevocations() -> [String] { inner.pendingRevocations() }
+        func addPendingRevocation(_ token: String) throws {
+            if failAdd { note("add-failed"); throw SpokaneTokenStoreError.couldNotSave }
+            note("add")
+            try inner.addPendingRevocation(token)
+        }
+        func removePendingRevocation(_ token: String) { note("remove"); inner.removePendingRevocation(token) }
+    }
+
+    func testThePendingRevocationIsSavedBeforeTheSessionIsCleared() async throws {
+        let store = RecordingTokenStore(session: mySession)
+        let client = SpokaneAPIClient(configuration: config, tokens: store, transport: ScriptedTransport([.fail]))
+        await client.logout()
+        let events = store.events
+        let add = try XCTUnwrap(events.firstIndex(of: "add"))
+        let clear = try XCTUnwrap(events.firstIndex(of: "clear"))
+        XCTAssertLessThan(add, clear, "persist first, then clear: a crash in between cannot lose the token")
+    }
+
+    func testWhenSavingFailsTheSessionIsStillClearedAndTheServerIsToldAtOnce() async throws {
+        let store = RecordingTokenStore(session: mySession)
+        store.failAdd = true
+        let transport = ScriptedTransport([.reply(status: 200, body: envelope(#"{"signedOut":true}"#, code: nil))])
+        let client = SpokaneAPIClient(configuration: config, tokens: store, transport: transport)
+        let outcome = await client.logout()
+        XCTAssertNil(store.session(), "signed out locally no matter what")
+        XCTAssertEqual(transport.requests.count, 1, "immediate revocation attempt")
+        XCTAssertEqual(transport.requests.first?.headers["Authorization"], "Bearer \(token)")
+        XCTAssertTrue(outcome.serverRevoked)
+        XCTAssertTrue(outcome.revocationSaved, "nothing is left to retry")
+    }
+
+    func testWhenSavingFailsAndTheServerIsUnreachableTheOutcomeSaysSo() async throws {
+        let store = RecordingTokenStore(session: mySession)
+        store.failAdd = true
+        let client = SpokaneAPIClient(configuration: config, tokens: store, transport: ScriptedTransport([.fail]))
+        let outcome = await client.logout()
+        XCTAssertNil(store.session())
+        XCTAssertFalse(outcome.serverRevoked)
+        XCTAssertFalse(outcome.revocationSaved, "the caller must surface this: the server session may stay valid until it expires")
+        XCTAssertTrue(store.pendingRevocations().isEmpty)
+    }
+
+    func testCoordinatorSignOutSurfacesAFailedRevocationSave() async throws {
+        let store = RecordingTokenStore(session: mySession)
+        store.failAdd = true
+        let client = SpokaneAPIClient(configuration: config, tokens: store, transport: ScriptedTransport([.fail]))
+        let coordinator = SpokaneSyncCoordinator(client: client, store: InMemoryOutboxStore())
+        let report = await coordinator.signOut()
+        XCTAssertFalse(report.revocationSaved)
+        XCTAssertFalse(report.serverRevoked)
     }
 }

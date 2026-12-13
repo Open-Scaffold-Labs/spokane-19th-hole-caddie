@@ -128,15 +128,31 @@ final class SpokaneAPIClient: Sendable {
         return session
     }
 
-    /// Signs out. The phone forgets the session immediately, no matter what. If the server cannot be told (offline), the
-    /// token is kept in the secure store as a pending revocation and `retryPendingRevocations()` tells the server later.
-    /// Returns true when the server confirmed the revocation.
+    /// What `logout()` managed to do. The phone is always signed out locally; these say what happened to the server side.
+    struct LogoutOutcome: Equatable, Sendable {
+        /// The server confirmed the session is revoked.
+        let serverRevoked: Bool
+        /// False only when the server could not be told AND the token could not be saved for a later retry (a Keychain
+        /// failure). The session may stay valid on the server until it expires, and the golfer should be told.
+        let revocationSaved: Bool
+    }
+
+    /// Signs out. The pending revocation is saved BEFORE the active session is cleared, so quitting or crashing in
+    /// between cannot lose the token. If saving fails the session is still cleared locally and the revocation is
+    /// attempted at once; the outcome says whether the token ended up safe. The server is told right away, and when it
+    /// cannot be (offline) `retryPendingRevocations()` tells it later.
     @discardableResult
-    func logout() async -> Bool {
-        guard let token = tokens.token() else { return true }
+    func logout() async -> LogoutOutcome {
+        guard let token = tokens.token() else { return LogoutOutcome(serverRevoked: true, revocationSaved: true) }
+        var saved = true
+        do {
+            try tokens.addPendingRevocation(token)
+        } catch {
+            saved = false
+        }
         tokens.clear()
-        tokens.addPendingRevocation(token)
-        return await revoke(token)
+        let revoked = await revoke(token)
+        return LogoutOutcome(serverRevoked: revoked, revocationSaved: saved || revoked)
     }
 
     /// Tries again to revoke every token the server has not confirmed. Returns how many are still waiting.
@@ -205,6 +221,15 @@ final class SpokaneAPIClient: Sendable {
         try await send("PUT", try outingPath(code, "/scores"), body: score, authorized: true).data
     }
 
+    /// The stored session, read once. Callers that must send under one specific account take this snapshot (token,
+    /// golfer and tenant together) and pass it to `putScore(code:_:using:)`, never re-reading the token later.
+    func currentSession() -> SpokaneStoredSession? { tokens.session() }
+
+    /// Sends a score with exactly this session's token, whatever the stored session is by the time the request goes out.
+    func putScore(code: OutingCode, _ score: SyncScoreRequest, using session: SpokaneStoredSession) async throws -> SyncOutingView {
+        try await send("PUT", try outingPath(code, "/scores"), body: score, authorized: true, bearer: session.token).data
+    }
+
     func putGames(code: OutingCode, _ games: SyncGamesRequest) async throws -> SyncOutingView {
         try await send("PUT", try outingPath(code, "/games"), body: games, authorized: true).data
     }
@@ -252,7 +277,7 @@ final class SpokaneAPIClient: Sendable {
 
         guard (200..<300).contains(response.status) else {
             // A rejected token is dead (sessions only end by expiring or signing out), so forget it.
-            if response.status == 401 && authorized && bearer == nil { tokens.clear() }
+            if response.status == 401 && authorized && (bearer ?? tokens.token()) == tokens.token() { tokens.clear() }
             if let failure = try? SpokaneSync.decoder().decode(SpokaneSyncErrorEnvelope.self, from: data) {
                 throw SpokaneAPIError.server(status: response.status, code: failure.error.code, message: failure.error.message)
             }
