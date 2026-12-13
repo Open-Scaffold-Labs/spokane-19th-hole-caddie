@@ -42,7 +42,7 @@ run it from a full checkout. If the course data changes, regenerate with
 
 This renders the five tabs at 411 dp (phone) and 840 dp (two panes) into `docs/screenshots/android-v0.1/`. The Phase 2
 screens (Voice Caddie, Swing Coach with the sample pose and feedback, Swing Coach locked, Play with the Competition Mode
-badge) come from `--tests '*ScreenshotV02Test*'` and go to `docs/screenshots/android-v0.2/`. Without `-Pscreenshots=true`
+badge) are rendered inside the real app root, with the bottom tab bar and system bar insets, and come from `--tests '*ScreenshotV02Test*'` and go to `docs/screenshots/android-v0.2/`. Without `-Pscreenshots=true`
 those tests skip themselves.
 
 ## Pointing the app at a local API
@@ -66,6 +66,12 @@ follows the fold. All touch targets are at least 48 dp. The rules live in `ui/la
 tested. The activity handles size changes itself, so folding, unfolding and rotating do not reset the screen. Both panes are
 composed once and moved between the one-column and two-column arrangements (`movableContentOf`), so half-typed text in a
 field survives a fold or unfold (`TwoPaneStateTest`).
+
+## Theme
+
+The Yardage Book theme (`YardageBookTheme.kt`) has 7 named colors (paper, sheet, ink, quiet ink, booked blue, arrived
+green, now red) plus two helper tones, Rule (the pale divider line) and BookedWash (the selected-chip wash). Nine values
+in all.
 
 ## What is in the MVP
 
@@ -140,8 +146,8 @@ The clip and its poses stay in memory only; a recorded clip is a cache file dele
 One switch in Profile and on Play, with the existing confirm to turn it off in the middle of a round. While it is on:
 flat GPS distances only (no club suggestion, no plays-like, no elevation), Swing Coach shows a locked screen (the same
 wording as the iPhone), the Voice Caddie refuses club questions in plain words and answers only distances, scores, hole
-changes and standings, and a red "Competition Mode on" badge shows on Play, in the Voice Caddie card and on the locked
-Swing Coach. Tapping the badge asks to turn it off through the same dialog as the switch. Turning it on drops any Swing
+changes and standings, and a red "Competition Mode on" badge shows once at the top of Play and once on the locked
+Swing Coach (never inside a card). Tapping the badge asks to turn it off through the same dialog as the switch. Turning it on drops any Swing
 Coach clip from memory and returns to the hole card. All of it comes from one gate in `core/.../CompetitionGate.kt`
 (plus `VoiceCommandGate` and `SwingCoachAccess`, which are tested against it); the screens ask the gate and carry no rules.
 
