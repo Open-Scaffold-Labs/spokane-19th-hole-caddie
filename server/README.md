@@ -3,7 +3,7 @@
 A small Node 24 + TypeScript server that lets one golfer account work across iPhone and, later, Android and web: sign in,
 keep a profile and bag, start or join a live 19th Hole outing by its 6-character outing code, post scores, and read the
 leaderboard and the settle-the-tab. All data lives in Postgres under forced per-tenant row level security
-(`db/migrations/0003_shared_api_sessions_and_outings.sql`). It uses `node:http`, `node:crypto` and `node:test`; the only
+(`db/migrations/0003_shared_api_sessions_and_outings.sql`, finalize and guard-order follow-ups in `0004_settlement_finalize_and_guard_order.sql`). It uses `node:http`, `node:crypto` and `node:test`; the only
 runtime dependency is `pg`. No paid service, no auth vendor, nothing is deployed from this repo.
 
 The shipped iPhone app stays 100% local until `SpokaneAPIBaseURL` is set (see the root `README.md`). Nothing here runs in
@@ -11,7 +11,7 @@ production. A City of Spokane demo needs Dale's OK and CTO STD-63 sign-off first
 
 ## Run it
 
-You need Node 24 and a Postgres 17 database with `db/migrations/0001` to `0003` applied by a superuser.
+You need Node 24 and a Postgres 17 database with `db/migrations/0001` to `0004` applied by a superuser.
 
 ```bash
 # 1. a login role for the API: not a superuser, not BYPASSRLS, member of the NOLOGIN app role
@@ -76,7 +76,7 @@ Writes need `Content-Type: application/json`, are capped at 64 KiB, and reject u
 | `GET /api/v1/outings/:code` | Course, players, hole scores, games, gross leaderboard and settle-the-tab (players only; anyone else gets the same 404 as a missing code) |
 | `PUT /api/v1/outings/:code/scores` | `{ hole 1..18, strokes 1..20, golferId? }`; `golferId` other than your own is allowed for the creator only |
 | `PUT /api/v1/outings/:code/games` | `{ games: [{ gameKind, stakeCents 0..100000, enabled?, skinsCarryover?, nassauAutoPress? }] }` |
-| `POST /api/v1/outings/:code/finalize` | Creator only. Body optional: `{ voidGames?: [gameKind] }`. Refused with 409 `unresolved_games` (listing each game and why) while any enabled game is `inProgress` or `needsSetup`, unless that kind is listed in `voidGames`; a voided game is stored as voided with zero money (`outing_settlement_lines.voided`). Only unfinished games can be voided (400 otherwise). Then stores the snapshot and freezes the outing. Not in the original endpoint list; it is the only way the immutable-after-final rule and the snapshot tables get used |
+| `POST /api/v1/outings/:code/finalize` | Creator only. Body optional: `{ voidGames?: [gameKind] }`. Refused with 409 `unresolved_games` (listing each game and why) while any enabled game is `inProgress` or `needsSetup`, unless that kind is listed in `voidGames`; a voided game is stored as voided with zero money (`outing_settlement_lines.voided`). Only unfinished games can be voided (400 otherwise). Then one database function (`finalize_outing`, migration 0004) stores the snapshot and its lines and freezes the outing in a single locked transaction; the app role has no direct write access to snapshots, lines or outing status. Not in the original endpoint list; it is the only way the immutable-after-final rule and the snapshot tables get used |
 
 ### Outing codes are not an existence oracle
 
@@ -124,6 +124,8 @@ server tests check that the server emits exactly (or, for live responses, struct
 `UPDATE_FIXTURES=1 npm test` rewrites `outing-view.json` from the deterministic scenario in `tests/unit.view.test.ts`.
 
 ## CTO decision items
+
+The accepted trust boundary is written down in `docs/security-decisions/app-server-authorization-boundary.md`.
 
 ### Session context is set by the app role itself (0001 model, unchanged)
 

@@ -1,4 +1,4 @@
-import type { Conn } from "./db.ts";
+import { pgCode, type Conn } from "./db.ts";
 import { type CourseSlug, SPOKANE_COURSE_SLUGS } from "./courses.ts";
 import type { Club, GameKind, HandicapRange } from "./games.ts";
 import type { GameConfig, Pars } from "./settlement.ts";
@@ -234,10 +234,11 @@ export type FinalizeOutcome =
   | { kind: "bad_void"; kinds: GameKind[] };
 
 /** Finalize: lock the outing (creator only, open only). Every enabled game must be settled, or be named in `voidKinds`
- * (stored as voided with zero money). Then store one settlement snapshot and close the outing. */
-export async function finalizeOuting(c: Conn, tenantId: string, golferId: string, outingId: string, voidKinds: GameKind[]): Promise<FinalizeOutcome> {
-  const lock = await c.query(`SELECT id FROM ${S}.outings WHERE id = $1 AND created_by_golfer_id = $2 AND status = 'open' FOR UPDATE`, [outingId, golferId]);
-  if (lock.rows.length === 0) return { kind: "not_creator_or_not_open" };
+ * (stored as voided with zero money). Then one database function stores the settlement snapshot, its lines and closes the
+ * outing in this transaction; the app role has no other way to write them. */
+export async function finalizeOuting(c: Conn, outingId: string, voidKinds: GameKind[]): Promise<FinalizeOutcome> {
+  const lock = await c.query(`SELECT ${S}.lock_outing_for_finalize($1) AS locked`, [outingId]);
+  if (lock.rows[0]?.locked !== true) return { kind: "not_creator_or_not_open" };
   const data = await loadOutingData(c, outingId);
   if (!data) return { kind: "not_creator_or_not_open" };
   const ids = data.players.map((p) => p.golferId);
@@ -251,18 +252,25 @@ export async function finalizeOuting(c: Conn, tenantId: string, golferId: string
   if (stray.length > 0) return { kind: "bad_void", kinds: stray };
   const open = unresolved.filter((g) => !voidKinds.includes(g.gameKind));
   if (open.length > 0) return { kind: "unresolved", games: open.map((g) => ({ gameKind: g.gameKind, status: g.status, ...(g.message ? { message: g.message } : {}) })) };
-  const snap = await c.query(
-    `INSERT INTO ${S}.outing_settlement_snapshots (tenant_id, outing_id, basis, computed_by_golfer_id) VALUES ($1, $2, 'gross-stroke-index-pending', $3) RETURNING id`,
-    [tenantId, outingId, golferId],
-  );
+  const golferIds: string[] = [];
+  const gameKinds: GameKind[] = [];
+  const netCents: number[] = [];
+  const voided: boolean[] = [];
   for (const g of settlements) {
-    const voided = voidKinds.includes(g.gameKind);
+    const isVoided = voidKinds.includes(g.gameKind);
     for (const id of ids) {
-      await c.query(`INSERT INTO ${S}.outing_settlement_lines (tenant_id, snapshot_id, golfer_id, game_kind, net_cents, voided) VALUES ($1, $2, $3, $4, $5, $6)`,
-        [tenantId, snap.rows[0].id, id, g.gameKind, voided ? 0 : (g.net[id] ?? 0), voided]);
+      golferIds.push(id);
+      gameKinds.push(g.gameKind);
+      netCents.push(isVoided ? 0 : (g.net[id] ?? 0));
+      voided.push(isVoided);
     }
   }
-  await c.query(`UPDATE ${S}.outings SET status = 'final' WHERE id = $1`, [outingId]);
+  try {
+    await c.query(`SELECT ${S}.finalize_outing($1, $2::uuid[], $3::text[], $4::bigint[], $5::boolean[])`, [outingId, golferIds, gameKinds, netCents, voided]);
+  } catch (err) {
+    if (pgCode(err) === "42501") return { kind: "not_creator_or_not_open" }; // the function's one generic refusal
+    throw err;
+  }
   return { kind: "done" };
 }
 
