@@ -55,11 +55,12 @@ fun SwingCameraPanel(onRecorded: (Uri, File) -> Unit, onClose: () -> Unit, modif
     DisposableEffect(lifecycleOwner) {
         val future = ProcessCameraProvider.getInstance(context)
         val main = ContextCompat.getMainExecutor(context)
-        var provider: ProcessCameraProvider? = null
+        val binding = CameraBinding<ProcessCameraProvider> { it.unbindAll() }
         future.addListener({
             try {
                 val p = future.get()
-                provider = p
+                // The panel may be gone by now (Swing Coach closed, or Competition Mode turned on): do not bind then.
+                if (!binding.onProviderReady(p)) return@addListener
                 val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
                 val recorder = Recorder.Builder()
                     .setQualitySelector(QualitySelector.from(Quality.HD, androidx.camera.video.FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
@@ -69,7 +70,7 @@ fun SwingCameraPanel(onRecorded: (Uri, File) -> Unit, onClose: () -> Unit, modif
                 p.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
                 videoCapture = capture
             } catch (_: Exception) {
-                message = "The camera could not be started. Import a video instead."
+                if (!binding.isReleased) message = "The camera could not be started. Import a video instead."
             }
         }, main)
         onDispose {
@@ -78,7 +79,7 @@ fun SwingCameraPanel(onRecorded: (Uri, File) -> Unit, onClose: () -> Unit, modif
             recording?.stop()
             recording = null
             videoCapture = null
-            provider?.unbindAll()
+            binding.release()
         }
     }
 
