@@ -215,9 +215,12 @@ class AppController(private val deps: AppDependencies) {
         round: RoundState? = null,
     ) {
         _state.update { it.copy(settings = settings ?: it.settings, profile = profile ?: it.profile, round = round ?: it.round) }
-        settings?.let { deps.settings.save(it) }
-        profile?.let { deps.profile.save(it) }
-        round?.let { deps.round.save(it) }
+        // A failed save must not crash the app: the change stays on screen and the golfer is told plainly.
+        var failed = false
+        settings?.let { v -> runCatching { deps.settings.save(v) }.onFailure { failed = true } }
+        profile?.let { v -> runCatching { deps.profile.save(v) }.onFailure { failed = true } }
+        round?.let { v -> runCatching { deps.round.save(v) }.onFailure { failed = true } }
+        if (failed) notice(SAVE_FAILED_MESSAGE)
     }
 
     // ---- Round (Play tab) ------------------------------------------------------------------------------------------
@@ -554,6 +557,8 @@ class AppController(private val deps: AppDependencies) {
     fun gameKindsInOrder(): List<GameKind> = GameKind.entries
 
     companion object {
+        const val SAVE_FAILED_MESSAGE =
+            "That change could not be saved on this phone. It shows on screen now, but it may be gone after you close the app. Try again in a moment."
         const val SHARED_SCORE_STAYS_MESSAGE =
             "This score is already shared with your group and cannot be removed once it is sent. Change it with the stepper instead."
     }

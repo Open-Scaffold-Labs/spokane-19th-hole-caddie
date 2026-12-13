@@ -161,6 +161,17 @@ ANDROID_NET_PATTERN='HttpURLConnection|HttpsURLConnection|java\.net\.(URL|URLCon
 ANDROID_NET_ALLOWED='^android/core/src/main/kotlin/[^:]*/core/api/[^:/]*\.kt:|^android/core/src/test/'
 android_scoped "android: network APIs only in core/src/main/.../core/api (tests may use local fakes)" "$ANDROID_NET_PATTERN" "$ANDROID_NET_ALLOWED"
 
+# S3-E: no HTTP or network client library may be declared in the Android version catalog or any Gradle build file
+# (okhttp, ktor, retrofit, volley, apache http, fuel and the like). The app's only network code is the JDK client in core/api.
+toml_hits="$(grep -rIniE --include='*.toml' --include='*.gradle' --include='*.gradle.kts' --exclude-dir=build --exclude-dir=.gradle -e 'okhttp|ktor|retrofit|volley|httpclient|http-client|fuel|apollo|grpc' android 2>/dev/null)"
+if [ -n "$toml_hits" ]; then
+  echo "FAIL: android: no network client library declared in gradle files or libs.versions.toml"
+  echo "$toml_hits" | sed 's/^/  /'
+  failures=$((failures + 1))
+else
+  echo "ok:   android: no network client library declared in gradle files or libs.versions.toml"
+fi
+
 # Brand names are checked everywhere in the repo (code, docs, data, CI), not only in code paths.
 brand_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude-dir=node_modules --exclude-dir=dist --exclude=guardrail-check.sh -e "$BRAND_PATTERN" . 2>/dev/null | drop_generated)"
 reference_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=migrations --exclude=guardrail-check.sh -e "$REFERENCE_PATTERN" . 2>/dev/null | drop_generated)"

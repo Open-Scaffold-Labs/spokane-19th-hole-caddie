@@ -67,7 +67,9 @@ class CrashSafetyTest {
         h.server.requests.clear()
 
         dying.armed = true
-        try { first.setOwnScore(7, 4); fail("the simulated crash must surface") } catch (e: IllegalStateException) { }
+        // S3-B: a failed card save no longer escapes as a crash; the golfer gets a plain notice instead.
+        first.setOwnScore(7, 4)
+        assertEquals(AppController.SAVE_FAILED_MESSAGE, first.state.value.notice)
         // The card on disk never got the score, but the outbox already holds it.
         assertNull(h.roundStore.load().scores[7])
         assertEquals(1, h.outbox.load().count)
@@ -139,5 +141,20 @@ class CrashSafetyTest {
         second.setOwnScore(7, null)
         assertEquals(4, second.state.value.round.scores[7]) // refused: the server holds it
         assertEquals(AppController.SHARED_SCORE_STAYS_MESSAGE, second.state.value.notice)
+    }
+
+    @Test fun s3b_aRoundSaveThatThrowsShowsAPlainNoticeInsteadOfCrashing() {
+        val h = harness()
+        val dying = DyingRoundStore(h.roundStore)
+        val c = controller(h, dying)
+        dying.armed = true
+        c.selectHole(5) // changes the round, so the round store is saved
+        assertEquals(5, c.state.value.round.hole) // the change stays on screen
+        assertEquals(AppController.SAVE_FAILED_MESSAGE, c.state.value.notice)
+        dying.armed = false
+        c.dismissNotice()
+        c.selectHole(6)
+        assertEquals(6, h.roundStore.load().hole)
+        assertNull(c.state.value.notice)
     }
 }
