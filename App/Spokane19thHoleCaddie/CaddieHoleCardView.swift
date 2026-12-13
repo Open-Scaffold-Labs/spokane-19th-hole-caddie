@@ -33,25 +33,36 @@ struct CaddieHoleCardView: View {
             Text("Hole")
                 .font(YardageBook.heading())
                 .foregroundStyle(YardageBook.ink)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: DuoLayoutRules.minTouchTargetPt), spacing: 6)], spacing: 6) {
-                ForEach(ScoreRules.holeRange, id: \.self) { number in
-                    Button {
-                        model.selectHole(number)
-                    } label: {
-                        Text("\(number)")
-                            .font(.system(.body, weight: .semibold))
-                            .monospacedDigit()
-                            .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
-                            .foregroundStyle(number == selected ? YardageBook.sheet : YardageBook.ink)
-                            .background(number == selected ? YardageBook.booked : YardageBook.sheet, in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
+            // A non-lazy grid (3 rows of 6) so all 18 hole buttons always exist, even when scrolled out of view.
+            Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+                ForEach(0..<3, id: \.self) { row in
+                    GridRow {
+                        ForEach(1...6, id: \.self) { column in
+                            holeButton(row * 6 + column, selected: selected)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Hole \(number)")
-                    .accessibilityAddTraits(number == selected ? .isSelected : [])
                 }
             }
         }
+    }
+
+    private func holeButton(_ number: Int, selected: Int) -> some View {
+        Button {
+            model.selectHole(number)
+        } label: {
+            Text("\(number)")
+                .font(.system(.body, weight: .semibold))
+                .monospacedDigit()
+                .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
+                .frame(minWidth: DuoLayoutRules.minTouchTargetPt)
+                .foregroundStyle(number == selected ? YardageBook.sheet : YardageBook.ink)
+                .background(number == selected ? YardageBook.booked : YardageBook.sheet, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Hole \(number)")
+        .accessibilityAddTraits(number == selected ? .isSelected : [])
     }
 
     private func holeDetails(_ hole: HoleInfo) -> some View {

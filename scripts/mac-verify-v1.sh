@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # mac-verify-v1.sh — Mac verification pass for the Spokane 19th Hole & Caddie v1 slice.
-# Run from the repo root on macOS with Xcode 27.1 or newer:
+# Run from the repo root on macOS:
 #   bash scripts/mac-verify-v1.sh
-# Idempotent: safe to re-run. Regenerates the git-ignored .xcodeproj and overwrites screenshots in ./screenshots-local/.
-# Logs go to ./screenshots-local/logs/. Nothing is pushed, uploaded, or submitted.
+# Needs an Xcode with the iOS 27.1+ SDK. If the selected Xcode is older, the script picks the newest
+# /Applications/Xcode*.app that has iOS 27.1+ (or honor DEVELOPER_DIR if you set it yourself).
+# Idempotent: safe to re-run. Regenerates the git-ignored .xcodeproj, reuses or creates one iPhone 16 simulator
+# (393 x 852 pt) on an iOS 27.1+ runtime, and overwrites ./screenshots-local/. Nothing is pushed or uploaded.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -14,59 +16,88 @@ mkdir -p "$LOGS"
 SCHEME="Spokane19thHoleCaddie"
 PROJECT="Spokane19thHoleCaddie.xcodeproj"
 BUNDLE_ID="com.openscaffoldlabs.spokanegolf"
+MIN_IOS="27.1"
+PHONE_SIM_NAME="iPhone 16 (Spokane 393x852)"
 FAILURES=0
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 say()  { printf '\n== %s\n' "$*"; }
 warn() { printf 'WARN: %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*"; FAILURES=$((FAILURES + 1)); }
+# version_ge A B: true when version A >= version B (major.minor).
+version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n 1)" = "$2" ]; }
 
 [ "$(uname -s)" = "Darwin" ] || { echo "This script runs on macOS with Xcode. Current system: $(uname -s)."; exit 2; }
 
 say "1. Xcode"
-if ! command -v xcodebuild >/dev/null 2>&1; then echo "xcodebuild not found. Install Xcode 27.1+ and run xcode-select."; exit 2; fi
-xcodebuild -version | tee "$LOGS/xcode-version.txt"
-XCODE_VER="$(xcodebuild -version | awk '/^Xcode/ {print $2}')"
-XCODE_MAJOR="${XCODE_VER%%.*}"
-XCODE_MINOR="${XCODE_VER#*.}"; XCODE_MINOR="${XCODE_MINOR%%.*}"
-if [ -n "$XCODE_MAJOR" ] && { [ "$XCODE_MAJOR" -lt 27 ] || { [ "$XCODE_MAJOR" -eq 27 ] && [ "${XCODE_MINOR:-0}" -lt 1 ]; }; }; then
-  warn "Xcode 27.1 or newer is required for the iOS 27.1 SDK and iPhone Duo. Found Xcode $XCODE_VER."
+command -v xcodebuild >/dev/null 2>&1 || { echo "xcodebuild not found. Install Xcode 27.1+."; exit 2; }
+sdk_version() { xcodebuild -showsdks 2>/dev/null | sed -nE 's/.*-sdk iphonesimulator([0-9.]+).*/\1/p' | sort -V | tail -n 1; }
+SDK="$(sdk_version)"
+if [ -z "${DEVELOPER_DIR:-}" ] && ! version_ge "${SDK:-0}" "$MIN_IOS"; then
+  for app in $(ls -d /Applications/Xcode*.app 2>/dev/null | sort -r); do
+    cand="$(DEVELOPER_DIR="$app/Contents/Developer" sdk_version)"
+    if version_ge "${cand:-0}" "$MIN_IOS" && { [ -z "${BEST_SDK:-}" ] || version_ge "$cand" "$BEST_SDK"; }; then
+      BEST_APP="$app"; BEST_SDK="$cand"
+    fi
+  done
+  if [ -n "${BEST_APP:-}" ]; then
+    export DEVELOPER_DIR="$BEST_APP/Contents/Developer"
+    echo "Selected Xcode lacks the iOS $MIN_IOS SDK; using $BEST_APP for this run only (xcode-select unchanged)."
+    SDK="$(sdk_version)"
+  fi
 fi
+xcodebuild -version | tee "$LOGS/xcode-version.txt"
+echo "iOS Simulator SDK: ${SDK:-none}" | tee -a "$LOGS/xcode-version.txt"
+version_ge "${SDK:-0}" "$MIN_IOS" || { echo "No Xcode with the iOS $MIN_IOS+ SDK was found. Install Xcode 27.1 or newer."; exit 2; }
 
 say "2. Available simulators"
 xcrun simctl list devices available | tee "$LOGS/simulators.txt"
 
-# Prints "runtime<TAB>UDID<TAB>name" for the available simulator matching an extended regex on its name,
-# preferring the newest iOS runtime.
+# Prints "runtime<TAB>UDID<TAB>name" for the available simulator whose name matches an extended regex,
+# on the newest iOS runtime that is at least MIN_IOS.
 pick_sim() {
-  local pattern="$1" runtime="" line name udid
+  local pattern="$1" runtime="" ver="" line name udid
   while IFS= read -r line; do
     case "$line" in
-      "-- iOS"*) runtime="${line#-- }"; runtime="${runtime% --}" ;;
-      --*) runtime="" ;;
+      "-- iOS "*) runtime="${line#-- }"; runtime="${runtime% --}"; ver="${runtime#iOS }" ;;
+      --*) runtime=""; ver="" ;;
       *)
-        if [ -n "$runtime" ] && printf '%s' "$line" | grep -Eq "^[[:space:]]+${pattern}"; then
+        if [ -n "$runtime" ] && version_ge "$ver" "$MIN_IOS" && printf '%s' "$line" | grep -Eq "^[[:space:]]+${pattern}"; then
           name="$(printf '%s' "$line" | sed -E 's/^[[:space:]]+//; s/ \([0-9A-Fa-f-]{36}\).*$//')"
           udid="$(printf '%s' "$line" | sed -E 's/^.*\(([0-9A-Fa-f-]{36})\).*$/\1/')"
-          printf '%s\t%s\t%s\n' "$runtime" "$udid" "$name"
+          printf '%s\t%s\t%s\n' "$ver" "$udid" "$name"
         fi
         ;;
     esac
-  done < <(xcrun simctl list devices available) | sort -t. -k1,1V -s | tail -n 1
+  done < <(xcrun simctl list devices available) | sort -t. -k1,1n -k2,2n -s | tail -n 1
 }
 
-IPHONE_ROW="$(pick_sim 'iPhone 17 Pro \(')"
-[ -n "$IPHONE_ROW" ] || IPHONE_ROW="$(pick_sim 'iPhone [0-9]')"
-DUO_ROW="$(pick_sim 'iPhone Duo')"
-DUO_CLOSED_ROW="$(pick_sim 'iPhone Duo.*Closed')"
-DUO_OPEN_ROW="$(pick_sim 'iPhone Duo.*Open')"
+newest_runtime_id() {
+  xcrun simctl list runtimes available | sed -nE 's/^iOS ([0-9.]+) .* - (com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]+)$/\1 \2/p' \
+    | while read -r v id; do version_ge "$v" "$MIN_IOS" && echo "$v $id"; done | sort -V | tail -n 1 | cut -d' ' -f2
+}
+
+# 393 x 852 pt phone: reuse our iPhone 16 simulator, create it once if missing.
+IPHONE_ROW="$(pick_sim 'iPhone 16 \(Spokane 393x852\)')"
+[ -n "$IPHONE_ROW" ] || IPHONE_ROW="$(pick_sim 'iPhone 16 \(')"
+if [ -z "$IPHONE_ROW" ]; then
+  RT="$(newest_runtime_id)"
+  if [ -n "$RT" ] && xcrun simctl create "$PHONE_SIM_NAME" com.apple.CoreSimulator.SimDeviceType.iPhone-16 "$RT" >/dev/null 2>&1; then
+    echo "Created simulator '$PHONE_SIM_NAME' on $RT"
+    IPHONE_ROW="$(pick_sim 'iPhone 16 \(Spokane 393x852\)')"
+  fi
+fi
+[ -n "$IPHONE_ROW" ] || IPHONE_ROW="$(pick_sim 'iPhone [0-9]+ \(')"
+DUO_ROW="$(pick_sim 'iPhone Duo \(')"
 
 IPHONE_UDID="$(printf '%s' "$IPHONE_ROW" | cut -f2)"; IPHONE_NAME="$(printf '%s' "$IPHONE_ROW" | cut -f3)"
 DUO_UDID="$(printf '%s' "$DUO_ROW" | cut -f2)"; DUO_NAME="$(printf '%s' "$DUO_ROW" | cut -f3)"
-echo "iPhone simulator:      ${IPHONE_NAME:-none} ${IPHONE_UDID:+($IPHONE_UDID)}"
-echo "iPhone Duo simulator:  ${DUO_NAME:-none} ${DUO_UDID:+($DUO_UDID)}"
+echo "iPhone simulator:      ${IPHONE_NAME:-none} ${IPHONE_UDID:+($IPHONE_UDID, iOS $(printf '%s' "$IPHONE_ROW" | cut -f1))}"
+echo "iPhone Duo simulator:  ${DUO_NAME:-none} ${DUO_UDID:+($DUO_UDID, iOS $(printf '%s' "$DUO_ROW" | cut -f1))}"
 
 say "3. Core package tests"
-(cd Packages/SpokaneGolfCore && swift test) 2>&1 | tee "$LOGS/swift-test.log"
+(cd Packages/SpokaneGolfCore && swift test) > "$LOGS/swift-test.log" 2>&1
+grep -E "Executed [0-9]+ tests" "$LOGS/swift-test.log" | tail -n 1
 if grep -Eq "Executed [0-9]+ tests, with 0 failures" "$LOGS/swift-test.log"; then
   echo "PASS: SpokaneGolfCore tests"
 else
@@ -87,6 +118,7 @@ run_tests() {
   say "xcodebuild test on $name ($udid)"
   rm -rf "$LOGS/$tag.xcresult"
   xcrun simctl boot "$udid" >/dev/null 2>&1 || true
+  xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1 || true
   if xcodebuild test -project "$PROJECT" -scheme "$SCHEME" -destination "platform=iOS Simulator,id=$udid" \
       -resultBundlePath "$LOGS/$tag.xcresult" -derivedDataPath "$ROOT/DerivedData" \
       CODE_SIGNING_ALLOWED=NO > "$LOGS/xcodebuild-$tag.log" 2>&1; then
@@ -94,12 +126,32 @@ run_tests() {
   else
     fail "tests on $name failed (see $LOGS/xcodebuild-$tag.log)"
   fi
-  grep -E "Test Suite '.*' (passed|failed)|Executed [0-9]+ tests|error:" "$LOGS/xcodebuild-$tag.log" | tail -n 12
+  grep -E "Test Case .*(failed|skipped)|Executed [0-9]+ tests|error:|\*\* TEST" "$LOGS/xcodebuild-$tag.log" | sort -u | tail -n 14
 }
 
 say "5. Build and test in the simulators"
-if [ -n "$IPHONE_UDID" ]; then run_tests "$IPHONE_UDID" "$IPHONE_NAME" iphone; else fail "No iPhone simulator found."; fi
+if [ -n "$IPHONE_UDID" ]; then run_tests "$IPHONE_UDID" "$IPHONE_NAME" iphone; else fail "No iPhone simulator on iOS $MIN_IOS+ found."; fi
 if [ -n "$DUO_UDID" ]; then run_tests "$DUO_UDID" "$DUO_NAME" duo; else warn "No iPhone Duo simulator found; skipping the Duo test run."; fi
+
+# The iPhone UI tests rotate to landscape (852 pt wide, two panes) and attach a screenshot named two-pane-landscape.
+if [ -d "$LOGS/iphone.xcresult" ]; then
+  rm -rf "$LOGS/attachments" && mkdir -p "$LOGS/attachments"
+  if xcrun xcresulttool export attachments --path "$LOGS/iphone.xcresult" --output-path "$LOGS/attachments" >/dev/null 2>&1; then
+    SHOT="$(/usr/bin/python3 -c 'import json,sys
+for t in json.load(open(sys.argv[1])):
+    for a in t["attachments"]:
+        if a["suggestedHumanReadableName"].startswith("two-pane-landscape"):
+            print(a["exportedFileName"]); sys.exit()' "$LOGS/attachments/manifest.json" 2>/dev/null)"
+    if [ -n "$SHOT" ]; then
+      DEST="$OUT/phone-landscape-two-pane-852x393.png"
+      cp "$LOGS/attachments/$SHOT" "$DEST"
+      # XCUIScreen captures the raw portrait framebuffer; turn it upright (landscape-left content).
+      W="$(sips -g pixelWidth "$DEST" | awk '/pixelWidth/ {print $2}')"; H="$(sips -g pixelHeight "$DEST" | awk '/pixelHeight/ {print $2}')"
+      if [ "$W" -lt "$H" ]; then sips -r 270 "$DEST" >/dev/null; fi
+      echo "saved $DEST"
+    fi
+  fi
+fi
 
 say "6. Build the app for screenshots"
 xcodebuild build -project "$PROJECT" -scheme "$SCHEME" -destination "generic/platform=iOS Simulator" \
@@ -107,17 +159,19 @@ xcodebuild build -project "$PROJECT" -scheme "$SCHEME" -destination "generic/pla
   || fail "app build failed (see $LOGS/xcodebuild-build.log)"
 APP="$(find "$ROOT/DerivedData/Build/Products" -maxdepth 2 -name "$SCHEME.app" -path "*iphonesimulator*" | head -n 1)"
 
-shoot() {
-  local udid="$1" file="$2"
+launch_fresh() {
+  local udid="$1"
   xcrun simctl boot "$udid" >/dev/null 2>&1 || true
   xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1 || true
   xcrun simctl terminate "$udid" "$BUNDLE_ID" >/dev/null 2>&1 || true
-  if [ -n "$APP" ]; then
-    xcrun simctl install "$udid" "$APP" >/dev/null 2>&1
-    xcrun simctl launch "$udid" "$BUNDLE_ID" --uitesting-reset >/dev/null 2>&1
-    sleep 3
-  fi
-  if xcrun simctl io "$udid" screenshot "$OUT/$file" >/dev/null 2>&1; then
+  [ -n "$APP" ] && xcrun simctl install "$udid" "$APP" >/dev/null 2>&1
+  xcrun simctl launch "$udid" "$BUNDLE_ID" --uitesting-reset >/dev/null 2>&1
+  sleep 4
+}
+
+shoot() {
+  local udid="$1" file="$2"; shift 2
+  if xcrun simctl io "$udid" screenshot "$@" "$OUT/$file" >/dev/null 2>&1; then
     echo "saved $OUT/$file"
   else
     fail "could not capture $file on $udid"
@@ -125,22 +179,25 @@ shoot() {
 }
 
 say "7. Screenshots"
-if [ -n "$IPHONE_UDID" ]; then shoot "$IPHONE_UDID" "phone-393x852.png"; fi
+if [ -n "$IPHONE_UDID" ]; then launch_fresh "$IPHONE_UDID"; shoot "$IPHONE_UDID" "phone-393x852.png"; fi
 if [ -n "$DUO_UDID" ]; then
-  if [ -n "$DUO_CLOSED_ROW" ] && [ -n "$DUO_OPEN_ROW" ]; then
-    shoot "$(printf '%s' "$DUO_CLOSED_ROW" | cut -f2)" "duo-closed-466x678.png"
-    shoot "$(printf '%s' "$DUO_OPEN_ROW" | cut -f2)" "duo-open-951x669.png"
-  else
-    shoot "$DUO_UDID" "duo-current-pose.png"
+  launch_fresh "$DUO_UDID"
+  # The Duo simulator has two screens: "primary" is the outer 466 x 678 pt display (closed) and "primary-1" the
+  # inner 951 x 669 pt display (open). simctl cannot change the pose, so the open screen is captured only when it
+  # is lit; switch the pose to Open in Device Hub first, then re-run this script or the command printed below.
+  shoot "$DUO_UDID" "duo-closed-466x678.png" --display=primary
+  shoot "$DUO_UDID" "duo-open-951x669.png" --display=primary-1
+  # An unlit screen is pure black: shrink it to a small BMP and look at the brightest byte.
+  sips -s format bmp -Z 32 "$OUT/duo-open-951x669.png" --out "$LOGS/duo-open-thumb.bmp" >/dev/null 2>&1
+  BRIGHTEST="$(od -An -tu1 -j 54 "$LOGS/duo-open-thumb.bmp" 2>/dev/null | tr -s ' ' '\n' | sed '/^$/d' | sort -n | tail -n 1)"
+  if [ "${BRIGHTEST:-0}" -lt 16 ]; then
+    rm -f "$OUT/duo-open-951x669.png"
+    warn "The Duo's inner (open) screen is dark: the simulator is in the Closed pose."
     cat <<EOF
-
-iPhone Duo poses (Closed 466 x 678 pt, Open 951 x 669 pt) are switched in Xcode's Device Hub, which
-simctl cannot drive. Second step, in Device Hub with this simulator:
-  Simulator: $DUO_NAME
-  UDID:      $DUO_UDID
-  1. Set the Closed pose, then run:  xcrun simctl io $DUO_UDID screenshot screenshots-local/duo-closed-466x678.png
-  2. Set the Open pose, then run:    xcrun simctl io $DUO_UDID screenshot screenshots-local/duo-open-951x669.png
-The current pose was saved as screenshots-local/duo-current-pose.png.
+  Second step (Device Hub, about 30 seconds):
+    1. Open /Applications/<your Xcode>/Contents/Applications/DeviceHub.app and select "$DUO_NAME" ($DUO_UDID).
+    2. Set the pose to Open, then run:
+       xcrun simctl io $DUO_UDID screenshot --display=primary-1 screenshots-local/duo-open-951x669.png
 EOF
   fi
 else
@@ -151,8 +208,9 @@ cat <<'EOF'
 
 Check each screenshot:
   phone-393x852.png, duo-closed-466x678.png: single pane, course selector and The Caddie | The 19th Hole switch.
-  duo-open-951x669.png: two panes, 40 pt blank gutter at x = 455..495, nothing tappable or text in x = 435..515,
-  nothing hidden under the 84 pt trailing rail.
+  phone-landscape-two-pane-852x393.png, duo-open-951x669.png: two panes, blank gutter on the window center,
+  nothing tappable or text within 40 pt either side of the center (x = 435..515 on the 951 pt Duo),
+  nothing hidden under the trailing system rail.
 EOF
 
 say "Result"

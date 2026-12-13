@@ -1,5 +1,27 @@
 # Building on a Mac
 
+## Quick path (verified 2026-12-12 on Xcode 27.3 beta, iOS 27.3 simulators)
+
+```sh
+bash scripts/mac-verify-v1.sh
+```
+
+The script picks an Xcode with the iOS 27.1+ SDK for this run only (xcode-select is unchanged), reuses or creates an
+"iPhone 16 (Spokane 393x852)" simulator, runs `swift test`, `xcodegen generate` and `xcodebuild test` on the iPhone 16 and
+iPhone Duo simulators, and saves screenshots to `screenshots-local/`:
+
+- `phone-393x852.png` (1179 x 2556 px), `duo-closed-466x678.png` (1398 x 2034 px), `phone-landscape-two-pane-852x393.png`.
+- `duo-open-951x669.png` (2007 x 2853 px) only when the Duo simulator is in the Open pose. `simctl` cannot change the pose.
+  Set it in Device Hub (Xcode > Open Developer Tool > Device Hub, or `open -a /Applications/Xcode-27.3-beta.app/Contents/Applications/DeviceHub.app`),
+  select iPhone Duo, choose Open, then run:
+  `xcrun simctl io 652E4C8F-EFF4-464D-BE1C-E3550C1853D8 screenshot --display=primary-1 screenshots-local/duo-open-951x669.png`
+  (on another Mac use the Duo's UDID from `xcrun simctl list devices available`).
+
+On the Duo in the Closed pose the two wide-window UI tests skip (the window is 466 or 678 pt wide). They run on the iPhone 16
+in landscape (852 pt wide, two panes), which also produces the two-pane screenshot.
+
+## Manual steps
+
 The app target needs Xcode 27.1 (iOS 27.1 SDK). It cannot be built on the Linux box; only
 `Packages/SpokaneGolfCore` builds and tests there.
 

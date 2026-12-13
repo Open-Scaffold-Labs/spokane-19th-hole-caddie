@@ -1,6 +1,7 @@
 import XCTest
 
 /// Runs on a Mac against the simulator. Window geometry comes from the app window itself.
+@MainActor
 final class Spokane19thHoleCaddieUITests: XCTestCase {
     private let minTarget: CGFloat = 44
     private let tolerance: CGFloat = 0.5
@@ -8,13 +9,19 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
+    }
+
+    /// Leave the simulator upright so the next test, and any screenshot taken after the run, starts in portrait.
+    override func tearDown() async throws {
+        await MainActor.run { XCUIDevice.shared.orientation = .portrait }
+        try await super.tearDown()
     }
 
     // MARK: Helpers
 
     /// Starts from the default state: the reset argument clears any saved scene state left by an earlier test.
     private func launch() -> XCUIApplication {
+        XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchArguments = ["--uitesting-reset"]
         app.launch()
@@ -23,6 +30,19 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
     }
 
     private func windowFrame(_ app: XCUIApplication) -> CGRect { app.windows.firstMatch.frame }
+
+    /// Rotates and waits for the window to finish resizing, so layout checks never read a stale width.
+    private func rotate(_ app: XCUIApplication, to orientation: UIDeviceOrientation) {
+        XCUIDevice.shared.orientation = orientation
+        let wantLandscape = orientation.isLandscape
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
+            let frame = windowFrame(app)
+            if (frame.width > frame.height) == wantLandscape { break }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        Thread.sleep(forTimeInterval: 1)
+    }
 
     private func isTwoPane(_ app: XCUIApplication) -> Bool { windowFrame(app).width >= twoPaneMinimumWidth }
 
@@ -104,9 +124,14 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
     func testNoControlOrTextIntersectsFoldBandInBothPanesAndWithSelectorOpen() throws {
         let app = launch()
-        XCUIDevice.shared.orientation = .landscapeLeft
+        rotate(app, to: .landscapeLeft)
         XCTAssertTrue(app.buttons["Hole 1"].waitForExistence(timeout: 10))
         try assertOutsideFoldBand(app, context: "initial")
+        // Keep a picture of the two-pane layout for the UI and QA review.
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "two-pane-landscape"
+        shot.lifetime = .keepAlways
+        add(shot)
         showCaddie(app)
         try assertOutsideFoldBand(app, context: "caddie pane")
         showNineteenthHole(app)
@@ -117,7 +142,7 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
     func testCourseSelectorStaysInsideLeadingPaneWhenWide() throws {
         let app = launch()
-        XCUIDevice.shared.orientation = .landscapeLeft
+        rotate(app, to: .landscapeLeft)
         XCTAssertTrue(app.buttons["Hole 1"].waitForExistence(timeout: 10))
         let window = windowFrame(app)
         guard window.width >= twoPaneMinimumWidth else {
@@ -168,25 +193,29 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         let app = launch()
         let entered = enterState(app)
 
-        XCUIDevice.shared.orientation = .landscapeLeft
+        rotate(app, to: .landscapeLeft)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Hole 7'")).firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(snapshot(app), entered)
-        XCUIDevice.shared.orientation = .portrait
+        rotate(app, to: .portrait)
         XCTAssertEqual(snapshot(app), entered)
-        XCUIDevice.shared.orientation = .landscapeRight
+        rotate(app, to: .landscapeRight)
         XCTAssertEqual(snapshot(app), entered)
+        rotate(app, to: .portrait)
     }
 
-    func testHoleScoreAndLeaderboardModeSurviveRelaunch() {
+    /// Going to the Home Screen and coming back must not reset anything. Restoring @SceneStorage after the process is
+    /// killed is not tested here: iOS discards a scene's saved state when the app is force-terminated, which is what
+    /// XCUIApplication.terminate() does. The encode/restore path itself is covered by RoundSessionStoreTests and
+    /// AppSessionModelTests.
+    func testHoleScoreAndLeaderboardModeSurviveBackgroundAndReturn() {
         let app = launch()
         let entered = enterState(app)
 
-        // Backgrounding makes the scene save its state; the next launch restores it.
         XCUIDevice.shared.press(.home)
-        app.terminate()
-        app.launchArguments = []  // no reset on the second launch, so the saved scene state is what gets tested
-        app.launch()
-        XCTAssertTrue(app.buttons["Hole 1"].waitForExistence(timeout: 10) || app.buttons["Gross"].waitForExistence(timeout: 10))
+        // The Home Screen takes over; the app's own state is not reported reliably in the simulator, so just wait.
+        Thread.sleep(forTimeInterval: 2)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
         XCTAssertEqual(snapshot(app), entered)
     }
 }
