@@ -2,7 +2,7 @@
 // string from the server, including player names, goes in as text).
 import {
   canEnterScore, draftsFromGames, formatCents, formatToPar, gameLabel, gamesRequest, GAMES, joinLink, looksLikeEmail, MIN_PASSWORD,
-  nameMap, normalizeOutingCode, routeFromPath, SCORING_BASIS_LABEL, scoreGrid, spacedCode, statusWords, transferSentences,
+  createViewClock, gameStatusLine, gamesFormPlan, nameMap, normalizeOutingCode, routeFromPath, SCORING_BASIS_LABEL, scoreGrid, spacedCode, statusWords, transferSentences,
 } from "./lib.js";
 import { encodeQr, qrPath } from "./qr.js";
 
@@ -18,12 +18,12 @@ const state = {
   view: null,
   courses: null,
   busy: false,
-  seq: 0,
   gamesDirty: false,
   drafts: null,
 };
 let outingParts = null;
 let pollTimer = null;
+const viewClock = createViewClock();
 
 class ApiError extends Error {
   constructor(status, code, message, games) {
@@ -349,8 +349,23 @@ function updateOuting() {
 
 function updateGames(final) {
   const parts = outingParts;
-  // Keep what a golfer is typing: do not redraw the games form while it has focus or unsaved edits.
-  if (state.gamesDirty || parts.games.contains(document.activeElement)) return;
+  const plan = gamesFormPlan({ final, dirty: state.gamesDirty, focused: parts.games.contains(document.activeElement) });
+  if (plan.action === "keep-edits") {
+    // Keep what a golfer is typing, but show what the server says about each game.
+    for (const g of GAMES) {
+      const line = gameStatusLine(state.view.settlement.games.find((x) => x.gameKind === g.kind), state.drafts[g.kind].enabled);
+      const el = parts.games.querySelector(`[data-status="${g.kind}"]`);
+      if (el) {
+        el.className = line.className;
+        el.textContent = line.text;
+      }
+    }
+    return;
+  }
+  if (plan.action === "discard-edits") {
+    state.gamesDirty = false;
+    notify("This outing was finished, so the games are locked. Your unsaved changes to the games were not saved.");
+  }
   state.drafts = draftsFromGames(state.view.games);
   drawGames(final);
 }
@@ -363,6 +378,7 @@ function drawGames(final) {
   const items = GAMES.map((g) => {
     const d = state.drafts[g.kind];
     const st = view.settlement.games.find((x) => x.gameKind === g.kind);
+    const line = gameStatusLine(st, d.enabled);
     const stakeId = `stake-${g.kind}`;
     const stake = h("input", { id: stakeId, class: "stake", type: "text", inputmode: "decimal", autocomplete: "off", value: d.stake, placeholder: "0", disabled: final, oninput: (e) => { d.stake = e.target.value; e.target.removeAttribute("aria-invalid"); dirty(); } });
     return h("div", { class: "game" },
@@ -372,7 +388,7 @@ function drawGames(final) {
         h("div", { class: "field" }, h("label", { for: stakeId }, "Stake in dollars"), h("div", { class: "stake-wrap" }, h("span", {}, "$"), stake)),
         g.kind === "skins" ? h("label", { class: "check" }, h("input", { type: "checkbox", checked: d.skinsCarryover, disabled: final, onchange: (e) => { d.skinsCarryover = e.target.checked; dirty(); } }), "Carryover") : null,
         g.kind === "nassau" ? h("label", { class: "check" }, h("input", { type: "checkbox", checked: d.nassauAutoPress, disabled: final, onchange: (e) => { d.nassauAutoPress = e.target.checked; dirty(); } }), "Auto-press") : null),
-      st ? h("p", { class: `status ${st.status}` }, statusWords(st.status), st.message ? `. ${st.message}` : "") : h("p", { class: "quiet small" }, d.enabled ? "Save to start this game." : "Off"));
+      h("p", { class: line.className, "data-status": g.kind }, line.text));
   });
   const save = h("button", { type: "submit", class: "btn btn-primary", disabled: final }, "Save games");
   const form = h("form", { class: "games", novalidate: true, onsubmit: async (e) => {
@@ -390,7 +406,7 @@ function drawGames(final) {
     try {
       const r = await api("PUT", `/outings/${state.code}/games`, req.body);
       state.gamesDirty = false;
-      applyView(r.data);
+      applyWrite(r.data);
       state.drafts = draftsFromGames(state.view.games);
       drawGames(false); // the form kept focus, so applyView left it alone; show what the server now holds
       notify("Games saved.", true);
@@ -437,6 +453,11 @@ function qrSvg(text) {
 }
 
 // ---- writes ---------------------------------------------------------------------------------------------------------
+function applyWrite(view) {
+  viewClock.wrote(); // a poll that started before this write now holds older data than the golfer has seen
+  applyView(view);
+}
+
 function applyView(view) {
   state.view = view;
   updateOuting();
@@ -452,7 +473,7 @@ function openScoreSheet(player, hole, current) {
     try {
       const r = await api("PUT", `/outings/${state.code}/scores`, { hole, strokes: n, golferId: player.golferId });
       clearNotice();
-      applyView(r.data);
+      applyWrite(r.data);
     } catch (ex) {
       notify(ex.message);
     }
@@ -486,7 +507,7 @@ async function finishOuting(voidGames) {
   try {
     const r = await api("POST", `/outings/${state.code}/finalize`, voidGames.length ? { voidGames } : {});
     clearNotice();
-    applyView(r.data);
+    applyWrite(r.data);
     notify("The outing is finished and the tab is saved.", true);
   } catch (ex) {
     if (ex.code === "unresolved_games" && Array.isArray(ex.games) && ex.games.length) {
@@ -502,10 +523,10 @@ async function finishOuting(voidGames) {
 // ---- polling --------------------------------------------------------------------------------------------------------
 async function refresh() {
   if (!state.code || !outingParts) return;
-  const seq = ++state.seq;
+  const ticket = viewClock.begin();
   try {
     const r = await api("GET", `/outings/${state.code}`);
-    if (seq === state.seq && outingParts) applyView(r.data);
+    if (viewClock.isCurrent(ticket) && outingParts) applyView(r.data);
   } catch (ex) {
     if (ex.code !== "offline" && ex.status !== 401) notify(ex.message);
   }

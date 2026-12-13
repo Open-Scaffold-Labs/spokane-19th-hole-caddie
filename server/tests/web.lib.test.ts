@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { normalizeOutingCode as serverNormalize } from "../src/outingCode.ts";
 import { SCORING_BASIS_LABEL as SERVER_LABEL, MAX_STAKE_CENTS as SERVER_MAX } from "../src/games.ts";
 import {
-  canEnterScore, centsToInput, draftsFromGames, formatCents, formatToPar, gamesRequest, GAMES, joinLink, looksLikeEmail, MAX_STAKE_CENTS,
+  canEnterScore, centsToInput, createViewClock, gameStatusLine, gamesFormPlan, draftsFromGames, formatCents, formatToPar, gamesRequest, GAMES, joinLink, looksLikeEmail, MAX_STAKE_CENTS,
   nameMap, normalizeOutingCode, parseDollarsToCents, routeFromPath, SCORING_BASIS_LABEL, scoreGrid, spacedCode, transferSentences,
 } from "../../web/lib.js";
 
@@ -152,5 +152,58 @@ describe("web source rules", () => {
     const css = read("styles.css");
     for (const m of css.matchAll(/#[0-9a-fA-F]{3,8}\b/g)) assert.ok(allowed.has(m[0].toLowerCase()), `unexpected color ${m[0]}`);
     assert.doesNotMatch(css, /backdrop-filter|blur\(/);
+  });
+});
+
+describe("web/lib.js view clock (polls never overwrite newer data)", () => {
+  it("accepts the newest read when nothing was written", () => {
+    const c = createViewClock();
+    assert.equal(c.isCurrent(c.begin()), true);
+  });
+  it("drops a read superseded by a newer read", () => {
+    const c = createViewClock();
+    const a = c.begin();
+    const b = c.begin();
+    assert.equal(c.isCurrent(a), false);
+    assert.equal(c.isCurrent(b), true);
+  });
+  it("drops a poll that started before a write landed", () => {
+    const c = createViewClock();
+    const poll = c.begin();
+    c.wrote();
+    assert.equal(c.isCurrent(poll), false);
+  });
+  it("accepts a poll that started after the write", () => {
+    const c = createViewClock();
+    c.wrote();
+    assert.equal(c.isCurrent(c.begin()), true);
+  });
+  it("drops a stale poll even after a fresh one is requested and a second write lands", () => {
+    const c = createViewClock();
+    const a = c.begin();
+    c.wrote();
+    const b = c.begin();
+    c.wrote();
+    assert.equal(c.isCurrent(a), false);
+    assert.equal(c.isCurrent(b), false);
+    assert.equal(c.isCurrent(c.begin()), true);
+  });
+});
+
+describe("web/lib.js games form plan", () => {
+  it("redraws when the form is clean", () => assert.deepEqual(gamesFormPlan({ final: false, dirty: false, focused: false }), { action: "redraw" }));
+  it("keeps edits while the outing is open and the golfer is typing", () => {
+    assert.equal(gamesFormPlan({ final: false, dirty: true, focused: false }).action, "keep-edits");
+    assert.equal(gamesFormPlan({ final: false, dirty: false, focused: true }).action, "keep-edits");
+  });
+  it("always locks on a finished outing, and flags discarded edits", () => {
+    assert.equal(gamesFormPlan({ final: true, dirty: false, focused: true }).action, "redraw");
+    assert.equal(gamesFormPlan({ final: true, dirty: true, focused: true }).action, "discard-edits");
+  });
+  it("status line shows the server status, or a hint before the game exists", () => {
+    assert.deepEqual(gameStatusLine(undefined, false), { className: "quiet small", text: "Off" });
+    assert.deepEqual(gameStatusLine(undefined, true), { className: "quiet small", text: "Save to start this game." });
+    assert.match(gameStatusLine({ status: "in_progress", message: "Two holes left" }, true).text, /\. Two holes left$/);
+    assert.match(gameStatusLine({ status: "in_progress" }, true).className, /^status in_progress$/);
   });
 });

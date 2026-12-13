@@ -209,3 +209,48 @@ export function gamesRequest(drafts) {
   }
   return { ok: true, body: { games } };
 }
+
+// ---- keeping the view fresh ----------------------------------------------------------------------------------------
+/**
+ * Orders reads against writes so an older answer never replaces a newer one. A read takes a ticket when it starts. Any
+ * newer read, or any write the golfer's own phone has applied since, makes that ticket stale and its answer is dropped.
+ * @returns {{ begin: () => number, wrote: () => void, isCurrent: (ticket: number) => boolean }}
+ */
+export function createViewClock() {
+  let reads = 0;
+  let writes = 0;
+  /** @type {Map<number, number>} */
+  const writesAtStart = new Map();
+  return {
+    begin() {
+      const ticket = ++reads;
+      writesAtStart.set(ticket, writes);
+      writesAtStart.delete(ticket - 64); // old tickets can no longer be current; keep the map small
+      return ticket;
+    },
+    wrote() {
+      writes++;
+    },
+    isCurrent(ticket) {
+      return ticket === reads && writesAtStart.get(ticket) === writes;
+    },
+  };
+}
+
+/**
+ * What the games form does when a fresh view arrives.
+ * "redraw": nothing to protect. "keep-edits": open outing, golfer is mid-edit, so leave the inputs and refresh only the
+ * status lines. "discard-edits": the outing was finished, so the form locks and unsaved edits are dropped (and said so).
+ * @param {{ final: boolean, dirty: boolean, focused: boolean }} s
+ * @returns {{ action: "redraw" | "keep-edits" | "discard-edits" }}
+ */
+export function gamesFormPlan({ final, dirty, focused }) {
+  if (final) return { action: dirty ? "discard-edits" : "redraw" };
+  return { action: dirty || focused ? "keep-edits" : "redraw" };
+}
+
+/** The status line under a game: its CSS class and words. @param {{ status: string, message?: string } | undefined} st @param {boolean} enabled */
+export function gameStatusLine(st, enabled) {
+  if (st) return { className: `status ${st.status}`, text: `${statusWords(st.status)}${st.message ? `. ${st.message}` : ""}` };
+  return { className: "quiet small", text: enabled ? "Save to start this game." : "Off" };
+}

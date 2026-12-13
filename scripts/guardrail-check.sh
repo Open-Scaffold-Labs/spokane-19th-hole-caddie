@@ -19,8 +19,10 @@ CODE_PATHS=(Packages/SpokaneGolfCore/Sources Packages/SpokaneGolfCore/Tests Pack
 CODE_INCLUDES=(--include='*.swift' --include='*.yml' --include='*.plist' --include='*.entitlements' --include='*.sql' --include='*.sh' --include='*.py' --include='*.ts' --include='*.json'
   --include='*.js' --include='*.html' --include='*.css' --include='*.webmanifest' --include='*.kt' --include='*.kts' --include='*.xml' --include='*.toml')
 # This script names the patterns it looks for, so it never scans itself.
-# Generated folders (Gradle output, caches, installed packages) are never scanned.
-CODE_EXCLUDES=(--exclude=guardrail-check.sh --exclude-dir=build --exclude-dir=.gradle --exclude-dir=node_modules)
+CODE_EXCLUDES=(--exclude=guardrail-check.sh)
+# Generated folders (Gradle output and caches under android/, installed packages under web/) are dropped after grep, by
+# path, so a directory that merely shares the name (App/.../build, say) is still scanned.
+drop_generated() { grep -vE '^(\./)?(android/(.*/)?(build|\.gradle|node_modules)|web/(.*/)?node_modules)/'; }
 # App code only (no network APIs at all); scripts/ legitimately fetch public data at build time, outside the app.
 APP_PATHS=(Packages/SpokaneGolfCore/Sources App project.yml)
 
@@ -29,7 +31,7 @@ failures=0
 check_code() {
   local label="$1" pattern="$2" hits
   # Comment-only lines in SQL and shell/Python (for example "-- no SQLite blobs") document a rule; they do not break it.
-  hits="$(grep -rInE "${CODE_INCLUDES[@]}" "${CODE_EXCLUDES[@]}" -e "$pattern" "${CODE_PATHS[@]}" 2>/dev/null \
+  hits="$(grep -rInE "${CODE_INCLUDES[@]}" "${CODE_EXCLUDES[@]}" -e "$pattern" "${CODE_PATHS[@]}" 2>/dev/null | drop_generated \
     | grep -vE '\.sql:[0-9]+:[[:space:]]*--|\.(sh|py):[0-9]+:[[:space:]]*#')"
   if [ -n "$hits" ]; then
     echo "FAIL: $label"
@@ -58,7 +60,7 @@ check_app() {
 SCOPED_DIRS_REGEX='^App/Spokane19thHoleCaddie/(Voice|Location|Intents)/'
 check_scoped() {
   local label="$1" pattern="$2" extra_dir="${3:-}" hits
-  hits="$(grep -rInE "${CODE_INCLUDES[@]}" "${CODE_EXCLUDES[@]}" -e "$pattern" "${CODE_PATHS[@]}" 2>/dev/null \
+  hits="$(grep -rInE "${CODE_INCLUDES[@]}" "${CODE_EXCLUDES[@]}" -e "$pattern" "${CODE_PATHS[@]}" 2>/dev/null | drop_generated \
     | grep -vE '\.sql:[0-9]+:[[:space:]]*--|\.(sh|py):[0-9]+:[[:space:]]*#' | grep -vE "$SCOPED_DIRS_REGEX")"
   if [ -n "$extra_dir" ]; then hits="$(printf '%s\n' "$hits" | grep -vE "^App/Spokane19thHoleCaddie/${extra_dir}/" | sed '/^$/d')"; fi
   if [ -n "$hits" ]; then
@@ -79,7 +81,7 @@ check_scoped "AppIntents only in App/.../Intents"         'import[[:space:]]+App
 # App/Spokane19thHoleCaddie/Sync/. Everywhere else, including SpokaneGolfCore, they still fail. Web sockets, web views,
 # Network.framework, openURL and the other network APIs stay blocked everywhere, Sync included.
 SYNC_DIR_REGEX='^App/Spokane19thHoleCaddie/Sync/'
-sync_hits="$(grep -rInE "${CODE_INCLUDES[@]}" "${CODE_EXCLUDES[@]}" -e 'URLSession|URLRequest|FoundationNetworking' "${CODE_PATHS[@]}" 2>/dev/null \
+sync_hits="$(grep -rInE "${CODE_INCLUDES[@]}" "${CODE_EXCLUDES[@]}" -e 'URLSession|URLRequest|FoundationNetworking' "${CODE_PATHS[@]}" 2>/dev/null | drop_generated \
   | grep -vE '\.sql:[0-9]+:[[:space:]]*--|\.(sh|py):[0-9]+:[[:space:]]*#' | grep -vE "$SYNC_DIR_REGEX")"
 if [ -n "$sync_hits" ]; then
   echo "FAIL: URLSession and URLRequest only in App/.../Sync"
@@ -141,8 +143,8 @@ android_check "android: no Firebase, Crashlytics, analytics or Play services SDK
 android_check "android: no SQLite or Room"                           'androidx\.room|androidx\.sqlite|SQLiteOpenHelper|SQLiteDatabase|android\.database\.sqlite|sqlite3|\.sqlite\b|room-runtime|room-compiler|sqldelight'
 
 # Brand names are checked everywhere in the repo (code, docs, data, CI), not only in code paths.
-brand_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=build --exclude-dir=.gradle --exclude=guardrail-check.sh -e "$BRAND_PATTERN" . 2>/dev/null)"
-reference_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=migrations --exclude-dir=build --exclude-dir=.gradle --exclude=guardrail-check.sh -e "$REFERENCE_PATTERN" . 2>/dev/null)"
+brand_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude-dir=node_modules --exclude-dir=dist --exclude=guardrail-check.sh -e "$BRAND_PATTERN" . 2>/dev/null | drop_generated)"
+reference_hits="$(grep -rIniE --exclude-dir=.git --exclude-dir=.build --exclude-dir=DerivedData --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=migrations --exclude=guardrail-check.sh -e "$REFERENCE_PATTERN" . 2>/dev/null | drop_generated)"
 brand_hits="$(printf '%s\n%s' "$brand_hits" "$reference_hits" | sed '/^$/d')"
 if [ -n "$brand_hits" ]; then
   echo "FAIL: no third-party golf brand names"
