@@ -141,4 +141,83 @@ class VoiceScoreUndoTest {
         assertTrue(other.scores.isEmpty())
         assertEquals(VoiceCaddieController.ROUND_CHANGED, c2.lastReply?.text)
     }
+
+    private fun FakeVoiceHost.newRound() { roundGeneration += 1; journal = ShotJournal(); scores.clear() }
+
+    @Test fun q1_aScoreWrittenThenARoundChangeBeforeTheCallbackNeverReachesTheNewJournal() {
+        val host = FakeVoiceHost().apply { scores[3] = 4 }
+        val c = controller(host)
+        // Complete the write itself, but hold the app's completion callback until the round has changed.
+        var held: (() -> Unit)? = null
+        val inner = host
+        val late = object : VoiceHost by inner {
+            override fun setScore(hole: Int, strokes: Int?, roundGeneration: Long, done: (ScoreResult) -> Unit) =
+                inner.setScore(hole, strokes, roundGeneration) { r -> held = { done(r) } }
+        }
+        val lc = controller(late)
+        lc.log("hole 3 I made a five")
+        assertEquals(5, host.scores[3])
+        host.newRound()
+        held!!.invoke()
+        assertTrue("old score is not appended to the new round", host.journal.isEmpty)
+        assertEquals(VoiceCaddieController.ROUND_CHANGED, lc.lastReply?.text)
+        lc.submit("undo")
+        assertTrue(host.scores.isEmpty())
+        assertTrue(host.journal.isEmpty)
+        assertEquals(c.statusLine, VoiceCaddieController.IDLE_STATUS)
+    }
+
+    @Test fun q2_aShotAndANoteQueuedBehindAScoreAreDroppedAfterARoundChange() {
+        val host = FakeVoiceHost().apply { deferScores = true }
+        val c = controller(host)
+        c.log("hole 3 I made a five")
+        c.log("note: pin was tucked")
+        c.log("driver 250 yards")
+        assertEquals(1, host.pendingWrites.size)
+        host.newRound()
+        host.completeNextWrite()
+        assertTrue("nothing from the old round lands in the new journal", host.journal.isEmpty)
+        assertEquals(VoiceCaddieController.ROUND_CHANGED, c.lastReply?.text)
+    }
+
+    @Test fun q2_aQueuedEditLastClubIsDroppedAfterARoundChange() {
+        val host = FakeVoiceHost().apply { deferScores = true }
+        val c = controller(host)
+        c.log("hole 3 I made a five")
+        c.log("change club to seven iron")
+        host.newRound()
+        host.journal = host.journal.appendShot(com.openscaffoldlabs.spokanegolf.core.voice.ShotDraft(3, com.openscaffoldlabs.spokanegolf.core.Club.DRIVER), 1L).journal
+        host.completeNextWrite()
+        assertEquals("the new round's shot is not edited", 1, host.journal.entries.size)
+        assertEquals(VoiceCaddieController.ROUND_CHANGED, c.lastReply?.text)
+    }
+
+    @Test fun q2_aQueuedUndoDoesNotTouchANonScoreEntryOfTheNewRound() {
+        val host = FakeVoiceHost().apply { deferScores = true }
+        val c = controller(host)
+        c.log("hole 3 I made a five")
+        c.submit("undo")
+        host.newRound()
+        val shot = com.openscaffoldlabs.spokanegolf.core.voice.ShotDraft(3, com.openscaffoldlabs.spokanegolf.core.Club.DRIVER)
+        host.journal = host.journal.appendNote(3, "new round note", 1L).journal.appendShot(shot, 2L).journal
+        host.completeNextWrite()
+        assertEquals(2, host.journal.activeEntries().size)
+        assertEquals(VoiceCaddieController.ROUND_CHANGED, c.lastReply?.text)
+    }
+
+    @Test fun q2_aQueuedRedoDoesNotRestoreAnythingInTheNewRound() {
+        val host = FakeVoiceHost()
+        val c = controller(host)
+        c.log("note: first")
+        host.deferScores = true
+        c.log("hole 3 I made a five")
+        c.submit("undo")
+        c.submit("undo")
+        c.submit("redo")
+        host.newRound()
+        host.journal = host.journal.appendNote(3, "n", 1L).journal.let { it.undoLast(2L)!!.journal }
+        while (host.pendingWrites.isNotEmpty()) host.completeNextWrite()
+        assertEquals("the new round's undone note stays undone", 0, host.journal.activeEntries().size)
+        assertEquals(VoiceCaddieController.ROUND_CHANGED, c.lastReply?.text)
+    }
 }
