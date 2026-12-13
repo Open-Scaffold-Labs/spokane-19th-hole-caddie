@@ -76,6 +76,17 @@ data class MicUi(
     val onDevice: Boolean = true,
 )
 
+/**
+ * Where the voice goes, in plain words, for what this phone can do right now. Never claims on-device processing the
+ * phone does not have: without an on-device recognizer the phone's own speech service listens, and it may use its maker's
+ * server. This app never saves the audio or sends it anywhere itself.
+ */
+internal fun voicePrivacyLine(mic: MicUi): String = when {
+    !mic.available -> "This phone has no speech recognizer, so nothing you say is heard. Type instead."
+    mic.onDevice -> "Your voice is turned into text on your phone and is never saved or sent by this app."
+    else -> "This phone has no on-device recognizer, so it uses the phone's own speech service. That service may send your voice to its maker's servers. This app never saves your voice or sends it anywhere itself."
+}
+
 /** Hold to talk, "Hey Spokane" for an active round, a text box, and the confirmation chip. Wires the engine to the screen. */
 @Composable
 fun VoiceCaddieBar(viewModel: AppViewModel, state: AppState, host: VoiceHost, roundActive: Boolean, modifier: Modifier = Modifier) {
@@ -178,7 +189,7 @@ fun VoiceCaddieBarContent(
             Quiet(if (competitionMode) "Flat distances only" else "On your phone")
         }
         badge()
-        if (!introSeen) FirstRunIntro(onIntroDone)
+        if (!introSeen) FirstRunIntro(mic, onIntroDone)
         MicNotice(mic, onAllowMic, onOpenSettings)
         TalkButton(mic, onTalkStart, onTalkEnd)
         (mic.engineState as? VoiceEngineState.Unavailable)?.let { Text(it.message, style = MaterialTheme.typography.bodySmall, color = YardageColors.Now) }
@@ -203,12 +214,12 @@ fun VoiceCaddieBarContent(
 
 /** First-run explanation, shown once: how to wake the caddie, what it can log, and where the voice goes. */
 @Composable
-private fun FirstRunIntro(onDone: () -> Unit) {
+private fun FirstRunIntro(mic: MicUi, onDone: () -> Unit) {
     Heading("Meet your Voice Caddie")
     Body("Say \"Hey Spokane\" during a round, or hold the button, then talk the way you would to a playing partner.")
     Quiet("Try: \"hole 4, five\", \"seven iron, 150 out, short right\", \"note, pulled it left\", \"change club to eight iron\", \"undo\".")
     Quiet("Setup by voice: \"I'm a 14 handicap, I play Downriver, I hit my driver 240, I miss right.\"")
-    Body("Your voice is turned into text on your phone and is never saved or sent by this app. The microphone is used only while this screen is open. \"Hey Spokane\" is off until you turn it on below.")
+    Body("${voicePrivacyLine(mic)} The microphone is used only while this screen is open. \"Hey Spokane\" is off until you turn it on below.")
     YbButton("Got it", onDone)
 }
 
@@ -230,7 +241,7 @@ private fun MicNotice(mic: MicUi, onAllow: () -> Unit, onOpenSettings: () -> Uni
             }
         }
         else -> {
-            Body("Hold to talk uses the microphone only while this screen is open. Your voice is turned into text on your phone and is never saved or sent by this app.")
+            Body("Hold to talk uses the microphone only while this screen is open. ${voicePrivacyLine(mic)}")
             YbButton("Allow microphone", onAllow)
         }
     }
