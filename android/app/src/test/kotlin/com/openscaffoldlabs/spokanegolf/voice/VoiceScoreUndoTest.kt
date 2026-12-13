@@ -106,4 +106,39 @@ class VoiceScoreUndoTest {
         assertTrue(host.journal.isEmpty)
         assertEquals(VoiceCaddieController.ROUND_CHANGED, c.lastReply?.text)
     }
+
+    @Test fun s23_aScoreIssuedInRoundAAndWrittenAfterASwitchWritesNothingToRoundB() {
+        val host = FakeVoiceHost().apply { deferScores = true }
+        val c = controller(host)
+        c.log("hole 3 I made a five")
+        host.roundGeneration += 1 // new round or course switch before the write lands
+        host.journal = ShotJournal()
+        host.completeNextWrite()
+        assertTrue("nothing written into the new round", host.scores.isEmpty())
+        assertTrue(host.journal.isEmpty)
+        assertEquals(VoiceCaddieController.ROUND_CHANGED, c.lastReply?.text)
+    }
+
+    @Test fun s23_undoAndRedoInFlightAcrossARoundChangeWriteNothing() {
+        val host = FakeVoiceHost()
+        val c = controller(host)
+        c.log("hole 3 I made a five")
+        host.deferScores = true
+        c.submit("undo")
+        host.roundGeneration += 1
+        host.completeNextWrite()
+        assertEquals("the new round keeps its own state", 5, host.scores[3])
+        assertEquals(VoiceCaddieController.ROUND_CHANGED, c.lastReply?.text)
+
+        val other = FakeVoiceHost()
+        val c2 = controller(other)
+        c2.log("hole 3 I made a five")
+        c2.submit("undo")
+        other.deferScores = true
+        c2.submit("redo")
+        other.roundGeneration += 1
+        other.completeNextWrite()
+        assertTrue(other.scores.isEmpty())
+        assertEquals(VoiceCaddieController.ROUND_CHANGED, c2.lastReply?.text)
+    }
 }

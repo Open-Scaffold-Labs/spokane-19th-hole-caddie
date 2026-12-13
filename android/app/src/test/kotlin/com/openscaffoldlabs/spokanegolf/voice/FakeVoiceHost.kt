@@ -29,10 +29,13 @@ internal class FakeVoiceHost(override var competitionMode: Boolean = false, over
     /** When true, clearing a score is refused, like a score already sent to a shared outing. */
     var refuseClears = false
 
-    override fun setScore(hole: Int, strokes: Int?, done: (ScoreResult) -> Unit) {
+    override var roundGeneration = 0L
+    override fun setScore(hole: Int, strokes: Int?, roundGeneration: Long, done: (ScoreResult) -> Unit) {
         val write = {
             val previous = scores[hole]
-            if (strokes == null && refuseClears) {
+            if (roundGeneration != this.roundGeneration) {
+                done(ScoreResult(false, null, VoiceCaddieController.ROUND_CHANGED))
+            } else if (strokes == null && refuseClears) {
                 done(ScoreResult(false, previous, SHARED_REFUSAL))
             } else {
                 if (strokes == null) scores.remove(hole) else scores[hole] = strokes

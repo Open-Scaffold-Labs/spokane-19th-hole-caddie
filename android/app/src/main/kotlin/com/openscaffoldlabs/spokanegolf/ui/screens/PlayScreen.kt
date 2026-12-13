@@ -113,9 +113,10 @@ private class PlayVoiceHost : VoiceHost {
     override fun suggestedClub() = distances?.let { ClubRecommender.recommend(state.profile.bag, it.center, competitionMode) }
     override fun standingsLines() = StandingsLines.lines(state.display?.leaderboard.orEmpty())
     override fun scoreFor(hole: Int) = state.round.scores[hole]
-    override fun setScore(hole: Int, strokes: Int?, done: (ScoreResult) -> Unit) {
+    override val roundGeneration get() = viewModel.controller.roundGeneration
+    override fun setScore(hole: Int, strokes: Int?, roundGeneration: Long, done: (ScoreResult) -> Unit) {
         viewModel.scope.launch {
-            done(viewModel.ask { changeOwnScore(hole, strokes) })
+            done(viewModel.ask { changeOwnScoreIn(roundGeneration, hole, strokes) })
             viewModel.net { flushPending() }
         }
     }

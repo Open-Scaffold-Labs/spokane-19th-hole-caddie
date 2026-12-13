@@ -146,4 +146,21 @@ class VoiceSetupBagTest {
         assertNull(c.applyVoiceIntake(OnboardingIntake(typicalMiss = TypicalMiss.LEFT)))
         assertEquals(before, c.state.value.profile.bag)
     }
+
+    @Test fun s23_aVoiceScoreFromBeforeANewRoundOrCourseSwitchIsDropped() {
+        val c = Harness().controller()
+        val issuedIn = c.roundGeneration
+        c.changeOwnScoreIn(issuedIn, 3, 5).also { assertTrue(it.applied) }
+        c.newRound()
+        val late = c.changeOwnScoreIn(issuedIn, 4, 6)
+        assertTrue(!late.applied)
+        assertEquals(com.openscaffoldlabs.spokanegolf.voice.VoiceCaddieController.ROUND_CHANGED, late.reason)
+        assertTrue(c.state.value.round.scores.isEmpty())
+
+        val beforeSwitch = c.roundGeneration
+        c.selectCourse(SpokaneCourses.all.first { it.slug != c.state.value.round.courseSlug }.slug)
+        assertTrue(!c.changeOwnScoreIn(beforeSwitch, 2, 4).applied)
+        assertTrue(c.state.value.round.scores.isEmpty())
+        assertTrue(c.changeOwnScoreIn(c.roundGeneration, 2, 4).applied)
+    }
 }

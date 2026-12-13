@@ -46,7 +46,10 @@ interface VoiceHost {
      * Saves the score and then, once the app has committed (or refused) it, calls [done] with what really happened. The
      * app may take a moment, so the caller must not read [scoreFor] or assume success before [done] runs.
      */
-    fun setScore(hole: Int, strokes: Int?, done: (ScoreResult) -> Unit)
+    fun setScore(hole: Int, strokes: Int?, roundGeneration: Long, done: (ScoreResult) -> Unit)
+
+    /** Changes each time the round is replaced (new round or course switch). A score write carries the value seen when the command was issued. */
+    val roundGeneration: Long
     fun selectHole(hole: Int)
 
     /** This round's shots, notes and voice-logged scores. Reads the latest saved value, not a screen snapshot. */
@@ -321,8 +324,10 @@ class VoiceCaddieController(
     }
 
     /** The journal line and the reply come only after the app has committed the score, with the value it replaced. */
-    private fun recordScore(hole: Int, strokes: Int, staged: VoiceDraft) = enqueueScoreWork { finish ->
-        host.setScore(hole, strokes) { result ->
+    private fun recordScore(hole: Int, strokes: Int, staged: VoiceDraft) {
+        val issuedIn = host.roundGeneration
+        enqueueScoreWork { finish ->
+        host.setScore(hole, strokes, issuedIn) { result ->
             if (result.applied) {
                 host.saveJournal(host.journal.appendScore(hole, result.previous, strokes, now()).journal)
                 statusLine = "Logged."
@@ -331,6 +336,7 @@ class VoiceCaddieController(
                 refuse(result)
             }
             finish()
+        }
         }
     }
 
@@ -355,7 +361,9 @@ class VoiceCaddieController(
         undoLastLogged()
     }
 
-    private fun undoLastLogged() = enqueueScoreWork { finish ->
+    private fun undoLastLogged() {
+        val issuedIn = host.roundGeneration
+        enqueueScoreWork { finish ->
         val target = host.journal.activeEntries().lastOrNull()
         if (target == null) {
             statusLine = "Nothing to undo."
@@ -375,10 +383,11 @@ class VoiceCaddieController(
             afterUndo()
             return@enqueueScoreWork finish()
         }
-        host.setScore(requireNotNull(target.hole), target.beforeStrokes) { result ->
+        host.setScore(requireNotNull(target.hole), target.beforeStrokes, issuedIn) { result ->
             // Only a score that really went back is marked undone and called "Undone".
             if (result.applied) afterUndo() else refuse(result)
             finish()
+        }
         }
     }
 
@@ -393,7 +402,9 @@ class VoiceCaddieController(
         present(VoiceReply(why, ReplyHaptic.SHORT_TAP))
     }
 
-    private fun redo() = enqueueScoreWork { finish ->
+    private fun redo() {
+        val issuedIn = host.roundGeneration
+        enqueueScoreWork { finish ->
         val change = host.journal.redoLast(now())
         if (change == null) {
             present(VoiceReply("Nothing to restore.", ReplyHaptic.SHORT_TAP))
@@ -411,9 +422,10 @@ class VoiceCaddieController(
             afterRedo()
             return@enqueueScoreWork finish()
         }
-        host.setScore(requireNotNull(target.hole), target.afterStrokes) { result ->
+        host.setScore(requireNotNull(target.hole), target.afterStrokes, issuedIn) { result ->
             if (result.applied) afterRedo() else refuse(result)
             finish()
+        }
         }
     }
 

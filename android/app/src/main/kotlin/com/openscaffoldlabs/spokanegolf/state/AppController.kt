@@ -24,6 +24,7 @@ import com.openscaffoldlabs.spokanegolf.core.api.TokenStore
 import com.openscaffoldlabs.spokanegolf.core.journal.ShotJournal
 import com.openscaffoldlabs.spokanegolf.core.voice.OnboardingIntake
 import com.openscaffoldlabs.spokanegolf.voice.ScoreResult
+import com.openscaffoldlabs.spokanegolf.voice.VoiceCaddieController
 import com.openscaffoldlabs.spokanegolf.data.Account
 import com.openscaffoldlabs.spokanegolf.data.LocalOuting
 import com.openscaffoldlabs.spokanegolf.data.LocalPlayer
@@ -226,10 +227,15 @@ class AppController(private val deps: AppDependencies) {
 
     // ---- Round (Play tab) ------------------------------------------------------------------------------------------
 
+    /** Bumped whenever the round is replaced (new round or another course), so a late voice write can tell it is stale. */
+    @Volatile var roundGeneration: Long = 0L
+        private set
+
     fun selectCourse(slug: String) {
         val course = SpokaneCourses.bySlug(slug) ?: return notice(SpokaneCourseAllowlist.NOT_ALLOWED_MESSAGE)
         val round = _state.value.round
         if (round.courseSlug == slug) return
+        roundGeneration += 1
         update(round = RoundState(courseSlug = slug, tee = course.teeNames.first()))
         clearJournal()
     }
@@ -244,6 +250,7 @@ class AppController(private val deps: AppDependencies) {
     }
 
     fun newRound() {
+        roundGeneration += 1
         update(round = _state.value.round.copy(hole = 1, scores = emptyMap()))
         clearJournal()
     }
@@ -313,6 +320,15 @@ class AppController(private val deps: AppDependencies) {
      */
     fun setOwnScore(hole: Int, strokes: Int?) {
         changeOwnScore(hole, strokes)
+    }
+
+    /**
+     * A voice score write: applies only when the round is still the one the command was issued in. Otherwise nothing is
+     * written and the reply says so, so a late write never lands in a new round or on another course.
+     */
+    fun changeOwnScoreIn(issuedInGeneration: Long, hole: Int, strokes: Int?): ScoreResult {
+        if (issuedInGeneration != roundGeneration) return ScoreResult(false, null, VoiceCaddieController.ROUND_CHANGED)
+        return changeOwnScore(hole, strokes)
     }
 
     /** Same as [setOwnScore], and says whether the change applied and which committed score it replaced. */
