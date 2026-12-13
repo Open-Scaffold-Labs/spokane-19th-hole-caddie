@@ -17,6 +17,7 @@ struct MainTabView: View {
             TabView(selection: $session.selectedTab) {
                 ForEach(GolferSession.Tab.allCases) { tab in
                     content(for: tab, layout: .compact)
+                        .floatingTabBarClearance()
                         .tabItem { Label(tab.title, systemImage: tab.systemImage) }
                         .tag(tab)
                 }
@@ -46,7 +47,7 @@ struct MainTabView: View {
 
     private func twoPane(leading: PaneFrame, trailing: PaneFrame) -> some View {
         let band = CGFloat(trailing.minX - leading.maxX)
-        let swingFullWidth = session.selectedTab == .play && model.caddieMode == .swingCoach
+        let swingFullWidth = session.selectedTab == .play && model.caddieMode == .swingCoach && !model.swingCoachLocked
         return Group {
             if swingFullWidth {
                 // Swing Coach uses both panes: the frame on the leading side, the coach on the trailing side.

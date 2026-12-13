@@ -44,8 +44,10 @@ public enum SwingBiomechanicsAnalyzer {
     }
 
     public static func analyze(_ capture: SwingCapture) throws -> SwingAnalysisReport {
-        let frames = capture.frames
         let aspect = capture.aspectRatio
+        // A left/right swap in a few frames would flip a 40° turn to 140°, so put swapped pairs back first.
+        let swapGuard = SwingJointSwapGuard.corrected(capture.frames, aspectRatio: aspect)
+        let frames = swapGuard.frames
         let keyframes = try SwingKeyframeDetector.detect(frames, aspectRatio: aspect)
         let track = try SwingKeyframeDetector.handTrack(frames, aspectRatio: aspect)
 
@@ -81,6 +83,7 @@ public enum SwingBiomechanicsAnalyzer {
         var metrics: [SwingMetric] = []
         var findings: [SwingFinding] = []
         var notes: [String] = []
+        if let swapNote = swapGuard.note { notes.append(swapNote) }
 
         // Shoulder turn at Top.
         var shoulderTurn: Double?

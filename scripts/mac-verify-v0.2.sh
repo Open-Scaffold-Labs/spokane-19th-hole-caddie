@@ -6,7 +6,7 @@
 # /Applications/Xcode*.app that has iOS 27.1+ (or honor DEVELOPER_DIR if you set it yourself).
 # Idempotent: safe to re-run. Regenerates the git-ignored .xcodeproj, reuses or creates one iPhone 16 simulator
 # (393 x 852 pt) on an iOS 27.1+ runtime, and overwrites ./screenshots-local/ plus docs/screenshots/v0.2/. Nothing is pushed
-# or uploaded. The flow UI test attaches onboarding, home, play-voice-caddie, nineteenth-hole, my-bag and profile screenshots;
+# or uploaded. The flow UI test attaches onboarding, home, play-voice-caddie, nineteenth-hole, nineteenth-hole-gross (game blocks labelled Gross), my-bag, my-bag-bottom, profile and profile-bottom screenshots;
 # this script exports them as docs/screenshots/v0.2/iphone16-<name>.png and duo-closed-<name>.png.
 set -uo pipefail
 
@@ -138,7 +138,7 @@ if [ -n "$DUO_UDID" ]; then run_tests "$DUO_UDID" "$DUO_NAME" duo; else warn "No
 # The flow UI test attaches one screenshot per screen. Export them into docs/screenshots/v0.2 with a device prefix.
 SHOTS="$ROOT/docs/screenshots/v0.2"
 mkdir -p "$SHOTS"
-FLOW_NAMES="onboarding home play-voice-caddie nineteenth-hole my-bag profile"
+FLOW_NAMES="onboarding home home-bottom play-voice-caddie play-bottom nineteenth-hole nineteenth-hole-bottom nineteenth-hole-gross my-bag my-bag-bottom profile profile-bottom"
 # export_flow_shots XCRESULT PREFIX
 export_flow_shots() {
   local xcresult="$1" prefix="$2" dir name file
@@ -152,7 +152,7 @@ export_flow_shots() {
     file="$(/usr/bin/python3 -c 'import json,sys
 for t in json.load(open(sys.argv[1])):
     for a in t["attachments"]:
-        if a["suggestedHumanReadableName"].startswith(sys.argv[2]):
+        if a["suggestedHumanReadableName"].startswith(sys.argv[2] + "_"):
             print(a["exportedFileName"]); sys.exit()' "$dir/manifest.json" "$name" 2>/dev/null)"
     if [ -n "$file" ]; then
       cp "$dir/$file" "$SHOTS/$prefix-$name.png"
@@ -241,7 +241,8 @@ cat <<'EOF'
 
 Check each screenshot:
   docs/screenshots/v0.2/iphone16-*.png and duo-closed-*.png: onboarding, home, play-voice-caddie (the confirmation chip with
-  Log / Edit / Undo), nineteenth-hole, my-bag, profile. Yardage Book look, no emoji, no frosted glass.
+  Log / Edit / Undo), nineteenth-hole, nineteenth-hole-gross (game blocks labelled Gross), my-bag, my-bag-bottom, profile, profile-bottom (scrolled to the end: the last row
+  must clear the floating tab bar). Yardage Book look, no emoji, no frosted glass.
   phone-393x852.png, duo-closed-466x678.png: Home in a single pane with the bottom tab bar.
   swing-coach-phone-393x852.png: Swing Coach with sample label, keyframes, privacy badge.
   phone-landscape-two-pane-852x393.png, duo-open-951x669.png: two panes (sidebar left, section right), blank gutter on the

@@ -34,7 +34,9 @@ public enum DefaultBagBuilder {
         }
     }
 
-    public static func bag(for range: HandicapRange, driverYards: Int) -> [ClubEntry] {
+    /// Every carry here is a default, so every club is flagged as an estimate, except the driver when the golfer
+    /// supplied that number themselves.
+    public static func bag(for range: HandicapRange, driverYards: Int, driverEntered: Bool = false) -> [ClubEntry] {
         var previous: Int?
         var entries: [ClubEntry] = []
         for club in clubs(for: range) {
@@ -45,7 +47,7 @@ public enum DefaultBagBuilder {
             // Keep every club at least 3 yards shorter than the one before it, even for very short drivers.
             if let previous, carry > previous - 3 { carry = max(ClubEntry.carryRange.lowerBound, previous - 3) }
             previous = carry
-            entries.append(ClubEntry(club: club, carryYards: carry))
+            entries.append(ClubEntry(club: club, carryYards: carry, isEstimate: !(club == .driver && driverEntered)))
         }
         return entries
     }

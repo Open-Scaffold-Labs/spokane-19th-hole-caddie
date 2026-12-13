@@ -24,6 +24,7 @@ struct HomeView: View {
             .padding(16)
         }
         .scrollIndicators(.hidden)
+        .floatingTabBarClearance()
         .screenRoot("home.root")
     }
 

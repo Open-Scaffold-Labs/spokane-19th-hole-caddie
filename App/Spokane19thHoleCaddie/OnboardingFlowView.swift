@@ -13,6 +13,8 @@ struct OnboardingFlowView: View {
     let mode: LayoutMode
     @State private var heardLine: String?
     @State private var voiceText = ""
+    @FocusState private var voiceFieldFocused: Bool
+    private static let voiceFieldID = "onboarding.voiceField"
 
     var body: some View {
         Group {
@@ -46,15 +48,25 @@ struct OnboardingFlowView: View {
 
     private var column: some View {
         VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    YardageHeader(title: headerTitle, subtitle: headerSubtitle)
-                    stageContent
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        YardageHeader(title: headerTitle, subtitle: headerSubtitle)
+                        stageContent
+                    }
+                    .padding(16)
                 }
-                .padding(16)
+                .scrollIndicators(.hidden)
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: voiceFieldFocused) { _, focused in
+                    guard focused else { return }
+                    // Wait for the keyboard to finish rising, then bring the field above the Back / Next bar.
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(350))
+                        withAnimation { proxy.scrollTo(Self.voiceFieldID, anchor: .bottom) }
+                    }
+                }
             }
-            .scrollIndicators(.hidden)
-            .scrollDismissesKeyboard(.interactively)
             footer
         }
     }
@@ -110,8 +122,15 @@ struct OnboardingFlowView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(YardageBook.sheet)
-        .overlay(alignment: .top) { Rectangle().fill(YardageBook.hairline).frame(height: 1) }
+        // The bar's divider and fill run to the screen edge on every side, including the trailing safe area on the
+        // iPhone Duo closed, while the buttons stay inside the safe area.
+        .background {
+            VStack(spacing: 0) {
+                Rectangle().fill(YardageBook.hairline).frame(height: 1)
+                YardageBook.sheet
+            }
+            .ignoresSafeArea(edges: [.leading, .trailing, .bottom])
+        }
     }
 
     private var nextTitle: String {
@@ -218,7 +237,7 @@ struct OnboardingFlowView: View {
                 ) {
                     session.updateProfile { profile in
                         profile.handicapRange = range
-                        profile.rebuildBag(driverYards: profile.driverYards ?? range.typicalDriverYards)
+                        profile.rebuildBag(driverYards: profile.driverYards ?? range.typicalDriverYards, driverEntered: profile.driverCarryIsEntered)
                     }
                 }
             }
@@ -364,6 +383,7 @@ struct OnboardingFlowView: View {
                 .foregroundStyle(YardageBook.quietInk)
             HStack(spacing: 8) {
                 TextField("Or type it here", text: $voiceText)
+                    .focused($voiceFieldFocused)
                     .font(YardageBook.body)
                     .padding(.horizontal, 12)
                     .frame(minHeight: DuoLayoutRules.minTouchTargetPt)
@@ -379,6 +399,7 @@ struct OnboardingFlowView: View {
                 .disabled(voiceText.trimmingCharacters(in: .whitespaces).isEmpty)
                 .accessibilityIdentifier("onboarding.voiceSend")
             }
+            .id(Self.voiceFieldID)
             if let heardLine {
                 Text(heardLine)
                     .font(YardageBook.caption)

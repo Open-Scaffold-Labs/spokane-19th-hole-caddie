@@ -340,6 +340,60 @@ final class GolferSessionTests: XCTestCase {
         XCTAssertTrue(again.showsOnboarding, "nothing was left on disk")
     }
 
+    // MARK: Microphone lifecycle
+
+    func testLeavingTheForegroundStopsTheMicrophoneAndWakeListener() {
+        let (session, _) = makeSession(arguments: [GolferSession.uiTestSkipOnboardingArgument])
+        session.updateProfile { $0.voice.heySpokaneEnabled = true }
+        session.startRound(course: .downriver)
+        XCTAssertEqual(session.voice.phase, .active)
+
+        for phase in [VoiceListeningPolicy.Phase.inactive, .background] {
+            session.voice.appPhaseChanged(.active)
+            session.voice.appPhaseChanged(phase)
+            XCTAssertEqual(session.voice.phase, phase)
+            XCTAssertEqual(session.voice.engine.state, .idle, "the microphone is closed when the app is \(phase)")
+            XCTAssertFalse(session.voice.engine.isWakeEnabled, "Hey Spokane is off when the app is \(phase)")
+            // A refresh while away (a toggle, a round change) must not reopen it.
+            session.voice.refreshWake()
+            XCTAssertEqual(session.voice.engine.state, .idle)
+            XCTAssertFalse(session.voice.engine.isWakeEnabled)
+        }
+        session.voice.appPhaseChanged(.active)
+        XCTAssertEqual(session.voice.phase, .active)
+    }
+
+    func testStopListeningClosesTheMicrophoneOnDemand() {
+        let (session, _) = makeSession(arguments: [GolferSession.uiTestSkipOnboardingArgument])
+        session.voice.stopListening()
+        XCTAssertEqual(session.voice.engine.state, .idle)
+        XCTAssertFalse(session.voice.engine.isWakeEnabled)
+    }
+
+    func testHeySpokaneIsOffByDefaultAndNotListeningWithoutARound() {
+        let (session, _) = makeSession(arguments: [GolferSession.uiTestSkipOnboardingArgument])
+        XCTAssertFalse(session.profile.voice.heySpokaneEnabled)
+        session.updateProfile { $0.voice.heySpokaneEnabled = true }
+        session.voice.refreshWake()
+        XCTAssertFalse(session.voice.engine.isWakeEnabled, "no round, no listening")
+    }
+
+    func testBackgroundModesDoNotIncludeAudio() throws {
+        let plist = try XCTUnwrap(Bundle.main.infoDictionary)
+        let modes = plist["UIBackgroundModes"] as? [String] ?? []
+        XCTAssertFalse(modes.contains("audio"), "Phase 1 never listens in the background")
+    }
+
+    // MARK: Honest labels
+
+    func testDefaultBagSuggestionIsLabelledAsAnEstimate() throws {
+        let (session, _) = makeSession(arguments: [GolferSession.uiTestSkipOnboardingArgument])
+        session.updateProfile { $0.rebuildBag(driverYards: 230, driverEntered: false) }
+        let suggestion = try XCTUnwrap(session.tendencies.recommendation(for: 150, competitionMode: false))
+        XCTAssertEqual(suggestion.basis, .estimatedForHandicap)
+        XCTAssertEqual(suggestion.basis.label, "Estimated for your handicap")
+    }
+
     func testHandsOffCourseLocationRequestNeverCrashesAndGivesWeakGPS() async {
         let (session, _) = makeSession(arguments: [GolferSession.uiTestSkipOnboardingArgument])
         session.requestCompetitionMode(true)

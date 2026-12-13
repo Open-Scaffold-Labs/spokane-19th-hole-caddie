@@ -74,6 +74,7 @@ struct MyRoundGamesView: View {
             .padding(16)
         }
         .scrollIndicators(.hidden)
+        .floatingTabBarClearance()
         .accessibilityIdentifier("nineteenth.myRound")
     }
 
@@ -221,6 +222,7 @@ struct MyRoundGamesView: View {
             }
             if let setup {
                 stakeRow(setup)
+                basisLabel(round, kind: kind)
                 if kind == .nassau { nassauControls(setup, round: round) }
                 if kind == .wolf { wolfControls(round) }
                 let outcome = round.outcome(for: setup)
@@ -233,6 +235,24 @@ struct MyRoundGamesView: View {
                 if let summary = outcome.summary { summaryView(summary, kind: kind) }
             }
         }
+    }
+
+    /// Every money-moving block says how it is scored: gross until the official stroke indexes are in, and how many
+    /// handicap strokes are waiting.
+    private func basisLabel(_ round: LiveRound, kind: GameKind) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(round.scoringBasisLabel)
+                .font(YardageBook.text(.footnote, weight: .semibold))
+                .foregroundStyle(YardageBook.ink)
+                .accessibilityIdentifier("nineteenth.basis.\(kind.rawValue)")
+            if let pending = round.pendingStrokesLine {
+                Text(pending)
+                    .font(YardageBook.caption)
+                    .foregroundStyle(YardageBook.quietInk)
+                    .accessibilityIdentifier("nineteenth.pending.\(kind.rawValue)")
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func stakeRow(_ setup: GameSetup) -> some View {

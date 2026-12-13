@@ -7,6 +7,8 @@ struct BagEditorView: View {
     var idPrefix = "bag"
     var showsLoggedAverages = false
     @State private var showsAddList = false
+    /// The club the golfer tapped the remove button on, waiting for a confirming tap.
+    @State private var confirmingRemoval: Club?
 
     var body: some View {
         let bag = session.profile.bag
@@ -50,12 +52,49 @@ struct BagEditorView: View {
     }
 
     private func row(_ entry: ClubEntry) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            carryRow(entry)
+            if confirmingRemoval == entry.club { removalPanel(entry) }
+        }
+    }
+
+    private func removalPanel(_ entry: ClubEntry) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Take \(entry.club.displayName) out of your bag?")
+                .font(YardageBook.text(.subheadline, weight: .semibold))
+                .foregroundStyle(YardageBook.ink)
+            HStack(spacing: 8) {
+                Button("Remove club") {
+                    confirmingRemoval = nil
+                    session.updateProfile { $0.toggleClub(entry.club) }
+                }
+                .buttonStyle(.yardage(.destructive))
+                .accessibilityIdentifier("\(idPrefix).removeConfirm.\(entry.club.rawValue)")
+                Button("Keep it") { confirmingRemoval = nil }
+                    .buttonStyle(.yardage(.secondary))
+                    .accessibilityIdentifier("\(idPrefix).removeKeep.\(entry.club.rawValue)")
+            }
+        }
+        .padding(.leading, 12)
+        .overlay(alignment: .leading) { Rectangle().fill(YardageBook.now).frame(width: 3) }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("\(idPrefix).removePanel.\(entry.club.rawValue)")
+    }
+
+    private func carryRow(_ entry: ClubEntry) -> some View {
         let stat = showsLoggedAverages && !session.competitionMode ? session.tendencies.stat(for: entry.club) : nil
+        let estimateLabel = session.profile.carrySource(for: entry.club)?.estimateLabel
         return HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.club.displayName)
                     .font(YardageBook.text(.body, weight: .semibold))
                     .foregroundStyle(YardageBook.ink)
+                if let estimateLabel {
+                    Text(estimateLabel)
+                        .font(YardageBook.caption)
+                        .foregroundStyle(YardageBook.quietInk)
+                        .accessibilityIdentifier("\(idPrefix).estimate.\(entry.club.rawValue)")
+                }
                 if let stat, let average = stat.averageYards {
                     Text("Logged avg \(average) yd · \(stat.shotCount) \(stat.shotCount == 1 ? "shot" : "shots")")
                         .font(YardageBook.caption)
@@ -81,9 +120,11 @@ struct BagEditorView: View {
                     .font(YardageBook.caption)
                     .foregroundStyle(YardageBook.quietInk)
             }
+            // Set apart from the plus button, and it only asks: removal needs a second, confirming tap.
             IconButton(systemName: "xmark", label: "Remove \(entry.club.displayName)", identifier: "\(idPrefix).remove.\(entry.club.rawValue)") {
-                session.updateProfile { $0.toggleClub(entry.club) }
+                confirmingRemoval = entry.club
             }
+            .padding(.leading, 14)
         }
     }
 }

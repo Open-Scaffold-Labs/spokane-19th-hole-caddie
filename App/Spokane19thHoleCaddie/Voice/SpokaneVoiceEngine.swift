@@ -71,6 +71,9 @@ final class SpokaneVoiceEngine {
             && AVAudioApplication.shared.recordPermission == .granted
     }
 
+    /// True while the "Hey Spokane" listener is asked to run (it may still be waiting on permission).
+    var isWakeEnabled: Bool { wakeEnabled }
+
     var isOnDeviceAvailable: Bool {
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en_US")) else { return false }
         return recognizer.isAvailable && recognizer.supportsOnDeviceRecognition
@@ -162,6 +165,7 @@ final class SpokaneVoiceEngine {
         }
     }
 
+    /// Closes the microphone and the audio session now: push to talk, the wake listener, every timer and task.
     func stopEverything() {
         wakeEnabled = false
         stopPipeline()

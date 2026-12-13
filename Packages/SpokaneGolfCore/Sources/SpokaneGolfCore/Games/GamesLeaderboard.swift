@@ -86,10 +86,19 @@ public enum GamesLeaderboard {
 
     public static func nassau(_ config: NassauConfig, scores: [String: [Int: Int]], names: [String: String] = [:]) -> LiveGameSummary {
         let r = GameEngine.settleNassau(config, scores: scores)
-        let rows = rank((config.sideA + config.sideB).map { ($0, centsToDollarsString(r.netCents[$0] ?? 0), r.netCents[$0] ?? 0, nil) }, names: names)
+        // Each row shows where that side stands over all 18 holes. The money for the row is shown once by the screen
+        // from `netCents`, so it is not repeated in `primaryText`.
+        let overallUp = (r.segments.first { $0.segment == .overall }).map { $0.holesWonA - $0.holesWonB } ?? 0
+        let teamA = Set(config.sideA)
+        let rows = rank((config.sideA + config.sideB).map { id -> Entry in
+            let up = teamA.contains(id) ? overallUp : -overallUp
+            return (id, upText(up), up, teamA.contains(id) ? "a" : "b")
+        }, names: names)
+        func label(_ ids: [String]) -> String { ids.map { names[$0] ?? $0 }.joined(separator: " & ") }
+        let sideA = label(config.sideA), sideB = label(config.sideB)
         let headline = r.segments.map { m -> String in
             let up = m.holesWonA - m.holesWonB
-            return "\(m.segment.displayName) \(up == 0 ? "AS" : (up > 0 ? "A \(up) up" : "B \(-up) up"))"
+            return "\(m.segment.displayName): \(up == 0 ? "all square" : (up > 0 ? "\(sideA) \(up) up" : "\(sideB) \(-up) up"))"
         }.joined(separator: " | ")
         let settled = (r.segments + r.presses).allSatisfy(\.isSettled)
         return LiveGameSummary(kind: .nassau, headline: headline, rows: rows, netCents: r.netCents, isSettled: settled)

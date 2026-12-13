@@ -52,6 +52,21 @@ extension ButtonStyle where Self == YardageButtonStyle {
 }
 
 extension View {
+    /// Keeps the last row of a scrolling screen clear of the floating tab bar (iOS 27 draws it over scroll content).
+    func floatingTabBarClearance() -> some View {
+        contentMargins(.bottom, 96, for: .scrollContent)
+    }
+
+    /// Paints the status bar area paper, so a header that scrolls up never shows through behind the clock.
+    func statusBarBacking() -> some View {
+        safeAreaInset(edge: .top, spacing: 0) {
+            Color.clear
+                .frame(height: 0)
+                .background(YardageBook.paper.ignoresSafeArea(edges: .top))
+                .accessibilityHidden(true)
+        }
+    }
+
     /// Marks a screen root so UI tests can find it. The container is a real accessibility element holding its children.
     func screenRoot(_ identifier: String) -> some View {
         accessibilityElement(children: .contain)

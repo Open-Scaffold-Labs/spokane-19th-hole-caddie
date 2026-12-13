@@ -34,8 +34,8 @@ in landscape (852 pt wide, two panes), which also produces the two-pane screensh
 - The simulator may not offer on-device speech and has no GPS fix by default, so the UI tests use the text box, and
   "I'm at my ball" falls back to the map-line distance from the tee. Checks that need Dale's iPhone: hold-to-talk and
   "Hey Spokane" on-device recognition, replies spoken through Bluetooth or wired earbuds and silent (haptic only) on the
-  phone speaker, a real GPS burst on a course, the Siri and Shortcuts intents, and the audio and location background modes
-  with the screen locked.
+  phone speaker, a real GPS burst on a course, the Siri and Shortcuts intents, and the location background mode with the screen locked, and that
+  "Hey Spokane" stops listening as soon as the app is backgrounded.
 
 ## Manual steps
 

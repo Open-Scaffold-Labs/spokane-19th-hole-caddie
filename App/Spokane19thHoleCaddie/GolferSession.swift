@@ -417,9 +417,17 @@ final class GolferSession {
     }
 
     /// Club suggestion for the card. Always nil in Competition Mode.
-    var suggestedClub: Club? {
+    var suggestedClub: Club? { clubSuggestion?.club }
+
+    /// The suggestion with where its number came from (logged shots, the golfer's own carry, or a handicap estimate).
+    var clubSuggestion: ClubTendencies.Recommendation? {
         guard !app.competitionMode, distancesAreCurrent, let center = currentDistances?.center else { return nil }
-        return tendencies.recommendClub(for: center, competitionMode: false)
+        return tendencies.recommendation(for: center, competitionMode: false)
+    }
+
+    /// Back to the hole card on the Play tab.
+    func showHoleCard() {
+        app.selectCaddieMode(.holeCard)
     }
 
     // MARK: Intents and lifecycle

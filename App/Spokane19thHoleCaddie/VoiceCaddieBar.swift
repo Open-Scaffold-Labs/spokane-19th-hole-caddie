@@ -42,6 +42,10 @@ struct VoiceCaddieBar: View {
         .sheetCard()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("voice.bar")
+        .onChange(of: voice.phase) { _, _ in
+            // A press cut off by leaving the app never delivers its release, so clear it.
+            isHolding = false
+        }
         .sensoryFeedback(trigger: HapticEvent(tick: voice.hapticTick, kind: voice.hapticKind)) { _, new in
             switch new.kind {
             case .none: return nil

@@ -40,6 +40,8 @@ final class VoiceCaddieController {
     private(set) var lastIntake: OnboardingIntake?
     var typedText = ""
     var intent: VoiceContext.Intent = .round
+    /// Where the app is right now. The microphone is only ever open while this is `.active`.
+    private(set) var phase: VoiceListeningPolicy.Phase = .active
 
     let engine: SpokaneVoiceEngine
     private let output: any VoiceReplyOutput
@@ -85,9 +87,29 @@ final class VoiceCaddieController {
 
     func refreshWake() {
         guard let session else { return }
-        let enabled = session.profile.voice.heySpokaneEnabled && session.isRoundActive
+        let enabled = VoiceListeningPolicy.shouldListenForWakePhrase(
+            heySpokaneEnabled: session.profile.voice.heySpokaneEnabled, roundActive: session.isRoundActive, phase: phase
+        )
         engine.setWakeWordEnabled(enabled)
         session.locationManager.setBackgroundUpdatesAllowed(session.isRoundActive)
+    }
+
+    /// The app moved to the foreground, inactive (Control Center, a call, the app switcher) or the background.
+    /// Leaving the foreground closes the microphone at once; coming back restarts "Hey Spokane" only if the golfer
+    /// turned it on and a round is active.
+    func appPhaseChanged(_ newPhase: VoiceListeningPolicy.Phase) {
+        phase = newPhase
+        if VoiceListeningPolicy.mayHoldMicrophone(phase: newPhase) {
+            refreshWake()
+        } else {
+            stopListening()
+        }
+    }
+
+    /// Stops the "Hey Spokane" listener, hold to talk and the audio session immediately.
+    func stopListening() {
+        engine.stopEverything()
+        statusLine = "Hold to talk, or type below."
     }
 
     func reset() {

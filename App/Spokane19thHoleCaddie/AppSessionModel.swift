@@ -50,8 +50,16 @@ final class AppSessionModel {
     var competitionMode: Bool { state.competitionMode }
     var playsLikeCalculator: PlaysLikeCalculator { PlaysLikeCalculator(competitionMode: state.competitionMode) }
 
+    /// Swing Coach is locked while Competition Mode is on (USGA Rule 4.3a).
+    var swingCoachLocked: Bool { SwingCoachAccess.isLocked(competitionMode: state.competitionMode) }
+
     func setCompetitionMode(_ on: Bool) {
         store.setCompetitionMode(on)
+        if SwingCoachAccess.isLocked(competitionMode: on) {
+            // Switch away from Swing Coach and drop any imported clip, poses and stills from memory.
+            if store.state.caddieMode == .swingCoach { store.selectCaddieMode(.holeCard) }
+            swingCoach.showSample()
+        }
         refresh()
     }
 

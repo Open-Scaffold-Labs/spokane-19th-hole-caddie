@@ -204,11 +204,24 @@ public struct LiveRound: Codable, Equatable, Sendable, Identifiable {
                 return GameOutcome(kind: .wolf, summary: GamesLeaderboard.wolf(config, decisions: wolfDecisions, scores: scores, names: names), message: nil)
             }
         } catch {
-            return GameOutcome(kind: setup.kind, summary: nil, message: "This game could not start: \(error).")
+            return GameOutcome(kind: setup.kind, summary: nil, message: GameErrorMessages.message(for: error))
         }
     }
 
     public var outcomes: [GameOutcome] { games.map { outcome(for: $0) } }
+
+    /// Live-round games settle on the strokes entered, with no handicap strokes applied, until the official scorecard
+    /// stroke indexes are in. Every money-moving game block shows this label.
+    public var scoringBasisLabel: String { ScoringBasis.grossStrokeIndexPending.label }
+
+    /// "Dale 12 strokes pending", one entry per player who has handicap strokes waiting. Nil when nobody does.
+    public var pendingStrokesLine: String? {
+        let parts = players.compactMap { player -> String? in
+            ScoringBasis.grossStrokeIndexPending.pendingStrokes(handicap: player.handicap) > 0
+                ? ScoringBasis.pendingLine(strokes: player.handicap).map { "\(player.name) \($0)" } : nil
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
 
     /// Net cents per player across every game that is switched on.
     public var combinedNetCents: [String: Cents] {

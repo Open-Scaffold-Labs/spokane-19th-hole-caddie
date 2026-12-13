@@ -74,7 +74,18 @@ check_scoped "AVAudio and speech synthesis only in App/.../Voice" 'import[[:spac
 check_scoped "AVFoundation only in App/.../Voice or SwingCoach" 'import[[:space:]]+AVFoundation' 'SwingCoach'
 check_scoped "AppIntents only in App/.../Intents"         'import[[:space:]]+AppIntents|AppShortcutsProvider|AppIntent\b'
 check_code "no URLSession"                        'URLSession'
-check_app  "no network APIs in app code"          'import[[:space:]]+Network\b|URLRequest|WKWebView|import[[:space:]]+WebKit|openURL|(^|[^A-Za-z_])Link\(|NWConnection|URLSessionWebSocketTask'
+check_app  "no network APIs in app code"          'import[[:space:]]+Network\b|URLRequest|WKWebView|import[[:space:]]+WebKit|openURL|(^|[^A-Za-z_])Link\(|NWConnection|URLSessionWebSocketTask|UIApplication\.shared\.open|NSURLConnection|CFNetwork'
+# Data(contentsOf:) can fetch a remote URL, so app code may use it only in the two core stores that read a local file URL
+# (ProfileStore and ShotJournal) and in unit tests that read a temporary file. Any other use fails.
+data_hits="$(grep -rInE "${CODE_INCLUDES[@]}" -e 'Data\(contentsOf' "${APP_PATHS[@]}" 2>/dev/null \
+  | grep -vE '^Packages/SpokaneGolfCore/Sources/SpokaneGolfCore/(Profile/ProfileStore|Journal/ShotJournal)\.swift:|^App/Spokane19thHoleCaddieTests/')"
+if [ -n "$data_hits" ]; then
+  echo "FAIL: Data(contentsOf:) only on local file URLs in ProfileStore and ShotJournal"
+  echo "$data_hits" | sed 's/^/  /'
+  failures=$((failures + 1))
+else
+  echo "ok:   Data(contentsOf:) only on local file URLs in ProfileStore and ShotJournal"
+fi
 # SQL and docs may say "no SQLite"; only real use (a .sqlite file, sqlite3 calls, import SQLite) fails.
 check_code "no SQLite"                            'import[[:space:]]+SQLite|sqlite3|\.sqlite\b|SQLite\.swift'
 check_code "no gcos_app_snapshot"                 'gcos_app_snapshot'

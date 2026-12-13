@@ -25,6 +25,7 @@ struct ProfileView: View {
             .padding(16)
         }
         .scrollIndicators(.hidden)
+        .floatingTabBarClearance()
         .screenRoot("profile.root")
     }
 

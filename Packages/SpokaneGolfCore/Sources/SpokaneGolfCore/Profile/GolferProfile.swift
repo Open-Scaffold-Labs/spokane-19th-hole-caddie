@@ -57,15 +57,32 @@ public struct ClubEntry: Codable, Equatable, Sendable, Identifiable {
     /// Carry yards the golfer enters. Nil for the putter.
     public var carryYards: Int?
     public var brandModel: String?
+    /// True while the carry is a default the app worked out from the handicap range and driver, not a number the golfer
+    /// entered. Editing the carry makes it the golfer's own number.
+    public var isEstimate: Bool
 
     public var id: String { club.rawValue }
 
     public static let carryRange = 5...400
 
-    public init(club: Club, carryYards: Int?, brandModel: String? = nil) {
+    public init(club: Club, carryYards: Int?, brandModel: String? = nil, isEstimate: Bool = false) {
         self.club = club
         self.carryYards = club.isPutter ? nil : carryYards.map { min(max($0, Self.carryRange.lowerBound), Self.carryRange.upperBound) }
         self.brandModel = brandModel
+        self.isEstimate = club.isPutter ? false : isEstimate
+    }
+
+    private enum CodingKeys: String, CodingKey { case club, carryYards, brandModel, isEstimate }
+
+    /// Saved bags from before the estimate flag read as estimates, the honest default.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let club = try c.decode(Club.self, forKey: .club)
+        self.init(
+            club: club, carryYards: try c.decodeIfPresent(Int.self, forKey: .carryYards),
+            brandModel: try c.decodeIfPresent(String.self, forKey: .brandModel),
+            isEstimate: try c.decodeIfPresent(Bool.self, forKey: .isEstimate) ?? true
+        )
     }
 }
 
@@ -160,6 +177,17 @@ public struct OnboardingState: Codable, Equatable, Sendable {
     }
 }
 
+/// Where a bag distance came from.
+public enum CarrySource: String, Codable, Equatable, Sendable {
+    case enteredByGolfer
+    case estimatedForHandicap
+
+    /// "Estimated for your handicap" for defaults; nil for the golfer's own numbers.
+    public var estimateLabel: String? {
+        self == .estimatedForHandicap ? "Estimated for your handicap" : nil
+    }
+}
+
 public struct VoiceCaddieSettings: Codable, Equatable, Sendable {
     /// Speak replies on the phone speaker when no earbuds are connected. Off by default.
     public var speakOnPhoneSpeaker: Bool
@@ -229,9 +257,22 @@ public struct GolferProfile: Codable, Equatable, Sendable {
 
     public var clubs: [Club] { bag.map(\.club) }
 
-    /// Replaces the bag with a fresh default built from the current handicap range and driver yards.
-    public mutating func rebuildBag(driverYards: Int) {
-        bag = DefaultBagBuilder.bag(for: handicapRange, driverYards: driverYards)
+    /// True when the golfer typed or tapped in their driver carry (as opposed to the handicap default).
+    public var driverCarryIsEntered: Bool {
+        guard let driver = bag.first(where: { $0.club == .driver }), driver.carryYards != nil else { return false }
+        return !driver.isEstimate
+    }
+
+    /// Replaces the bag with a fresh default built from the current handicap range and driver yards. The driver number
+    /// is the golfer's own when `driverEntered` is true; every other club is an estimate worked out from it.
+    public mutating func rebuildBag(driverYards: Int, driverEntered: Bool = true) {
+        bag = DefaultBagBuilder.bag(for: handicapRange, driverYards: driverYards, driverEntered: driverEntered)
+    }
+
+    /// Where a club's carry came from, for honest labels.
+    public func carrySource(for club: Club) -> CarrySource? {
+        guard let entry = bag.first(where: { $0.club == club }), entry.carryYards != nil else { return nil }
+        return entry.isEstimate ? .estimatedForHandicap : .enteredByGolfer
     }
 
     /// Applies what a spoken sentence told us. Only the slots that were heard are changed.
@@ -242,13 +283,13 @@ public struct GolferProfile: Codable, Equatable, Sendable {
         if let yards = intake.driverYards {
             rebuildBag(driverYards: yards)
         } else if intake.handicapRange != nil {
-            rebuildBag(driverYards: driverYards ?? handicapRange.typicalDriverYards)
+            rebuildBag(driverYards: driverYards ?? handicapRange.typicalDriverYards, driverEntered: driverCarryIsEntered)
         }
     }
 
     public mutating func setCarry(_ yards: Int, for club: Club) {
         guard let index = bag.firstIndex(where: { $0.club == club }) else { return }
-        bag[index] = ClubEntry(club: club, carryYards: yards, brandModel: bag[index].brandModel)
+        bag[index] = ClubEntry(club: club, carryYards: yards, brandModel: bag[index].brandModel, isEstimate: false)
     }
 
     public mutating func toggleClub(_ club: Club) {
@@ -256,7 +297,7 @@ public struct GolferProfile: Codable, Equatable, Sendable {
             bag.remove(at: index)
         } else {
             let suggested = DefaultBagBuilder.suggestedCarry(for: club, driverYards: driverYards ?? handicapRange.typicalDriverYards)
-            bag.append(ClubEntry(club: club, carryYards: suggested))
+            bag.append(ClubEntry(club: club, carryYards: suggested, isEstimate: true))
             bag.sort { $0.club.bagOrder < $1.club.bagOrder }
         }
     }

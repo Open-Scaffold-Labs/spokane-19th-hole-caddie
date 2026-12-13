@@ -31,6 +31,7 @@ struct MyBagView: View {
             .padding(16)
         }
         .scrollIndicators(.hidden)
+        .floatingTabBarClearance()
         .screenRoot("bag.root")
     }
 

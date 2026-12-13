@@ -22,10 +22,13 @@ public struct ClubTendencies: Equatable, Sendable {
     public let stats: [Club: ClubStat]
     /// Carry yards from the golfer's bag, used only when there are too few logged shots.
     public let bagCarries: [Club: Int]
+    /// Clubs whose bag carry is a handicap default rather than a number the golfer entered.
+    public let estimatedClubs: Set<Club>
 
-    public init(stats: [Club: ClubStat] = [:], bagCarries: [Club: Int] = [:]) {
+    public init(stats: [Club: ClubStat] = [:], bagCarries: [Club: Int] = [:], estimatedClubs: Set<Club> = []) {
         self.stats = stats
         self.bagCarries = bagCarries
+        self.estimatedClubs = estimatedClubs
     }
 
     public init(shots: [ShotDraft], bag: [ClubEntry] = []) {
@@ -48,8 +51,13 @@ public struct ClubTendencies: Equatable, Sendable {
             )
         }
         var carries: [Club: Int] = [:]
-        for entry in bag { if let yards = entry.carryYards { carries[entry.club] = yards } }
-        self.init(stats: stats, bagCarries: carries)
+        var estimated: Set<Club> = []
+        for entry in bag {
+            guard let yards = entry.carryYards else { continue }
+            carries[entry.club] = yards
+            if entry.isEstimate { estimated.insert(entry.club) }
+        }
+        self.init(stats: stats, bagCarries: carries, estimatedClubs: estimated)
     }
 
     public func stat(for club: Club) -> ClubStat? { stats[club] }
@@ -64,10 +72,27 @@ public struct ClubTendencies: Equatable, Sendable {
         recommendation(for: yards, competitionMode: competitionMode)?.club
     }
 
+    /// What a suggestion is built on, so the screen can say so honestly.
+    public enum Basis: Equatable, Sendable {
+        case loggedShots
+        case enteredCarry
+        case estimatedForHandicap
+
+        /// Short phrase for the Play tab, for example "Estimated for your handicap".
+        public var label: String {
+            switch self {
+            case .loggedShots: return "from your logged shots"
+            case .enteredCarry: return "from your own numbers"
+            case .estimatedForHandicap: return "Estimated for your handicap"
+            }
+        }
+    }
+
     public struct Recommendation: Equatable, Sendable {
         public let club: Club
         public let expectedYards: Int
         public let usesBagFallback: Bool
+        public let basis: Basis
     }
 
     public func recommendation(for yards: Int, competitionMode: Bool) -> Recommendation? {
@@ -78,11 +103,12 @@ public struct ClubTendencies: Equatable, Sendable {
             return (stat.club, average)
         }
         if let pick = Self.closest(to: yards, in: logged) {
-            return Recommendation(club: pick.0, expectedYards: pick.1, usesBagFallback: false)
+            return Recommendation(club: pick.0, expectedYards: pick.1, usesBagFallback: false, basis: .loggedShots)
         }
         let carries = bagCarries.map { ($0.key, $0.value) }
         if let pick = Self.closest(to: yards, in: carries) {
-            return Recommendation(club: pick.0, expectedYards: pick.1, usesBagFallback: true)
+            return Recommendation(club: pick.0, expectedYards: pick.1, usesBagFallback: true,
+                                  basis: estimatedClubs.contains(pick.0) ? .estimatedForHandicap : .enteredCarry)
         }
         return nil
     }

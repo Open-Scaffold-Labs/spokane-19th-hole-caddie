@@ -8,8 +8,12 @@ struct PlayTabView: View {
 
     var body: some View {
         if model.caddieMode == .swingCoach {
-            SwingCoachView(layout: layout)
-                .screenRoot("play.root")
+            if model.swingCoachLocked {
+                SwingCoachLockedView()
+            } else {
+                SwingCoachView(layout: layout)
+                    .screenRoot("play.root")
+            }
         } else {
             PlayView()
         }
@@ -29,12 +33,12 @@ struct PlayView: View {
                 yardageCard
                 VStack(alignment: .leading, spacing: 10) {
                     CompetitionModeRow()
-                    if !session.competitionMode, let club = session.suggestedClub {
+                    if !session.competitionMode, let suggestion = session.clubSuggestion {
                         HStack(spacing: 8) {
                             Image(systemName: "lightbulb")
                                 .foregroundStyle(YardageBook.booked)
                                 .accessibilityHidden(true)
-                            Text("Smooth \(club.displayName.lowercased()) from your own numbers")
+                            Text(suggestionLine(suggestion))
                                 .font(YardageBook.body)
                                 .foregroundStyle(YardageBook.ink)
                         }
@@ -50,7 +54,16 @@ struct PlayView: View {
         }
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
+        .floatingTabBarClearance()
         .screenRoot("play.root")
+    }
+
+    /// "Smooth 7 iron from your logged shots", or "Smooth 7 iron. Estimated for your handicap." for a default distance.
+    private func suggestionLine(_ suggestion: ClubTendencies.Recommendation) -> String {
+        let club = suggestion.club.displayName.lowercased()
+        return suggestion.basis == .estimatedForHandicap
+            ? "Smooth \(club). \(suggestion.basis.label)."
+            : "Smooth \(club) \(suggestion.basis.label)"
     }
 
     // MARK: Round

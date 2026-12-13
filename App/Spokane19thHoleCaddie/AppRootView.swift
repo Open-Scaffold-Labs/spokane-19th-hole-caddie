@@ -8,6 +8,17 @@ private struct WindowMetrics: Hashable {
     var trailingInset: Double
 }
 
+private extension ScenePhase {
+    var listeningPhase: VoiceListeningPolicy.Phase {
+        switch self {
+        case .active: return .active
+        case .inactive: return .inactive
+        case .background: return .background
+        @unknown default: return .inactive
+        }
+    }
+}
+
 /// The one view above the layout switch. It reads the window size, picks single pane or two panes with
 /// `DuoLayoutRules`, and shows onboarding or the main tabs. All state lives in `AppSessionModel` and `GolferSession`,
 /// so folding and unfolding the iPhone Duo never loses anything.
@@ -38,6 +49,7 @@ struct AppRootView: View {
                     MainTabView(mode: mode, windowWidth: proxy.size.width)
                 }
             }
+            .statusBarBacking()
             .onChange(of: metrics, initial: true) { _, new in
                 model.handleWindowResize(width: new.width, trailingSafeInset: new.trailingInset, leadingSafeInset: new.leadingInset)
             }
@@ -59,6 +71,10 @@ struct AppRootView: View {
         }
         .onChange(of: model.state) { _, _ in
             sessionData = model.encodedState()
+        }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            // Leaving the foreground (inactive or background) closes the microphone.
+            session.voice.appPhaseChanged(phase.listeningPhase)
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { session.handleBecameActive() }
