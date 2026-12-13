@@ -12,8 +12,24 @@ public enum SwingCoachAdvisor {
         }
     }
 
+    /// "camera: Face on" or "camera: Face on, set by you". Empty for reports saved before the camera view existed.
+    static func cameraLabel(_ report: SwingAnalysisReport) -> String {
+        guard let view = report.cameraView else { return "" }
+        return " (camera: \(view.title)\(report.cameraViewSource == .manual ? ", set by you" : ""))"
+    }
+
+    /// The shoulder turn in words, with the camera view it was read from.
+    static func shoulderTurnLine(_ report: SwingAnalysisReport) -> String {
+        guard let metric = report.metric(.shoulderTurnAtTop) else {
+            return "Shoulder turn at top: not measured\(cameraLabel(report))."
+        }
+        let degrees = "\(Int(metric.value.rounded()))°"
+        let value = metric.isLowerBound == true ? "about \(degrees) or more" : "about \(degrees)"
+        return "Shoulder turn at top: \(value)\(cameraLabel(report))."
+    }
+
     static func overview(_ report: SwingAnalysisReport) -> SwingCoachAnswer {
-        var body: [String] = []
+        var body: [String] = [shoulderTurnLine(report)]
         if let fault = report.biggestFault {
             body.append("The one thing to work on first: \(fault.title.lowercased()). \(fault.detail)")
             let others = report.findings.dropFirst().map { $0.title.lowercased() }
@@ -21,8 +37,11 @@ public enum SwingCoachAdvisor {
         } else {
             body.append("Nothing measured falls outside the target ranges. Keep grooving this one.")
         }
-        let good = report.metrics.filter { $0.status == .inRange }.map { "\($0.kind.title.lowercased()) \($0.formattedValue)" }
+        let good = report.metrics.filter { $0.displayState == .inRange }.map { "\($0.kind.title.lowercased()) \($0.formattedValue)" }
         if !good.isEmpty { body.append("In range: \(good.joined(separator: "; ")).") }
+        let unscored = report.metrics.filter { $0.displayState == .informational }
+            .map { "\($0.kind.title.lowercased()) \($0.formattedValue) (\($0.informationalReason ?? "not judged"))" }
+        if !unscored.isEmpty { body.append("Not scored: \(unscored.joined(separator: "; ")).") }
         body.append(contentsOf: report.notes)
         return SwingCoachAnswer(
             prompt: .overview,
@@ -63,15 +82,22 @@ public enum SwingCoachAdvisor {
     static func tourComparison(_ report: SwingAnalysisReport) -> SwingCoachAnswer {
         var body = report.metrics.map { metric -> String in
             let verdict: String
-            switch metric.status {
+            switch metric.displayState {
+            case .informational: verdict = "not scored: \(metric.informationalReason ?? "not judged")"
             case .inRange: verdict = "in range"
-            case .below: verdict = "below"
-            case .above: verdict = "above"
+            case .outOfRange: verdict = metric.status == .below ? "below" : "above"
             }
             return "\(metric.kind.title): \(metric.formattedValue) (\(metric.reference.label.lowercased()) \(metric.formattedReference), \(verdict))"
         }
         if body.isEmpty { body = ["Not enough of your body was tracked to compare with tour ranges."] }
-        body.append("Turn angles come from one camera, so turns past 90° read as 90°.")
+        switch report.cameraView {
+        case .downTheLine:
+            body.append("Turn angles come from one camera. Down the line, a shoulder line square to the camera shows its full width, so a turn of 90° or more reads as about 90°.")
+        case .faceOn:
+            body.append("Turn angles come from one camera. Face on, the two shoulders never overlap exactly, so a full turn reads as about 90° or more and a bigger turn looks the same. Hip turn is not measured face on.")
+        case nil:
+            body.append("Turn angles come from one camera, so they are estimates.")
+        }
         return SwingCoachAnswer(
             prompt: .tourComparison, headline: "You vs tour ranges", body: body,
             focusPhase: .top, overlays: [.skeleton, .turnAngles]

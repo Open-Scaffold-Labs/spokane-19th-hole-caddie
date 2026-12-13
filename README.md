@@ -2,7 +2,7 @@
 
 Native SwiftUI golfer app for iPhone and iPhone Duo for City of Spokane municipal golf (Downriver, Esmeralda, Indian Canyon, The Creek at Qualchan).
 
-- **Play (the Caddie):** hole cards, front/center/back yardages, "I'm at my ball" GPS, Voice Caddie, club tendencies, Swing Coach.
+- **Play (the Caddie):** hole cards, front/center/back yardages, "I'm at my ball" GPS, Voice Caddie, club tendencies, Swing Coach (every analysis is saved in a swing history on the phone only; the video stays in Photos and sharing a swing's data is always your tap).
 - **The 19th Hole:** Nassau (with presses), Skins, Match Play, Stableford, Best Ball and Wolf, a live leaderboard, settling the tab.
 
 See `TEAM.md` for the engineering charter and guardrails. Internal TestFlight only.
@@ -33,6 +33,20 @@ Dale approved a shared signed-in Postgres RLS API so one golfer account can work
 - `Packages/SpokaneGolfCore/Sources/SpokaneGolfCore/Sync`: pure-Foundation wire models (`SpokaneSyncEnvelope`, `SyncOutingView`, ...) and the offline score queue. JSON fixtures in `server/tests/fixtures` are decoded by both the Swift and the server tests.
 - `App/Spokane19thHoleCaddie/Sync`: the only place with `URLSession`. `SpokaneAPIClient`, a Keychain token store and `SpokaneSyncCoordinator` (queues scores offline stamped with the golfer and tenant who entered them, sends only when that same golfer is signed in, discards a golfer's unsent scores on explicit sign-out, and retries a sign-out the server did not confirm). It does nothing unless the Info.plist key `SpokaneAPIBaseURL` is set, and it ships empty, so the app stays 100% local. No screen or copy changed. `bash scripts/sync-compile-check.sh` builds and tests that folder on Linux.
 - Gross scoring only for now (labeled "Gross (stroke index pending)"); Wolf and some player counts report "needs setup" with zero money. Nothing is deployed, and a City demo needs Dale's OK and CTO STD-63 sign-off.
+
+## v0.3 golfer-experience upgrades
+
+Built from a review of public golfer reviews of the four City courses (checked 2026-12-13). Full evidence table and open questions: `docs/GOLFER-EXPERIENCE-v0.3.md`.
+
+- **Before you go:** per-course reminders with the cart rule first, suggested arrival, the City's cancellation notice and no-show rule, discounts at check-in, and the pro shop phone. A "How booking works" disclosure lists the City's online booking rules.
+- **Cart rules, honestly:** the City's cart age and driver's-licence rule is not published in any source this app uses. Every course ships as "not confirmed yet" with a "call the pro shop" line. Recording a confirmed rule is a one-line change in `CoursePolicyData.cartRules`, and the app then states it plainly ("Carts: drivers must be at least N and show a valid driver's licence").
+- **My tee time:** save the City's confirmation on the phone (code, party of 1 to 4, payment status, cart choice, no amounts) with an automatic plain-language change history, the cancellation deadline (24 hours, or 3 hours if booked for same-day play) and a suggested arrival time. The app never contacts the booking system.
+- **Cart acknowledgement:** switching on "I want a cart" shows the cart notice inline, and saving needs the "I've read the cart rules" tick. This is enforced in Core, and the tick is recorded in the history.
+- **First visit and next hole:** first-visit prep on Home and Play for a course with no logged round, and a next-hole card using only existing course data (par, map-line yards, tee-to-green elevation, compass direction). Holes with no data say "No hole details yet for this course".
+- **Pace:** a compact card during a live round compares your time with a typical round length (4 h 15 min for 18, typical, not City-published), with a place to note a delay you were told about. Information only.
+- **Feedback:** a skippable "How was your visit?" after a round, split by booking, check-in, pace, staff and course condition, plus "I couldn't get a time" logging. Everything stays on the phone.
+- **Deliberately not included:** online booking, prices or fees, any network call, and a confirmed cart rule (waiting on the City). Check-in lead time and round length are labelled suggestions.
+- The new Home, Play and Profile screens in `App/` have not been compiled on the Linux build box; the Core logic is unit-tested (`swift test`).
 
 ## Layout
 

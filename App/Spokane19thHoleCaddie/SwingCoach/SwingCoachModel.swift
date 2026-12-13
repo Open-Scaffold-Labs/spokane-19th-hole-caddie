@@ -1,11 +1,14 @@
 import Foundation
+import AVFoundation
 import Observation
 import PhotosUI
 import SpokaneGolfCore
 import SwiftUI
 
 /// Swing Coach screen state. Owned by AppSessionModel so it survives fold, unfold and pane switches.
-/// Imported poses and stills live in memory only; nothing about a golfer's video is saved or sent.
+/// Each analyzed swing is also saved on this phone only (SwingHistoryStore: readings and pose points, never pixels or
+/// the video itself). Stills live in memory only, so a reopened swing is drawn on the plain sheet. Nothing is sent
+/// anywhere; sharing a swing is a separate, explicit tap on the system share sheet.
 @MainActor
 @Observable
 final class SwingCoachModel {
@@ -14,6 +17,8 @@ final class SwingCoachModel {
     private(set) var session = SwingCoachSessionState()
     private(set) var answer: SwingCoachAnswer?
     private(set) var stills: [SwingKeyframePhase: SwingKeyframeStill] = [:]
+    /// The camera view the golfer picked, or nil for Auto (detected from the clip). Reset to Auto for every new clip.
+    private(set) var cameraViewChoice: SwingCameraView?
     private(set) var isAnalyzing = false
     private(set) var errorMessage: String?
     /// The clip import in flight, if any, so it can be cancelled when the sample is restored or Competition Mode locks Swing Coach.
@@ -21,11 +26,58 @@ final class SwingCoachModel {
     /// Bumped whenever an import starts or is cancelled, so a late result from an older import is dropped.
     private var importGeneration = 0
 
-    init() {
+    // MARK: History state
+    private let historyStore: SwingHistoryStore
+    private let appVersion: String
+    private let appBuild: String
+    /// Saved swings, newest first. Filled by refreshHistory() and kept current by save and delete.
+    private(set) var history: [SwingHistorySummary] = []
+    /// The saved record behind the swing on screen. Nil for the built-in sample.
+    private(set) var currentEntry: SwingHistoryEntry?
+    /// True when the swing on screen was opened from history rather than just imported.
+    private(set) var isReopened = false
+    /// A small, non-blocking note, for example when a swing could not be saved.
+    private(set) var historyNote: String?
+    /// True once the Photos library has confirmed the original clip is still there; nil until checked.
+    private(set) var videoAvailable: Bool?
+    /// Plain-language reason the clip could not be replayed.
+    private(set) var videoMessage: String?
+    private(set) var playback: SwingPlayback?
+    private(set) var isLoadingVideo = false
+
+    init(historyStore: SwingHistoryStore = SwingCoachModel.defaultHistoryStore(),
+         appVersion: String = SwingCoachModel.bundleValue("CFBundleShortVersionString"),
+         appBuild: String = SwingCoachModel.bundleValue("CFBundleVersion")) {
+        self.historyStore = historyStore
+        self.appVersion = appVersion
+        self.appBuild = appBuild
         let sample = SampleSwingSequence.preview
         capture = sample
         report = try? SwingBiomechanicsAnalyzer.analyze(sample)
+        SwingExportDocument.removeStaleTemporaryFiles()
     }
+
+    nonisolated static func defaultHistoryStore() -> SwingHistoryStore {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return SwingHistoryStore(directory: base.appendingPathComponent("SwingHistory", isDirectory: true))
+    }
+
+    nonisolated static func bundleValue(_ key: String) -> String {
+        Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "unknown"
+    }
+
+    var maxHistoryEntries: Int { historyStore.maxEntries }
+    var historyStoreForExport: SwingHistoryStore { historyStore }
+
+    /// "Saved swing from Dec 13, 2026 at 2:05 PM", only for a swing reopened from history.
+    var savedSwingLabel: String? {
+        guard isReopened, let savedAt = currentEntry?.savedAt else { return nil }
+        return "Saved swing from \(savedAt.formatted(date: .abbreviated, time: .shortened))"
+    }
+
+    /// The Photos reference of the swing on screen, if it was imported from Photos.
+    var videoIdentifier: String? { currentEntry?.video.localIdentifier }
 
     var isSample: Bool { capture.isSampleData }
 
@@ -33,6 +85,120 @@ final class SwingCoachModel {
         guard let report else { return nil }
         let index = report.keyframes.index(for: phase)
         return capture.frames.indices.contains(index) ? capture.frames[index] : nil
+    }
+
+    /// "Camera: Face on (auto)" or "Camera: Face on (set by you)", shown beside the frame.
+    var cameraBadge: String? {
+        guard let report, let view = report.cameraView else { return nil }
+        return "Camera: \(view.title) (\(report.cameraViewSource == .manual ? "set by you" : "auto"))"
+    }
+
+    /// Re-analyzes the clip already in memory as the chosen view (nil = Auto). No re-import: the poses are kept, so
+    /// this is instant. Keyframes do not depend on the camera view, so the stills normally stay valid; any phase whose
+    /// frame did move loses its still and is drawn on the plain sheet. The coach answer and marks are reset because
+    /// the numbers behind them changed.
+    func setCameraView(_ view: SwingCameraView?) {
+        guard view != cameraViewChoice, !isAnalyzing,
+              let newReport = try? SwingBiomechanicsAnalyzer.analyze(capture, cameraView: view) else { return }
+        if let old = report?.keyframes, old != newReport.keyframes {
+            stills = stills.filter { old.index(for: $0.key) == newReport.keyframes.index(for: $0.key) }
+        }
+        cameraViewChoice = view
+        report = newReport
+        session.reset()
+        answer = nil
+        // One history row per swing: replace the saved record with the new view, source and score.
+        if var entry = currentEntry {
+            entry.report = newReport
+            currentEntry = entry
+            persist(entry)
+        }
+    }
+
+    // MARK: History
+
+    /// Reads the saved list off the main thread. Cheap to call again.
+    func refreshHistory() async {
+        let store = historyStore
+        let rows = await Task.detached(priority: .utility) { store.list() }.value
+        history = rows
+    }
+
+    /// Reopens a saved swing exactly like a fresh import, except there are no stills (they are never saved).
+    func openEntry(_ id: UUID) {
+        cancelImport()
+        guard let entry = historyStore.load(id) else {
+            errorMessage = "That saved swing could not be opened."
+            history.removeAll { $0.id == id }
+            return
+        }
+        apply(entry.capture, report: entry.report, stills: [:])
+        cameraViewChoice = entry.report.cameraViewSource == .manual ? entry.report.cameraView : nil
+        currentEntry = entry
+        isReopened = true
+        refreshVideoAvailability()
+    }
+
+    /// Deletes one saved swing. If it is the one on screen, the screen goes back to the sample.
+    func deleteEntry(_ id: UUID) {
+        historyStore.delete(id)
+        history.removeAll { $0.id == id }
+        if currentEntry?.id == id { showSample() }
+    }
+
+    /// Removes every saved swing. Used by "Erase everything on this phone".
+    func eraseHistory() {
+        historyStore.deleteAll()
+        history = []
+        showSample()
+    }
+
+    private func persist(_ entry: SwingHistoryEntry) {
+        do {
+            try historyStore.save(entry)
+            let summary = entry.summary
+            history = ([summary] + history.filter { $0.id != summary.id })
+                .sorted { $0.savedAt != $1.savedAt ? $0.savedAt > $1.savedAt : $0.id.uuidString < $1.id.uuidString }
+            if history.count > historyStore.maxEntries { history = Array(history.prefix(historyStore.maxEntries)) }
+            historyNote = nil
+        } catch {
+            historyNote = "This swing could not be saved to your history. The analysis above is still good."
+        }
+    }
+
+    // MARK: Original video (Photos)
+
+    /// Checks, without any prompt, whether the original clip is still in Photos.
+    func refreshVideoAvailability() {
+        videoMessage = nil
+        videoAvailable = videoIdentifier.flatMap { SwingVideoLibrary.isAvailableWithoutPrompt($0) }
+    }
+
+    /// Asks Photos access only now, then opens the clip from this phone. Never downloads from iCloud.
+    func playVideo() async {
+        guard let id = videoIdentifier, !isLoadingVideo else { return }
+        isLoadingVideo = true
+        videoMessage = nil
+        defer { isLoadingVideo = false }
+        switch await SwingVideoLibrary.player(for: id) {
+        case let .ready(player):
+            videoAvailable = true
+            playback = SwingPlayback(player: player)
+        case .needsAccess:
+            videoMessage = "Allow Photos access to replay the video."
+        case .missing:
+            videoAvailable = false
+            videoMessage = "The original video is no longer in Photos."
+        case .notOnPhone:
+            videoMessage = "That video is not on this phone right now."
+        case .failed:
+            videoMessage = "That video could not be opened."
+        }
+    }
+
+    func closePlayback() {
+        playback?.player.pause()
+        playback = nil
     }
 
     func select(_ phase: SwingKeyframePhase) {
@@ -50,6 +216,7 @@ final class SwingCoachModel {
 
     func showSample() {
         cancelImport()
+        closePlayback()
         apply(SampleSwingSequence.preview, stills: [:])
     }
 
@@ -71,9 +238,11 @@ final class SwingCoachModel {
         isAnalyzing = false
     }
 
-    /// Copies the picked clip into the temporary folder, reads poses on-device, analyzes, then deletes the copy.
+    /// Copies the picked clip into the temporary folder, reads poses on-device, analyzes, saves the readings to history,
+    /// then deletes the copy. The Photos identifier (when the picker gives one) is the only link kept to the clip.
     func importVideo(_ item: PhotosPickerItem, generation: Int? = nil) async {
         let generation = generation ?? importGeneration
+        let identifier = item.itemIdentifier
         isAnalyzing = true
         errorMessage = nil
         defer { if generation == importGeneration { isAnalyzing = false } }
@@ -95,6 +264,11 @@ final class SwingCoachModel {
             // Drop the result if this import was cancelled (sample restored or Competition Mode turned on) or replaced.
             guard !Task.isCancelled, generation == importGeneration else { return }
             apply(imported, report: newReport, stills: newStills)
+            let video = identifier.map { SwingVideoLink.photos(localIdentifier: $0) } ?? .none
+            let entry = SwingHistoryEntry(report: newReport, capture: imported, appVersion: appVersion, appBuild: appBuild, video: video)
+            currentEntry = entry
+            persist(entry)
+            refreshVideoAvailability()
         } catch let error as SwingAnalysisError {
             guard !Task.isCancelled, generation == importGeneration else { return }
             errorMessage = error.message
@@ -111,8 +285,20 @@ final class SwingCoachModel {
         self.capture = capture
         self.report = report ?? (try? SwingBiomechanicsAnalyzer.analyze(capture))
         self.stills = stills
+        cameraViewChoice = nil
         session.reset()
         answer = nil
         errorMessage = nil
+        currentEntry = nil
+        isReopened = false
+        historyNote = nil
+        videoAvailable = nil
+        videoMessage = nil
     }
+}
+
+/// A clip open in the replay sheet.
+struct SwingPlayback: Identifiable {
+    let id = UUID()
+    let player: AVPlayer
 }

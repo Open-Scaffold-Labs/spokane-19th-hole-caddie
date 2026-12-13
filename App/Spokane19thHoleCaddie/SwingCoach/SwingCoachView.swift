@@ -66,6 +66,10 @@ struct SwingCoachView: View {
                 }
             }
         }
+        .task { await coach.refreshHistory() }
+        .sheet(item: Binding(get: { coach.playback }, set: { if $0 == nil { coach.closePlayback() } })) { playback in
+            SwingVideoSheet(playback: playback) { coach.closePlayback() }
+        }
         .onChange(of: pickerItem) { _, item in
             guard let item else { return }
             pickerItem = nil
@@ -77,7 +81,7 @@ struct SwingCoachView: View {
 
     private var studyColumn: some View {
         VStack(alignment: .leading, spacing: 14) {
-            YardageHeader(title: "Swing Coach", subtitle: "The Caddie · down-the-line view")
+            YardageHeader(title: "Swing Coach", subtitle: "The Caddie · down-the-line or face-on view")
             CaddieModeSwitcher()
             importBar
             if coach.isSample {
@@ -85,6 +89,12 @@ struct SwingCoachView: View {
                     .font(YardageBook.caption)
                     .foregroundStyle(YardageBook.quietInk)
                     .accessibilityIdentifier("swing-sample-label")
+            }
+            if let saved = coach.savedSwingLabel {
+                Text(saved)
+                    .font(.system(.caption, weight: .semibold))
+                    .foregroundStyle(YardageBook.ink)
+                    .accessibilityIdentifier("swing-reopened-label")
             }
             if coach.isAnalyzing {
                 HStack(spacing: 8) {
@@ -99,6 +109,7 @@ struct SwingCoachView: View {
                     .font(YardageBook.caption)
                     .foregroundStyle(YardageBook.now)
             }
+            cameraControls
             frameView
             SegmentedButtons(
                 label: "Keyframe",
@@ -109,10 +120,35 @@ struct SwingCoachView: View {
         }
     }
 
+    /// Which camera view the numbers were read as, plus Auto / Down the line / Face on to change it.
+    private var cameraControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let badge = coach.cameraBadge {
+                Text(badge)
+                    .font(.system(.caption, weight: .semibold))
+                    .foregroundStyle(YardageBook.ink)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(YardageBook.hairline, lineWidth: 1))
+                    .accessibilityIdentifier("swingCoach.cameraBadge")
+            }
+            SegmentedButtons(
+                label: "Camera view",
+                options: [
+                    (value: Optional<SwingCameraView>.none, title: "Auto"),
+                    (value: Optional(SwingCameraView.downTheLine), title: "Down the line"),
+                    (value: Optional(SwingCameraView.faceOn), title: "Face on"),
+                ],
+                selection: Binding(get: { coach.cameraViewChoice }, set: { coach.setCameraView($0) })
+            )
+            .disabled(coach.isAnalyzing)
+        }
+    }
+
     private var importBar: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                PhotosPicker(selection: $pickerItem, matching: .videos) {
+                PhotosPicker(selection: $pickerItem, matching: .videos, photoLibrary: .shared()) {
                     Text("Import Swing Video")
                         .font(.system(.subheadline, weight: .semibold))
                         .foregroundStyle(YardageBook.sheet)
@@ -199,6 +235,8 @@ struct SwingCoachView: View {
             answerCard
             scoreCard
             findingsCard
+            SwingCurrentSwingCard(coach: coach)
+            SwingHistoryCard(coach: coach)
         }
     }
 
@@ -259,6 +297,15 @@ struct SwingCoachView: View {
         }
     }
 
+    /// Green in range, red out of range, grey when the reading is informational (never judged).
+    private static func color(for state: SwingMetricDisplayState) -> Color {
+        switch state {
+        case .inRange: return YardageBook.arrived
+        case .outOfRange: return YardageBook.now
+        case .informational: return YardageBook.quietInk
+        }
+    }
+
     @ViewBuilder private var scoreCard: some View {
         if let report = coach.report {
             VStack(alignment: .leading, spacing: 10) {
@@ -289,12 +336,18 @@ struct SwingCoachView: View {
                             Text("\(metric.reference.label) \(metric.formattedReference)")
                                 .font(YardageBook.caption)
                                 .foregroundStyle(YardageBook.quietInk)
+                            if let reason = metric.informationalReason {
+                                Text("Not scored: \(reason)")
+                                    .font(YardageBook.caption)
+                                    .foregroundStyle(YardageBook.quietInk)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                         Spacer(minLength: 8)
                         Text("~\(metric.formattedValue)")
                             .font(.system(.body, weight: .semibold))
                             .monospacedDigit()
-                            .foregroundStyle(metric.status == .inRange ? YardageBook.arrived : YardageBook.now)
+                            .foregroundStyle(Self.color(for: metric.displayState))
                     }
                 }
                 Text(SwingMeasurementNotes.benchmarkNote)
@@ -302,7 +355,7 @@ struct SwingCoachView: View {
                     .foregroundStyle(YardageBook.quietInk)
                     .fixedSize(horizontal: false, vertical: true)
                 if let view = report.cameraView {
-                    Text("Camera: \(view.title), detected from your address position")
+                    Text("Camera: \(view.title), \(report.cameraViewSource == .manual ? "set by you" : "detected from your address position")")
                         .font(YardageBook.caption)
                         .foregroundStyle(YardageBook.quietInk)
                         .accessibilityIdentifier("swingCoach.cameraView")
