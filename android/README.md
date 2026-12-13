@@ -72,7 +72,7 @@ field survives a fold or unfold (`TwoPaneStateTest`).
 | Tab | Done | Not done |
 | --- | --- | --- |
 | Home | Four course quick-start cards, resume card, sign-in status | |
-| Play | Hole card / Swing Coach switch (as on the iPhone), course and tee pickers, hole 1 to 18, par and mapped-line yards, GPS front, center and back (estimated front and back), tee map-line fallback, location permission with plain explanation, Competition Mode with confirm to turn off and an on-screen badge, club suggestion from My Bag (hidden in Competition Mode), Voice Caddie, hole score stepper saved locally and queued when in a shared outing | No hole illustrations, no shot tracking, no elevation or plays-like (the City data has no elevation and the app does not show it) |
+| Play | Hole card / Swing Coach switch (as on the iPhone), course and tee pickers, hole 1 to 18, par and mapped-line yards, GPS front, center and back (estimated front and back), tee map-line fallback, location permission with plain explanation, Competition Mode with confirm to turn off and an on-screen badge, club suggestion from My Bag (hidden in Competition Mode), Voice Caddie, hole score stepper saved locally and queued when in a shared outing | No hole illustrations, no shot map or shot statistics (shots said to the Voice Caddie are listed), no elevation or plays-like (the City data has no elevation and the app does not show it) |
 | 19th Hole | Create or join a live outing, share link and QR, polling leaderboard, six games with dollar stakes (whole cents, up to $1,000), Settle the Tab with names, phone-only scorecard with local Wolf | Wolf is local only (the server does not store partner picks yet). Live outings settle Nassau and Match Play for 2 players, Nassau for 4, Best Ball for exactly 4, as the server does. A creator cannot yet enter another golfer's score from the app. |
 | My Bag | Carry editor, starting-bag builder, sync with `PUT /api/v1/profile` | Brand and model are not editable in the UI (they round-trip from the server) |
 | Profile | Sign in, create account, name, pass ID (never checked), handicap range, home course, Competition Mode, server address, sign out | No password reset, no email change |
@@ -97,8 +97,22 @@ while the screen is open. Typing works too and is always there.
   `ON_STOP`, hold to talk ends when you let go, and there is no foreground service, no background microphone and no
   `FOREGROUND_SERVICE` permission. "Hey Spokane" listens only when you turned it on, you have a round going (a score entered
   or a scorecard started) and the app is in the foreground (`VoiceListeningPolicy`, tested).
-* Shot logging, notes, onboarding by voice and "edit last club" are in the shared parser but not in this app yet, because
-  the Android app has no shot journal. Saying a shot gets a plain reply saying so and nothing is saved.
+* Shots, notes, "change club to eight iron", undo and redo work as on the iPhone. A shot ("seven iron, 150 out, short
+  right"), a note ("note, pulled it left") or a score waits in the confirmation chip, then is saved to a small per-round
+  journal on this phone (`shot-journal.json` in the app's private files, replaced atomically, no database). Undo and redo
+  walk back and forward over shots, notes and voice-logged scores in the order they were said, and redo is offered only
+  until something new is logged. "Change club" undoes the last logged shot and saves a corrected copy, so both stay in the
+  journal. The Play hole card lists the shots and notes logged for the hole. The journal is cleared when you start a new
+  round or switch course. Unlike the iPhone, what you said is never kept, only the parsed shot, note or score; undo does not
+  reach scores set with the stepper.
+* First run: the Voice Caddie card explains "Hey Spokane", what you can say and where your voice goes, once, with a "Got it"
+  button. You can also say a setup sentence ("I'm a 14 handicap, I play Downriver, I hit my driver 240, I miss right") and
+  the handicap range, home course, driver distance (which rebuilds the bag around it) and typical miss are filled in, then
+  read back to you. The Android app has no step-by-step setup screens like the iPhone's; voice setup is this card and
+  sentence.
+* Competition Mode: club and plays-like advice is refused, and a reply that already carried advice is hidden from the screen
+  and never spoken again (including "repeat") the moment Competition Mode is on. The check is `VoiceCommandGate.mayReplay` in
+  `:core`.
 
 ## Swing Coach
 
@@ -107,7 +121,7 @@ record one with the camera (no audio track). The phone reads up to 120 frames, f
 pose model, and the same analysis as the iPhone app (address, top, impact and finish keyframes, shoulder and hip turn, hip
 shift, head travel, tempo, swing score, findings and drills) draws ink marks over the keyframes. The face-on versus
 down-the-line camera view is detected from the address position, with the 0 degree off-axis fix, and the joint swap guard
-repairs left and right flips between frames. The sample swing is shown until you import a clip.
+repairs left and right flips between frames. The sample swing is shown until you import a clip. The camera is released whenever the camera panel leaves the screen (Swing Coach closed, Competition Mode turned on); a camera that finishes starting after that is unbound at once, never bound (`CameraBinding`, tested).
 
 **Library choice.** The brief preferred MediaPipe Tasks Vision. Its `TaskRunner` always builds a remote logging client
 (`RemoteLoggingClient`) on Google's `datatransport` stack, and removing that artifact crashes the task at run time, so it
@@ -157,7 +171,7 @@ app see the phone's speech recognizer and text-to-speech engine on Android 11 an
 * The app has not been run on a physical device or a foldable here. Layout was checked with rendered screenshots at 411 dp and 840 dp and with unit tests of the layout rules. The speech recognizer, text-to-speech, CameraX recording, clip frame reading and the LiteRT pose model are Android and native code that the JVM tests cannot run; what was tested is the pure logic around them (the parser, the gate, the controller with a fake app, error handling rules, frame placement and sampling), and the model file was run once on a computer with the LiteRT Python runtime only to confirm its input and output shape (1x192x192x3 uint8 in, 1x1x17x3 float out).
 * On-device speech varies by phone. Android 12 and up can have an on-device recognizer, many phones need a downloaded offline language pack, and older phones may have none. Where there is no on-device recognizer the app asks the phone's own recognizer to stay offline, and some phones will still use their speech service's server. The "Hey Spokane" listener works by restarting short recognizer sessions, which on some phones makes a start sound and drains more battery than the iPhone listener.
 * The pose model is single-person and is fed the whole frame squared with black bars, so a clip with other people near the golfer, or a small golfer in a wide shot, can give poor results; the swing analysis then says it could not follow the body. Angles are 2D estimates from one camera view.
-* A shot or note said to the Voice Caddie is not saved (no shot journal on Android yet). Hole scores are saved. Undo and redo cover scores logged by voice in this session only.
+* The shot journal is the golfer's list of shots and notes for one round, nothing more: no club averages or tendencies are built from it yet (the iPhone builds them), and it is not synced to the server. Undo and redo cover what was logged by voice, including after the app restarts, but not scores set with the stepper.
 * There is no elevation or plays-like on Android, so Competition Mode's practical change is the club suggestion, Swing Coach and the voice advice lock.
 
 ## Dependencies (all free, open source)

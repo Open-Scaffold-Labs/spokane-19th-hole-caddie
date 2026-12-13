@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.openscaffoldlabs.spokanegolf.core.api.FileOutboxStore
 import com.openscaffoldlabs.spokanegolf.core.api.SpokaneApiClient
+import com.openscaffoldlabs.spokanegolf.core.journal.ShotJournal
 import com.openscaffoldlabs.spokanegolf.data.Account
 import com.openscaffoldlabs.spokanegolf.data.FileTokenStore
 import com.openscaffoldlabs.spokanegolf.data.JsonFileStore
@@ -41,6 +42,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 shared = JsonFileStore(File(files, "shared-outing.json"), SharedOutingState.serializer().nullable) { null },
                 tokens = FileTokenStore(File(application.noBackupFilesDir, "session.json")),
                 outbox = FileOutboxStore(File(files, "score-outbox.json")),
+                journal = JsonFileStore(File(files, "shot-journal.json"), ShotJournal.serializer()) { ShotJournal() },
                 clientFor = { base, tokens -> SpokaneApiClient(base, tokens) },
             ),
         )

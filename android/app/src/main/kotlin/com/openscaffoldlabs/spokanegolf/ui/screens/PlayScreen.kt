@@ -34,7 +34,9 @@ import com.openscaffoldlabs.spokanegolf.core.GreenDistances
 import com.openscaffoldlabs.spokanegolf.core.Scoring
 import com.openscaffoldlabs.spokanegolf.core.SpokaneCourse
 import com.openscaffoldlabs.spokanegolf.core.SpokaneCourses
+import com.openscaffoldlabs.spokanegolf.core.journal.ShotJournal
 import com.openscaffoldlabs.spokanegolf.core.voice.DistanceReading
+import com.openscaffoldlabs.spokanegolf.core.voice.OnboardingIntake
 import com.openscaffoldlabs.spokanegolf.core.voice.StandingsLines
 import com.openscaffoldlabs.spokanegolf.voice.VoiceHost
 import com.openscaffoldlabs.spokanegolf.location.Fix
@@ -111,6 +113,12 @@ private class PlayVoiceHost : VoiceHost {
     override fun scoreFor(hole: Int) = state.round.scores[hole]
     override fun setScore(hole: Int, strokes: Int?) = viewModel.localThenNet({ setOwnScore(hole, strokes) }, { flushPending() })
     override fun selectHole(hole: Int) = viewModel.local { selectHole(hole) }
+    override val journal get() = viewModel.state.value.journal
+    override fun saveJournal(journal: ShotJournal) {
+        viewModel.controller.stageJournal(journal)
+        viewModel.local { persistJournal() }
+    }
+    override fun applyIntake(intake: OnboardingIntake) = viewModel.local { applyVoiceIntake(intake) }
     override fun needsConfirmToTurnCompetitionOff() = CompetitionMode.needsConfirmToTurnOff(competitionMode, state.roundInProgress)
     override fun applyCompetitionMode(on: Boolean) = viewModel.local { setCompetitionMode(on) }
 }
@@ -208,6 +216,7 @@ private fun HoleCardScreen(viewModel: AppViewModel, state: AppState, switcher: @
             host.distances = distances
             host.weakGps = reading is LocationPolicy.Reading.Weak
             VoiceCaddieBar(viewModel, state, host, roundActive = state.roundInProgress)
+            LoggedShotsCard(state.journal, hole)
             YbCard {
                 Heading("Your score, hole $hole")
                 val score = state.round.scores[hole]
@@ -248,6 +257,20 @@ private fun HoleCardScreen(viewModel: AppViewModel, state: AppState, switcher: @
             onConfirm = { askNewRound = false; viewModel.local { newRound() } },
             onDismiss = { askNewRound = false },
         )
+    }
+}
+
+/** Shots and notes logged by voice for this hole, in the order they were said. Hidden until there is one. */
+@Composable
+private fun LoggedShotsCard(journal: ShotJournal, hole: Int) {
+    val shots = journal.activeShots(hole)
+    val notes = journal.activeNotes(hole)
+    if (shots.isEmpty() && notes.isEmpty()) return
+    YbCard {
+        Heading("Logged on hole $hole")
+        shots.forEachIndexed { i, shot -> Body("${i + 1}. ${shot.summary.ifEmpty { "Shot" }}") }
+        for (note in notes) Quiet("Note: $note")
+        Quiet("Say \"undo\" to take back the last one. Saved on this phone only.")
     }
 }
 

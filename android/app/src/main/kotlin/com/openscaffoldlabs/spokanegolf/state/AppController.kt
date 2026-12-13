@@ -21,10 +21,13 @@ import com.openscaffoldlabs.spokanegolf.core.api.RegisterRequest
 import com.openscaffoldlabs.spokanegolf.core.api.SpokaneApiClient
 import com.openscaffoldlabs.spokanegolf.core.api.SyncCoordinator
 import com.openscaffoldlabs.spokanegolf.core.api.TokenStore
+import com.openscaffoldlabs.spokanegolf.core.journal.ShotJournal
+import com.openscaffoldlabs.spokanegolf.core.voice.OnboardingIntake
 import com.openscaffoldlabs.spokanegolf.data.Account
 import com.openscaffoldlabs.spokanegolf.data.LocalOuting
 import com.openscaffoldlabs.spokanegolf.data.LocalPlayer
 import com.openscaffoldlabs.spokanegolf.data.LocalProfile
+import com.openscaffoldlabs.spokanegolf.data.MemoryValueStore
 import com.openscaffoldlabs.spokanegolf.data.RoundState
 import com.openscaffoldlabs.spokanegolf.data.Settings
 import com.openscaffoldlabs.spokanegolf.data.SharedOutingState
@@ -43,6 +46,8 @@ data class AppState(
     val round: RoundState = RoundState(),
     val localOuting: LocalOuting? = null,
     val shared: SharedOutingState? = null,
+    /** Shots, notes and voice-logged scores for the round on the Play tab. Cleared when a new round starts. */
+    val journal: ShotJournal = ShotJournal(),
     /** A plain sentence about the last thing that went wrong or right, shown once. */
     val notice: String? = null,
     /** Scores waiting to send to the server this phone is set to use. */
@@ -88,6 +93,7 @@ class AppDependencies(
     val outbox: OutboxStore,
     val clientFor: (baseUrl: String, tokens: TokenStore) -> SpokaneApiClient,
     val clock: () -> Long = System::currentTimeMillis,
+    val journal: ValueStore<ShotJournal> = MemoryValueStore(ShotJournal()),
 )
 
 /**
@@ -111,6 +117,7 @@ class AppController(private val deps: AppDependencies) {
             round = deps.round.load().sanitized(),
             localOuting = deps.local.load(),
             shared = deps.shared.load(),
+            journal = deps.journal.load(),
         )
         rebuildClient()
         sync?.storageProblem?.let { notice(it) }
@@ -223,6 +230,7 @@ class AppController(private val deps: AppDependencies) {
         val round = _state.value.round
         if (round.courseSlug == slug) return
         update(round = RoundState(courseSlug = slug, tee = course.teeNames.first()))
+        clearJournal()
     }
 
     fun selectTee(tee: String) {
@@ -234,7 +242,56 @@ class AppController(private val deps: AppDependencies) {
         if (hole in Scoring.HOLES) update(round = _state.value.round.copy(hole = hole))
     }
 
-    fun newRound() = update(round = _state.value.round.copy(hole = 1, scores = emptyMap()))
+    fun newRound() {
+        update(round = _state.value.round.copy(hole = 1, scores = emptyMap()))
+        clearJournal()
+    }
+
+    // ---- Shot journal (Voice Caddie) -------------------------------------------------------------------------------
+
+    /**
+     * Puts the new journal in the state at once, so the next voice command sees it, without touching the disk. The caller
+     * then runs [persistJournal] on the local lane.
+     */
+    fun stageJournal(journal: ShotJournal) = _state.update { it.copy(journal = journal) }
+
+    fun persistJournal() {
+        try {
+            deps.journal.save(_state.value.journal)
+        } catch (e: Exception) {
+            notice("Your shot log could not be saved on this phone.")
+        }
+    }
+
+    private fun clearJournal() {
+        stageJournal(ShotJournal())
+        persistJournal()
+    }
+
+    fun markVoiceIntroSeen() {
+        if (!_state.value.settings.voiceIntroSeen) update(settings = _state.value.settings.copy(voiceIntroSeen = true))
+    }
+
+    /**
+     * Applies what a spoken setup sentence told us. Only the parts that were heard change: handicap range, home course,
+     * typical miss, and the bag when a driver distance (or a new range) was heard.
+     */
+    fun applyVoiceIntake(intake: OnboardingIntake) {
+        val before = _state.value.profile
+        var profile = before
+        intake.handicapRange?.let { profile = profile.copy(handicapRange = it) }
+        intake.typicalMiss?.let { profile = profile.copy(typicalMiss = it) }
+        val range = profile.handicapRange
+        // A new range alone rebuilds the bag only around a driver distance the golfer typed or said before.
+        val enteredDriver = before.bag.firstOrNull { it.club == Club.DRIVER }?.takeIf { !it.isEstimate }?.carryYards
+        val driver = intake.driverYards ?: enteredDriver.takeIf { intake.handicapRange != null }
+        if (range != null && driver != null) {
+            profile = profile.copy(bag = DefaultBag.bag(range, driver.coerceIn(DefaultBag.DRIVER_RANGE), driverEntered = true))
+        }
+        if (profile != before) update(profile = profile)
+        intake.course?.let { setHomeCourse(it.slug) }
+        if (profile != before) pushProfileQuietly()
+    }
 
     /**
      * Saves the golfer's own score on this phone, in the phone-only card too, and queues it when in a shared outing

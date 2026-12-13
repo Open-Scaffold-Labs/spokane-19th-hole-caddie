@@ -107,6 +107,8 @@ fun VoiceCaddieBar(viewModel: AppViewModel, state: AppState, host: VoiceHost, ro
     LifecycleEventEffect(Lifecycle.Event.ON_START) { refreshWake() }
     LaunchedEffect(settings.heySpokaneEnabled, roundActive, permission.granted) { refreshWake() }
     LaunchedEffect(Unit) { speaker.warmUp() }
+    // A reply already being spoken when Competition Mode turns on is cut off.
+    LaunchedEffect(state.settings.competitionMode) { if (state.settings.competitionMode) speaker.stop() }
     DisposableEffect(Unit) {
         onDispose {
             engine.destroy()
@@ -144,6 +146,8 @@ fun VoiceCaddieBar(viewModel: AppViewModel, state: AppState, host: VoiceHost, ro
         onOpenSettings = permission::openAppSettings,
         onHeyChange = { viewModel.local { setHeySpokane(it) } },
         onSpeakerChange = { viewModel.local { setSpeakOnPhoneSpeaker(it) } },
+        introSeen = state.settings.voiceIntroSeen,
+        onIntroDone = { viewModel.local { markVoiceIntroSeen() } },
         badge = { CompetitionBadge(viewModel, state, compact = true) },
         modifier = modifier,
     )
@@ -165,6 +169,8 @@ fun VoiceCaddieBarContent(
     onSpeakerChange: (Boolean) -> Unit,
     badge: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    introSeen: Boolean = true,
+    onIntroDone: () -> Unit = {},
 ) {
     YbCard(modifier) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -172,6 +178,7 @@ fun VoiceCaddieBarContent(
             Quiet(if (competitionMode) "Flat distances only" else "On your phone")
         }
         badge()
+        if (!introSeen) FirstRunIntro(onIntroDone)
         MicNotice(mic, onAllowMic, onOpenSettings)
         TalkButton(mic, onTalkStart, onTalkEnd)
         (mic.engineState as? VoiceEngineState.Unavailable)?.let { Text(it.message, style = MaterialTheme.typography.bodySmall, color = YardageColors.Now) }
@@ -190,8 +197,19 @@ fun VoiceCaddieBarContent(
         )
         TextEntry(controller)
         controller.draft?.let { Chip(it, controller) }
-        if (controller.draft == null) ReplyLine(controller)
+        if (controller.draft == null) ReplyLine(controller, competitionMode)
     }
+}
+
+/** First-run explanation, shown once: how to wake the caddie, what it can log, and where the voice goes. */
+@Composable
+private fun FirstRunIntro(onDone: () -> Unit) {
+    Heading("Meet your Voice Caddie")
+    Body("Say \"Hey Spokane\" during a round, or hold the button, then talk the way you would to a playing partner.")
+    Quiet("Try: \"hole 4, five\", \"seven iron, 150 out, short right\", \"note, pulled it left\", \"change club to eight iron\", \"undo\".")
+    Quiet("Setup by voice: \"I'm a 14 handicap, I play Downriver, I hit my driver 240, I miss right.\"")
+    Body("Your voice is turned into text on your phone and is never saved or sent by this app. The microphone is used only while this screen is open. \"Hey Spokane\" is off until you turn it on below.")
+    YbButton("Got it", onDone)
 }
 
 @Composable
@@ -271,7 +289,7 @@ private fun Chip(draft: VoiceDraft, controller: VoiceCaddieController) {
             for (w in draft.outcome.warnings) Text(w, style = MaterialTheme.typography.bodySmall, color = YardageColors.Now)
             Quiet(controller.statusLine)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                YbButton("Log", controller::commitDraft, enabled = !waiting && draft.command is ParsedVoiceCommand.HoleResult)
+                YbButton("Log", controller::commitDraft, enabled = !waiting)
                 YbOutlineButton("Edit", controller::editDraft)
                 YbOutlineButton("Undo", controller::undo)
             }
@@ -280,8 +298,8 @@ private fun Chip(draft: VoiceDraft, controller: VoiceCaddieController) {
 }
 
 @Composable
-private fun ReplyLine(controller: VoiceCaddieController) {
-    val reply = controller.lastReply
+private fun ReplyLine(controller: VoiceCaddieController, competitionMode: Boolean) {
+    val reply = controller.visibleReply(competitionMode)
     if (reply != null && reply.text.isNotEmpty()) Body(reply.text) else Quiet(controller.statusLine)
     if (controller.canUndoLast) YbOutlineButton("Undo last", controller::undo)
 }

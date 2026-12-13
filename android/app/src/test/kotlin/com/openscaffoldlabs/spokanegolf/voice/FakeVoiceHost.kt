@@ -2,7 +2,9 @@ package com.openscaffoldlabs.spokanegolf.voice
 
 import com.openscaffoldlabs.spokanegolf.core.Club
 import com.openscaffoldlabs.spokanegolf.core.GreenDistances
+import com.openscaffoldlabs.spokanegolf.core.journal.ShotJournal
 import com.openscaffoldlabs.spokanegolf.core.voice.DistanceReading
+import com.openscaffoldlabs.spokanegolf.core.voice.OnboardingIntake
 
 /** A phone-less stand-in for the app, shared by the controller tests and the screenshot test. */
 internal class FakeVoiceHost(override var competitionMode: Boolean = false, override var currentPar: Int? = 4) : VoiceHost {
@@ -22,6 +24,10 @@ internal class FakeVoiceHost(override var competitionMode: Boolean = false, over
     override fun scoreFor(hole: Int) = scores[hole]
     override fun setScore(hole: Int, strokes: Int?) { if (strokes == null) scores.remove(hole) else scores[hole] = strokes }
     override fun selectHole(hole: Int) { currentHole = hole }
+    override var journal = ShotJournal()
+    override fun saveJournal(journal: ShotJournal) { this.journal = journal }
+    val intakes = mutableListOf<OnboardingIntake>()
+    override fun applyIntake(intake: OnboardingIntake) { intakes += intake }
     override fun needsConfirmToTurnCompetitionOff() = confirmNeeded
     override fun applyCompetitionMode(on: Boolean) { competitionMode = on }
 }

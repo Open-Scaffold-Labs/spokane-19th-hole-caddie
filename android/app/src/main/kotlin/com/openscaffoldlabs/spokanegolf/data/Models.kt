@@ -6,6 +6,7 @@ import com.openscaffoldlabs.spokanegolf.core.GameConfig
 import com.openscaffoldlabs.spokanegolf.core.GameKind
 import com.openscaffoldlabs.spokanegolf.core.HandicapRange
 import com.openscaffoldlabs.spokanegolf.core.api.OutingView
+import com.openscaffoldlabs.spokanegolf.core.voice.TypicalMiss
 import kotlinx.serialization.Serializable
 
 /** Phone-only preferences. An empty server address means offline: the app makes no network call. */
@@ -18,6 +19,8 @@ data class Settings(
     val heySpokaneEnabled: Boolean = false,
     /** Off by default: replies are spoken only through earbuds or a headset. */
     val speakOnPhoneSpeaker: Boolean = false,
+    /** True once the golfer has read the first-run Voice Caddie explanation (wake phrase and privacy). */
+    val voiceIntroSeen: Boolean = false,
 )
 
 /** The golfer's own details and bag, kept on the phone and synced when signed in. */
@@ -27,6 +30,8 @@ data class LocalProfile(
     val coursePassID: String? = null,
     val handicapRange: HandicapRange? = null,
     val bag: List<BagEntry> = DefaultBag.standard,
+    /** Said during voice setup ("I miss right"). Kept for the golfer; no advice is built from it. */
+    val typicalMiss: TypicalMiss? = null,
 )
 
 /** Who is signed in, as last confirmed. The token itself lives in the token store, not here. */

@@ -6,6 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.openscaffoldlabs.spokanegolf.core.Club
 import com.openscaffoldlabs.spokanegolf.core.Scoring
+import com.openscaffoldlabs.spokanegolf.core.journal.JournalKind
+import com.openscaffoldlabs.spokanegolf.core.journal.ShotJournal
+import com.openscaffoldlabs.spokanegolf.core.voice.OnboardingIntake
 import com.openscaffoldlabs.spokanegolf.core.voice.DistanceReading
 import com.openscaffoldlabs.spokanegolf.core.voice.GateDecision
 import com.openscaffoldlabs.spokanegolf.core.voice.ParseOutcome
@@ -41,6 +44,15 @@ interface VoiceHost {
     fun setScore(hole: Int, strokes: Int?)
     fun selectHole(hole: Int)
 
+    /** This round's shots, notes and voice-logged scores. Reads the latest saved value, not a screen snapshot. */
+    val journal: ShotJournal
+
+    /** Keeps [journal] as the new value at once and saves it to the phone in the background. */
+    fun saveJournal(journal: ShotJournal)
+
+    /** Applies what a spoken setup sentence told us (handicap range, home course, driver distance, typical miss). */
+    fun applyIntake(intake: OnboardingIntake)
+
     /** True when turning Competition Mode off now needs the on-screen confirmation. */
     fun needsConfirmToTurnCompetitionOff(): Boolean
     fun applyCompetitionMode(on: Boolean)
@@ -54,6 +66,9 @@ data class VoiceDraft(val id: Int, val transcript: String, val outcome: ParseOut
     val summary: String
         get() = when (val c = command) {
             is ParsedVoiceCommand.HoleResult -> c.draft.summary
+            is ParsedVoiceCommand.Shot -> c.draft.summary.ifEmpty { "Shot" }
+            is ParsedVoiceCommand.Note -> "Note: ${c.text}"
+            is ParsedVoiceCommand.EditLastClub -> "Change last club to ${c.club.displayName.lowercase()}"
             else -> transcript
         }
 }
@@ -66,12 +81,22 @@ data class VoiceDraft(val id: Int, val transcript: String, val outcome: ParseOut
  */
 class VoiceCaddieController(
     private val host: VoiceHost,
+    private val now: () -> Long = System::currentTimeMillis,
     private val speak: (String) -> Boolean = { false },
 ) {
     var draft: VoiceDraft? by mutableStateOf(null)
         private set
-    var lastReply: VoiceReply? by mutableStateOf(null)
-        private set
+    private var retainedReply: VoiceReply? by mutableStateOf(null)
+
+    /**
+     * The last reply, for the screen and for "repeat". A reply that carried club or plays-like advice is hidden the moment
+     * Competition Mode is on, however it came to be on, and is never replayed. The check goes through the core gate.
+     */
+    val lastReply: VoiceReply?
+        get() = visibleReply(host.competitionMode)
+
+    /** The last reply as it may be shown with Competition Mode [competitionMode]. The screen passes its own copy of the mode. */
+    fun visibleReply(competitionMode: Boolean): VoiceReply? = retainedReply?.takeIf { VoiceCommandGate.mayReplay(it, competitionMode) }
     var statusLine: String by mutableStateOf(IDLE_STATUS)
         private set
     var typedText: String by mutableStateOf("")
@@ -87,12 +112,6 @@ class VoiceCaddieController(
     private var pendingHole: HoleDraft? = null
     private var pendingShot: ShotDraft? = null
     private var nextDraftId = 1
-
-    /** Scores logged by voice, newest last: hole, the score before, and the score after. For undo and redo. */
-    private val undoStack = ArrayDeque<ScoreChange>()
-    private val redoStack = ArrayDeque<ScoreChange>()
-
-    private data class ScoreChange(val hole: Int, val before: Int?, val after: Int?)
 
     val context: VoiceContext
         get() = VoiceContext(
@@ -122,12 +141,8 @@ class VoiceCaddieController(
             return
         }
         when (val c = outcome.command) {
-            is ParsedVoiceCommand.HoleResult -> stage(outcome, transcript)
-            is ParsedVoiceCommand.Shot, is ParsedVoiceCommand.Note, is ParsedVoiceCommand.EditLastClub -> {
-                clearPending()
-                draft = null
-                present(VoiceReply(SHOT_LOG_NOT_HERE, ReplyHaptic.SHORT_TAP))
-            }
+            is ParsedVoiceCommand.HoleResult, is ParsedVoiceCommand.Shot, is ParsedVoiceCommand.Note, is ParsedVoiceCommand.EditLastClub ->
+                stage(outcome, transcript)
             ParsedVoiceCommand.Undo -> { draft = null; clearPending(); undoLastLogged() }
             ParsedVoiceCommand.Redo -> redo()
             is ParsedVoiceCommand.SetHole -> { host.selectHole(c.hole); present(VoiceCaddieReplyBuilder.holeReply(c.hole)) }
@@ -143,7 +158,7 @@ class VoiceCaddieController(
             }
             is ParsedVoiceCommand.Query -> answer(c)
             is ParsedVoiceCommand.SetCompetitionMode -> setCompetition(c.on)
-            is ParsedVoiceCommand.Onboarding -> present(VoiceReply(ONBOARDING_NOT_HERE, ReplyHaptic.SHORT_TAP))
+            is ParsedVoiceCommand.Onboarding -> applySetup(c.intake)
             is ParsedVoiceCommand.Unknown -> present(VoiceReply(VoiceCaddieReplyBuilder.DID_NOT_CATCH, ReplyHaptic.SHORT_TAP))
         }
     }
@@ -173,9 +188,29 @@ class VoiceCaddieController(
                 val club = if (competition) null else host.suggestedClub()
                 present(VoiceCaddieReplyBuilder.clubReply(club, competition))
             }
-            VoiceQuery.REPEAT_LAST -> lastReply?.let { present(it) }
+            // lastReply already hides advice while Competition Mode is on; say why instead of staying silent.
+            VoiceQuery.REPEAT_LAST -> repeatLast()
             VoiceQuery.GAME_STANDINGS -> present(VoiceCaddieReplyBuilder.standingsReply(host.standingsLines()))
         }
+    }
+
+    private fun repeatLast() {
+        val previous = retainedReply ?: return
+        if (VoiceCommandGate.mayReplay(previous, host.competitionMode)) present(previous)
+        else present(VoiceReply(VoiceCaddieReplyBuilder.COMPETITION_CLUB_REFUSAL, ReplyHaptic.SHORT_TAP))
+    }
+
+    private fun applySetup(intake: OnboardingIntake) {
+        if (intake.filledSlotCount == 0) return present(VoiceReply(VoiceCaddieReplyBuilder.DID_NOT_CATCH, ReplyHaptic.SHORT_TAP))
+        host.applyIntake(intake)
+        val parts = listOfNotNull(
+            intake.handicapRange?.let { "handicap ${it.displayName}" },
+            intake.course?.displayName,
+            intake.driverYards?.let { "driver $it yd" },
+            intake.typicalMiss?.let { "miss ${it.displayName.lowercase()}" },
+        )
+        statusLine = "Heard: ${parts.joinToString(", ")}. Filled in for you."
+        present(VoiceCaddieReplyBuilder.loggedReply(ParsedVoiceCommand.Onboarding(intake)))
     }
 
     private fun stage(outcome: ParseOutcome, transcript: String) {
@@ -185,6 +220,7 @@ class VoiceCaddieController(
         if (question != null) {
             pendingQuestion = question
             (outcome.command as? ParsedVoiceCommand.HoleResult)?.let { pendingHole = it.draft }
+            (outcome.command as? ParsedVoiceCommand.Shot)?.let { pendingShot = it.draft }
             statusLine = question.text
             present(VoiceCaddieReplyBuilder.questionReply(question))
             return
@@ -208,27 +244,39 @@ class VoiceCaddieController(
     fun commitDraft() {
         val staged = draft ?: return
         if (staged.outcome.needsQuestion != null) return
-        val command = staged.command as? ParsedVoiceCommand.HoleResult ?: return
-        val strokes = command.draft.strokes
-        val hole = command.draft.hole
-        if (strokes == null || strokes !in Scoring.STROKES || hole !in Scoring.HOLES) {
-            draft = null
-            clearPending()
-            present(VoiceReply("That score for hole $hole looks off. Say it again or use the stepper.", ReplyHaptic.SHORT_TAP))
-            return
+        when (val command = staged.command) {
+            is ParsedVoiceCommand.HoleResult -> {
+                val strokes = command.draft.strokes
+                val hole = command.draft.hole
+                if (strokes == null || strokes !in Scoring.STROKES || hole !in Scoring.HOLES) {
+                    draft = null
+                    clearPending()
+                    present(VoiceReply("That score for hole $hole looks off. Say it again or use the stepper.", ReplyHaptic.SHORT_TAP))
+                    return
+                }
+                recordScore(hole, strokes)
+            }
+            is ParsedVoiceCommand.Shot -> host.saveJournal(host.journal.appendShot(command.draft, now()).journal)
+            is ParsedVoiceCommand.Note -> host.saveJournal(host.journal.appendNote(host.currentHole, command.text, now()).journal)
+            is ParsedVoiceCommand.EditLastClub -> {
+                val edited = host.journal.editLastShotClub(command.club, now())
+                draft = null
+                clearPending()
+                if (edited == null) return present(VoiceReply(NO_SHOT_TO_CHANGE, ReplyHaptic.SHORT_TAP))
+                host.saveJournal(edited.journal)
+            }
+            else -> return
         }
-        recordScore(hole, strokes)
         draft = null
         clearPending()
         statusLine = "Logged."
-        present(VoiceCaddieReplyBuilder.loggedReply(command))
+        present(VoiceCaddieReplyBuilder.loggedReply(staged.command))
     }
 
     private fun recordScore(hole: Int, strokes: Int?) {
         val before = host.scoreFor(hole)
         host.setScore(hole, strokes)
-        undoStack.addLast(ScoreChange(hole, before, strokes))
-        redoStack.clear()
+        host.saveJournal(host.journal.appendScore(hole, before, strokes, now()).journal)
     }
 
     /** Edit puts the phrase back in the text box and drops the draft, so nothing is logged until it is sent again. */
@@ -253,34 +301,34 @@ class VoiceCaddieController(
     }
 
     private fun undoLastLogged() {
-        val change = undoStack.removeLastOrNull()
+        val change = host.journal.undoLast(now())
         if (change == null) {
             statusLine = "Nothing to undo."
             present(VoiceReply("Nothing to undo.", ReplyHaptic.SHORT_TAP))
             return
         }
-        host.setScore(change.hole, change.before)
-        redoStack.addLast(change)
+        host.saveJournal(change.journal)
+        if (change.entry.kind == JournalKind.SCORE) host.setScore(requireNotNull(change.entry.hole), change.entry.beforeStrokes)
         statusLine = "Undone."
         present(VoiceCaddieReplyBuilder.loggedReply(ParsedVoiceCommand.Undo))
     }
 
     private fun redo() {
-        val change = redoStack.removeLastOrNull()
+        val change = host.journal.redoLast(now())
         if (change == null) {
             present(VoiceReply("Nothing to restore.", ReplyHaptic.SHORT_TAP))
             return
         }
-        host.setScore(change.hole, change.after)
-        undoStack.addLast(change)
+        host.saveJournal(change.journal)
+        if (change.entry.kind == JournalKind.SCORE) host.setScore(requireNotNull(change.entry.hole), change.entry.afterStrokes)
         present(VoiceCaddieReplyBuilder.loggedReply(ParsedVoiceCommand.Redo))
     }
 
-    val canUndoLast: Boolean get() = undoStack.isNotEmpty()
+    val canUndoLast: Boolean get() = host.journal.activeEntries().isNotEmpty()
 
     /** Shows a reply and speaks it when a private audio route or the speaker setting allows; otherwise asks for a haptic tap. */
     fun present(reply: VoiceReply) {
-        lastReply = reply
+        retainedReply = reply
         if (reply.text.isEmpty()) return
         val spoke = speak(reply.spoken)
         if (!spoke && reply.haptic != ReplyHaptic.NONE) {
@@ -293,7 +341,7 @@ class VoiceCaddieController(
 
     fun reset() {
         draft = null
-        lastReply = null
+        retainedReply = null
         typedText = ""
         statusLine = IDLE_STATUS
         clearPending()
@@ -302,8 +350,7 @@ class VoiceCaddieController(
     companion object {
         const val IDLE_STATUS = "Hold to talk, or type below."
         const val AUTO_COMMIT_SECONDS = 5
-        const val SHOT_LOG_NOT_HERE = "Shot logging is not in the Android app yet. Say a hole score, like \"hole 4, five\"."
-        const val ONBOARDING_NOT_HERE = "Set up your bag in My Bag. Voice setup is not in the Android app yet."
+        const val NO_SHOT_TO_CHANGE = "There is no logged shot to change yet."
         const val CONFIRM_OFF_BY_TAP = "Tap the Competition Mode badge to confirm turning it off."
     }
 }
