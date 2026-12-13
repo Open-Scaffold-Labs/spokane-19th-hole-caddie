@@ -59,17 +59,35 @@ class SyncCoordinator(
         ALREADY_SENT,
     }
 
+    private companion object {
+        val registry = java.util.WeakHashMap<OutboxStore, Shared>()
+    }
+
     /** One golfer's score for one hole of one outing on one server. */
     private data class ScoreKey(val code: String, val hole: Int, val target: String?, val author: String, val tenant: String, val server: String)
 
     private fun PendingScorePost.key(server: String) = ScoreKey(outingCode, hole, golferId, authorGolferId, tenantId, server)
 
-    private val lock = Any()
-    /** Scores the server accepted. It cannot delete them, so they can no longer be cancelled. */
-    private val delivered = mutableSetOf<ScoreKey>()
-    /** Scores being sent right now. They may land at any moment, so they cannot be cancelled either. */
-    private val inFlight = mutableSetOf<ScoreKey>()
-    private var outbox: ScoreOutbox = store.load()
+    /**
+     * The queue, its lock and the sent-score bookkeeping belong to the [OutboxStore], not to one coordinator, so a
+     * second coordinator made for a new server address shares them and can never overwrite the other's writes.
+     */
+    private class Shared(store: OutboxStore) {
+        val lock = Any()
+        /** Scores the server accepted. It cannot delete them, so they can no longer be cancelled. */
+        val delivered = mutableSetOf<ScoreKey>()
+        /** Scores being sent, or that failed in a way that may have committed them. They cannot be cancelled either. */
+        val inFlight = mutableSetOf<ScoreKey>()
+        var outbox: ScoreOutbox = store.load()
+    }
+
+    private val shared: Shared = synchronized(registry) { registry.getOrPut(store) { Shared(store) } }
+    private val lock get() = shared.lock
+    private val delivered get() = shared.delivered
+    private val inFlight get() = shared.inFlight
+    private var outbox: ScoreOutbox
+        get() = shared.outbox
+        set(value) { shared.outbox = value }
     private var flushing = false
     private var failures = 0
     private var nextAttemptAtMillis = 0L
@@ -197,8 +215,9 @@ class SyncCoordinator(
                     failures = 0
                     nextAttemptAtMillis = 0
                 } catch (e: ApiException) {
-                    // The server did not take it, so it is a waiting score again and may still be cancelled.
-                    synchronized(lock) { inFlight -= post.key(server) }
+                    // Only a certain non-commit makes it a waiting score again that may be cancelled. After a timeout or a
+                    // lost answer the server may have it, so it stays claimed until a later send confirms what happened.
+                    if (!e.mayHaveReachedServer || e.isPermanentRejection) synchronized(lock) { inFlight -= post.key(server) }
                     if (e.isPermanentRejection) {
                         dropped += Dropped(post, e.message)
                         finish(post)

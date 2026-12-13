@@ -92,7 +92,7 @@ expect "app role is neither SUPERUSER nor BYPASSRLS" owner UNSET UNSET "SELECT r
 expect "no policy uses USING (true) / WITH CHECK (true)" owner UNSET UNSET "SELECT count(*) FROM pg_policies WHERE schemaname='$S' AND (qual='true' OR with_check='true')" "0"
 expect "golfer tables: no FOR ALL policies (SELECT split from writes)" owner UNSET UNSET "SELECT count(*) FROM pg_policies WHERE schemaname='$S' AND cmd='ALL' AND tablename IN ('golfer_rounds','golfer_round_players','golfer_hole_scores','nassau_matches','skins_games','tab_settlements')" "0"
 expect "every SECURITY DEFINER function pins search_path=''" owner UNSET UNSET "SELECT count(*) FROM pg_proc WHERE pronamespace='$S'::regnamespace AND prosecdef AND NOT coalesce(proconfig @> ARRAY['search_path=\"\"'], false)" "0"
-expect "SECURITY DEFINER helpers and guards present (0001: 4 helpers + 6 trigger functions; 0003: 9 helpers + 8 trigger functions)" owner UNSET UNSET "SELECT count(*) FROM pg_proc WHERE pronamespace='$S'::regnamespace AND prosecdef" "27"
+expect "SECURITY DEFINER helpers and guards present (0001: 4 helpers + 6 trigger functions; 0003: 9 helpers + 8 trigger functions; 0004: 2 finalize functions + 6 guards)" owner UNSET UNSET "SELECT count(*) FROM pg_proc WHERE pronamespace='$S'::regnamespace AND prosecdef" "35"
 expect "PUBLIC cannot execute any spokane_golf function" owner UNSET UNSET "SELECT count(*) FROM pg_proc WHERE pronamespace='$S'::regnamespace AND has_function_privilege('public', oid, 'EXECUTE')" "0"
 expect_error "app cannot call the internal trigger helper" "$APP" "$CITY" "$GA" "SELECT $S.round_status_for_guard('$CITY','$R1')" "42501" "permission denied for function round_status_for_guard"
 expect "S3 indexes: rounds(tenant,course), nassau(tenant,round), skins(tenant,round)" owner UNSET UNSET "SELECT count(*) FROM pg_indexes WHERE schemaname='$S' AND ((tablename='golfer_rounds' AND indexdef LIKE '%(tenant_id, course_id)') OR (tablename IN ('nassau_matches','skins_games') AND indexdef LIKE '%(tenant_id, round_id)'))" "3"
@@ -242,7 +242,7 @@ expect "0003: stake_cents and net_cents are bigint" owner UNSET UNSET "SELECT st
 expect "0003: app role cannot read password_hash or token_hash (column grants)" owner UNSET UNSET "SELECT has_column_privilege('$APP','$S.golfer_accounts','password_hash','SELECT')::text||','||has_column_privilege('$APP','$S.golfer_sessions','token_hash','SELECT')::text||','||has_column_privilege('$APP','$S.golfer_profiles','course_pass_number','SELECT')::text" "false,false,false"
 expect "0003: app has no DELETE on outings, players, scores, games, snapshots, lines, accounts, sessions" owner UNSET UNSET "SELECT count(*) FROM information_schema.role_table_grants WHERE table_schema='$S' AND grantee='$APP' AND privilege_type='DELETE' AND table_name IN ('outings','outing_players','outing_hole_scores','outing_games','outing_settlement_snapshots','outing_settlement_lines','golfer_accounts','golfer_sessions')" "0"
 expect_error "app cannot call the internal outing guard helper" "$APP" "$CITY" "$GA" "SELECT $S.outing_status_for_guard('$CITY','$CITY')" "42501" "permission denied for function outing_status_for_guard"
-expect "app may call exactly the 0003 policy and auth helpers" owner UNSET UNSET "SELECT string_agg(proname, ',' ORDER BY proname) FROM pg_proc WHERE pronamespace='$S'::regnamespace AND has_function_privilege('$APP', oid, 'EXECUTE') AND proname NOT IN ('app_tenant_id','app_golfer_id','is_round_owner','is_round_participant','is_round_open')" "auth_account_for_login,auth_resolve_session,can_read_snapshot,is_outing_creator,is_outing_open,is_outing_player,is_snapshot_author,outing_id_for_code"
+expect "app may call exactly the 0003 policy and auth helpers and the two 0004 finalize functions" owner UNSET UNSET "SELECT string_agg(proname, ',' ORDER BY proname) FROM pg_proc WHERE pronamespace='$S'::regnamespace AND has_function_privilege('$APP', oid, 'EXECUTE') AND proname NOT IN ('app_tenant_id','app_golfer_id','is_round_owner','is_round_participant','is_round_open')" "auth_account_for_login,auth_resolve_session,can_read_snapshot,finalize_outing,is_outing_creator,is_outing_open,is_outing_player,is_snapshot_author,lock_outing_for_finalize,outing_id_for_code"
 
 echo "-- 0003: CTO follow-ups (a) FOR SHARE round lock, (b) Nassau sides trigger AFTER"
 expect "(a) round_status_for_guard is VOLATILE plpgsql SECURITY DEFINER, search_path pinned, takes FOR SHARE" owner UNSET UNSET "SELECT (provolatile='v' AND prosecdef AND lanname='plpgsql' AND proconfig @> ARRAY['search_path=\"\"'] AND prosrc LIKE '%FOR SHARE%')::text FROM pg_proc p JOIN pg_language l ON l.oid=p.prolang WHERE p.oid='$S.round_status_for_guard(uuid,uuid)'::regprocedure" "true"
@@ -402,7 +402,7 @@ setup "$APP" "$OTHER" "$GF" "INSERT INTO $S.outing_players (tenant_id, outing_id
 expect "tenant B: B's golfer now sees exactly B's outing and B's one player" "$APP" "$OTHER" "$GF" "SELECT (SELECT count(*) FROM $S.outings WHERE id='$O2')||':'||(SELECT count(*) FROM $S.outings)||':'||(SELECT count(*) FROM $S.outing_players)||':'||(SELECT count(*) FROM $S.outing_hole_scores)||':'||(SELECT count(*) FROM $S.outing_games)" "1:1:1:0:0"
 expect_error "tenant B: cannot post a score into A's outing" "$APP" "$OTHER" "$GF" "$INS_SC VALUES ('$CITY','$O1','$GB',3,4,'$GF')" "42501" "new row violates row-level security policy for table \"outing_hole_scores\""
 expect_error "tenant B: cannot configure a game on A's outing" "$APP" "$OTHER" "$GF" "$INS_G VALUES ('$CITY','$O1','skins',100,'$GF')" "42501" "new row violates row-level security policy for table \"outing_games\""
-expect "tenant B: cannot change A's scores, games or outing -> 0 rows" "$APP" "$OTHER" "$GF" "WITH s AS (UPDATE $S.outing_hole_scores SET strokes=1 WHERE outing_id='$O1' RETURNING 1), g AS (UPDATE $S.outing_games SET stake_cents=0 WHERE outing_id='$O1' RETURNING 1), o AS (UPDATE $S.outings SET status='final' WHERE id='$O1' RETURNING 1), a AS (UPDATE $S.golfer_accounts SET course_pass_number='X' WHERE golfer_id='$GA' RETURNING 1), t AS (UPDATE $S.golfer_sessions SET revoked_at=now() WHERE golfer_id='$GA' RETURNING 1), b AS (DELETE FROM $S.golfer_bag_clubs WHERE golfer_id='$GA' RETURNING 1) SELECT (SELECT count(*) FROM s)+(SELECT count(*) FROM g)+(SELECT count(*) FROM o)+(SELECT count(*) FROM a)+(SELECT count(*) FROM t)+(SELECT count(*) FROM b)" "0"
+expect "tenant B: cannot change A's scores, games, accounts, sessions or bag -> 0 rows" "$APP" "$OTHER" "$GF" "WITH s AS (UPDATE $S.outing_hole_scores SET strokes=1 WHERE outing_id='$O1' RETURNING 1), g AS (UPDATE $S.outing_games SET stake_cents=0 WHERE outing_id='$O1' RETURNING 1), a AS (UPDATE $S.golfer_accounts SET course_pass_number='X' WHERE golfer_id='$GA' RETURNING 1), t AS (UPDATE $S.golfer_sessions SET revoked_at=now() WHERE golfer_id='$GA' RETURNING 1), b AS (DELETE FROM $S.golfer_bag_clubs WHERE golfer_id='$GA' RETURNING 1) SELECT (SELECT count(*) FROM s)+(SELECT count(*) FROM g)+(SELECT count(*) FROM a)+(SELECT count(*) FROM t)+(SELECT count(*) FROM b)" "0"
 expect "tenant B: A's outing and scores are intact" owner UNSET UNSET "SELECT (SELECT status FROM $S.outings WHERE id='$O1')||':'||(SELECT count(*) FROM $S.outing_hole_scores WHERE outing_id='$O1')||':'||(SELECT count(*) FROM $S.golfer_bag_clubs WHERE golfer_id='$GA')" "open:3:3"
 expect_error "tenant B: cannot create an account row in tenant A" "$APP" "$OTHER" "$GF" "INSERT INTO $S.golfer_accounts (tenant_id, golfer_id, email, password_hash) VALUES ('$CITY','$GF','f@example.org','$HASH_OK')" "42501" "new row violates row-level security policy for table \"golfer_accounts\""
 setup "$APP" "$CITY" "$GE" "INSERT INTO $S.golfer_sessions (tenant_id, golfer_id, token_hash, expires_at) VALUES ('$CITY','$GE',$SX, now() + interval '30 days')"
@@ -438,52 +438,197 @@ expect "cap: the outing now has 8 players" owner UNSET UNSET "SELECT count(*) FR
 expect_error "cap: a 9th player is rejected" "$APP" "$CITY" "$GE" "INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O1','$GE')" "23514" "an outing holds at most 8 players"
 expect "cap: still 8 players" owner UNSET UNSET "SELECT count(*) FROM $S.outing_players WHERE outing_id='$O1'" "8"
 
-echo "-- 0003: finalized outings are immutable"
-expect "final: B (not creator) cannot finalize -> 0 rows" "$APP" "$CITY" "$GB" "$(n "UPDATE $S.outings SET status='final' WHERE id='$O1'")" "0"
-expect "final: creator A finalizes (finalized_at stamped)" "$APP" "$CITY" "$GA" "WITH x AS (UPDATE $S.outings SET status='final' WHERE id='$O1' RETURNING finalized_at IS NOT NULL AS f) SELECT count(*)||':'||bool_and(f) FROM x" "1:true"
-expect_error "final: creator cannot post a score" "$APP" "$CITY" "$GA" "$INS_SC VALUES ('$CITY','$O1','$GA',3,4,'$GA')" "55000" "cannot modify scores on a finalized outing"
-expect_error "final: player cannot post own score" "$APP" "$CITY" "$GB" "$INS_SC VALUES ('$CITY','$O1','$GB',3,4,'$GB')" "55000" "cannot modify scores on a finalized outing"
+echo "-- 0004: finalize_outing is the only way to close an outing (CTO-1, CTO-4)"
+# FIN OUTING: calls finalize_outing with +100 / -100 cents for the first two players of each enabled game (zero-sum) and
+# 0 for the rest; empty arrays when no game is enabled. Returns the number of snapshots it produced (1).
+FIN() { echo "SELECT count(*) FROM (WITH e AS (SELECT p.golfer_id AS g, gm.game_kind AS k, row_number() OVER (PARTITION BY gm.game_kind ORDER BY p.golfer_id) AS rn FROM $S.outing_players p JOIN $S.outing_games gm ON gm.tenant_id = p.tenant_id AND gm.outing_id = p.outing_id AND gm.enabled WHERE p.outing_id = '$1') SELECT $S.finalize_outing('$1', COALESCE(array_agg(g ORDER BY k, g), ARRAY[]::uuid[]), COALESCE(array_agg(k ORDER BY k, g), ARRAY[]::text[]), COALESCE(array_agg(CASE rn WHEN 1 THEN 100::bigint WHEN 2 THEN -100::bigint ELSE 0::bigint END ORDER BY k, g), ARRAY[]::bigint[]), COALESCE(array_agg(false ORDER BY k, g), ARRAY[]::boolean[])) FROM e) x"; }
+FINX() { echo "SELECT $S.finalize_outing('$1', $2, $3, $4, $5)"; }   # raw arrays, for malformed settlements
+expect_error "final: the app cannot UPDATE an outing's status at all (no privilege)" "$APP" "$CITY" "$GA" "UPDATE $S.outings SET status='final' WHERE id='$O1'" "42501" "permission denied for table outings"
+expect_error "final: B (a player, not the creator) cannot finalize" "$APP" "$CITY" "$GB" "$(FIN "$O1")" "42501" "finalize not permitted"
+expect_error "final: E (not a player) cannot finalize" "$APP" "$CITY" "$GE" "$(FIN "$O1")" "42501" "finalize not permitted"
+expect_error "final: no session context cannot finalize" "$APP" "$CITY" "" "$(FIN "$O1")" "42501" "finalize not permitted"
+expect "final: nothing was closed by the refusals" owner UNSET UNSET "SELECT status||':'||(SELECT count(*) FROM $S.outing_settlement_snapshots WHERE outing_id='$O1') FROM $S.outings WHERE id='$O1'" "open:0"
+expect "final: creator A finalizes through finalize_outing (snapshot + 16 lines + closed, one transaction)" "$APP" "$CITY" "$GA" "$(FIN "$O1")" "1"
+expect "final: the outing is final, stamped, with its snapshot and one line per player and enabled game" owner UNSET UNSET "SELECT o.status||':'||(o.finalized_at IS NOT NULL)||':'||(SELECT count(*) FROM $S.outing_settlement_snapshots WHERE outing_id=o.id)||':'||(SELECT count(*) FROM $S.outing_settlement_lines WHERE outing_id=o.id)||':'||(SELECT sum(net_cents) FROM $S.outing_settlement_lines WHERE outing_id=o.id) FROM $S.outings o WHERE o.id='$O1'" "final:true:1:16:0"
+expect_error "final: a second finalize is refused with the same generic error" "$APP" "$CITY" "$GA" "$(FIN "$O1")" "42501" "finalize not permitted"
+expect_error "final: creator cannot post a score (RLS answers first)" "$APP" "$CITY" "$GA" "$INS_SC VALUES ('$CITY','$O1','$GA',3,4,'$GA')" "42501" "new row violates row-level security policy for table \"outing_hole_scores\""
+expect_error "final: player cannot post own score (RLS answers first)" "$APP" "$CITY" "$GB" "$INS_SC VALUES ('$CITY','$O1','$GB',3,4,'$GB')" "42501" "new row violates row-level security policy for table \"outing_hole_scores\""
+expect_error "final: RLS-bypassing session inserts a score -> state guard" owner UNSET UNSET "$INS_SC VALUES ('$CITY','$O1','$GA',3,4,'$GA')" "55000" "cannot modify scores on a finalized outing"
 expect "final: a player's score update reaches 0 rows" "$APP" "$CITY" "$GB" "$(n "UPDATE $S.outing_hole_scores SET strokes=1, entered_by_golfer_id='$GB' WHERE outing_id='$O1' AND golfer_id='$GB'")" "0"
 expect "final: the creator's score correction reaches 0 rows" "$APP" "$CITY" "$GA" "$(n "UPDATE $S.outing_hole_scores SET strokes=1, entered_by_golfer_id='$GA' WHERE outing_id='$O1'")" "0"
-expect_error "final: RLS-bypassing session updates a score -> trigger" owner UNSET UNSET "UPDATE $S.outing_hole_scores SET strokes=1 WHERE outing_id='$O1'" "55000" "cannot modify scores on a finalized outing"
-expect_error "final: RLS-bypassing session deletes a score -> trigger" owner UNSET UNSET "DELETE FROM $S.outing_hole_scores WHERE outing_id='$O1'" "55000" "cannot modify scores on a finalized outing"
+expect_error "final: RLS-bypassing session updates a score -> state guard" owner UNSET UNSET "UPDATE $S.outing_hole_scores SET strokes=1 WHERE outing_id='$O1'" "55000" "cannot modify scores on a finalized outing"
+expect_error "final: RLS-bypassing session deletes a score -> state guard" owner UNSET UNSET "DELETE FROM $S.outing_hole_scores WHERE outing_id='$O1'" "55000" "cannot modify scores on a finalized outing"
 expect "final: a player's game update reaches 0 rows" "$APP" "$CITY" "$GB" "$(n "UPDATE $S.outing_games SET stake_cents=1, updated_by_golfer_id='$GB' WHERE outing_id='$O1'")" "0"
-expect_error "final: a new game is rejected" "$APP" "$CITY" "$GA" "$INS_G VALUES ('$CITY','$O1','skins',100,'$GA')" "55000" "cannot create, modify or delete games on a finalized outing"
-expect_error "final: RLS-bypassing session updates a game -> trigger" owner UNSET UNSET "UPDATE $S.outing_games SET stake_cents=1 WHERE outing_id='$O1'" "55000" "cannot create, modify or delete games on a finalized outing"
-expect_error "final: nobody can join" "$APP" "$CITY" "$GE" "INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O1','$GE')" "55000" "cannot join a finalized outing"
-expect "final: re-opening reaches 0 rows" "$APP" "$CITY" "$GA" "$(n "UPDATE $S.outings SET status='open', finalized_at=NULL WHERE id='$O1'")" "0"
+expect_error "final: a new game is rejected (RLS answers first)" "$APP" "$CITY" "$GA" "$INS_G VALUES ('$CITY','$O1','skins',100,'$GA')" "42501" "new row violates row-level security policy for table \"outing_games\""
+expect_error "final: RLS-bypassing session inserts a game -> state guard" owner UNSET UNSET "$INS_G VALUES ('$CITY','$O1','skins',100,'$GA')" "55000" "cannot create, modify or delete games on a finalized outing"
+expect_error "final: RLS-bypassing session updates a game -> state guard" owner UNSET UNSET "UPDATE $S.outing_games SET stake_cents=1 WHERE outing_id='$O1'" "55000" "cannot create, modify or delete games on a finalized outing"
+expect_error "final: nobody can join (RLS answers first)" "$APP" "$CITY" "$GE" "INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O1','$GE')" "42501" "new row violates row-level security policy for table \"outing_players\""
+expect_error "final: RLS-bypassing session joins -> state guard" owner UNSET UNSET "INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O1','$GE')" "55000" "cannot join a finalized outing"
+expect_error "final: re-opening has no privilege" "$APP" "$CITY" "$GA" "UPDATE $S.outings SET status='open', finalized_at=NULL WHERE id='$O1'" "42501" "permission denied for table outings"
 expect_error "final: RLS-bypassing session re-opens -> trigger" owner UNSET UNSET "UPDATE $S.outings SET status='open', finalized_at=NULL WHERE id='$O1'" "55000" "cannot modify finalized outing"
 expect_error "final: RLS-bypassing session deletes the outing -> trigger" owner UNSET UNSET "DELETE FROM $S.outings WHERE id='$O1'" "55000" "outings cannot be deleted"
 expect_error "final: the app has no DELETE privilege on outings" "$APP" "$CITY" "$GA" "DELETE FROM $S.outings WHERE id='$O1'" "42501" "permission denied for table outings"
 expect "final: the outing and its scores are intact" owner UNSET UNSET "SELECT status||':'||(SELECT count(*) FROM $S.outing_hole_scores WHERE outing_id='$O1')||':'||(SELECT string_agg(strokes::text, ',' ORDER BY golfer_id, hole_number) FROM $S.outing_hole_scores WHERE outing_id='$O1') FROM $S.outings WHERE id='$O1'" "final:3:4,6,6"
 
-echo "-- 0003: settlement snapshots (zero-sum, immutable, one per outing)"
+echo "-- 0004: settlement snapshots and lines (only finalize_outing writes them; zero-sum, immutable, bound to players)"
 SN1=00000000-0000-4000-8000-00000000c001
 INS_SN="INSERT INTO $S.outing_settlement_snapshots (id, tenant_id, outing_id, basis, computed_by_golfer_id)"
-INS_LN="INSERT INTO $S.outing_settlement_lines (tenant_id, snapshot_id, golfer_id, game_kind, net_cents)"
+INS_LN="INSERT INTO $S.outing_settlement_lines (tenant_id, snapshot_id, outing_id, golfer_id, game_kind, net_cents)"
 setup "$APP" "$CITY" "$GA" "INSERT INTO $S.outings (id, tenant_id, outing_code, course_slug, created_by_golfer_id) VALUES ('$O3','$CITY','XYZ789','downriver','$GA'); INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O3','$GA')"
 setup "$APP" "$CITY" "$GB" "INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O3','$GB')"
-expect_error "snapshot: a non-creator player cannot write one" "$APP" "$CITY" "$GB" "$INS_SN VALUES ('$SN1','$CITY','$O3','gross-stroke-index-pending','$GB')" "42501" "new row violates row-level security policy for table \"outing_settlement_snapshots\""
-expect_error "snapshot: basis must be gross-stroke-index-pending" "$APP" "$CITY" "$GA" "$INS_SN VALUES ('$SN1','$CITY','$O3','net','$GA')" "23514" "violates check constraint \"outing_settlement_snapshots_basis_check\""
-expect_error "snapshot: lines that do not sum to zero are rejected at commit (deferred constraint trigger)" "$APP" "$CITY" "$GA" "$INS_SN VALUES ('$SN1','$CITY','$O3','gross-stroke-index-pending','$GA'); $INS_LN VALUES ('$CITY','$SN1','$GA','nassau',500), ('$CITY','$SN1','$GB','nassau',-400)" "23514" "settlement lines for nassau must sum to zero cents (got 100)"
-expect "snapshot: the rejected snapshot left nothing behind" owner UNSET UNSET "SELECT (SELECT count(*) FROM $S.outing_settlement_snapshots)+(SELECT count(*) FROM $S.outing_settlement_lines)" "0"
-expect "snapshot: a zero-sum snapshot commits (Nassau +500/-500, Skins odd-cent split +1/-1)" "$APP" "$CITY" "$GA" "$INS_SN VALUES ('$SN1','$CITY','$O3','gross-stroke-index-pending','$GA'); $INS_LN VALUES ('$CITY','$SN1','$GA','nassau',500), ('$CITY','$SN1','$GB','nassau',-500), ('$CITY','$SN1','$GA','skins',-1), ('$CITY','$SN1','$GB','skins',1)" ""
-expect_error "snapshot: a voided line must carry zero money" owner UNSET UNSET "INSERT INTO $S.outing_settlement_lines (tenant_id, snapshot_id, golfer_id, game_kind, net_cents, voided) VALUES ('$CITY','$SN1','$GA','wolf',5,true)" "23514" "violates check constraint \"outing_settlement_lines_check\""
-expect "snapshot: players read the lines" "$APP" "$CITY" "$GB" "SELECT count(*)||':'||sum(net_cents) FROM $S.outing_settlement_lines WHERE snapshot_id='$SN1'" "4:0"
+setup "$APP" "$CITY" "$GA" "$INS_G VALUES ('$CITY','$O3','nassau',500,'$GA'), ('$CITY','$O3','skins',100,'$GA')"
+expect_error "snapshot: the app cannot insert one directly, not even the creator (no privilege)" "$APP" "$CITY" "$GA" "$INS_SN VALUES ('$SN1','$CITY','$O3','gross-stroke-index-pending','$GA')" "42501" "permission denied for table outing_settlement_snapshots"
+expect_error "lines: the app cannot insert them directly (no privilege)" "$APP" "$CITY" "$GA" "$INS_LN VALUES ('$CITY','$SN1','$O3','$GA','nassau',0)" "42501" "permission denied for table outing_settlement_lines"
+expect "snapshot and lines: the INSERT policies are WITH CHECK (false), so only a bypass could write" owner UNSET UNSET "SELECT count(*) FROM pg_policies WHERE schemaname='$S' AND tablename IN ('outing_settlement_snapshots','outing_settlement_lines') AND cmd='INSERT' AND with_check='false'" "2"
+expect_error "snapshot: basis must be gross-stroke-index-pending (direct SQL)" owner UNSET UNSET "$INS_SN VALUES ('$SN1','$CITY','$O3','net','$GA')" "23514" "violates check constraint \"outing_settlement_snapshots_basis_check\""
+EMPTY_ARR="ARRAY[]::uuid[], ARRAY[]::text[], ARRAY[]::bigint[], ARRAY[]::boolean[]"
+G3="ARRAY['$GA','$GB','$GA','$GB']::uuid[]"; K3="ARRAY['nassau','nassau','skins','skins']"
+expect_error "finalize: a line for a golfer who is not a player is refused (E instead of B)" "$APP" "$CITY" "$GA" "$(FINX "$O3" "ARRAY['$GA','$GE','$GA','$GB']::uuid[]" "$K3" "ARRAY[500,-500,-1,1]::bigint[]" "ARRAY[false,false,false,false]")" "23514" "settlement lines must be exactly one per player and enabled game of the outing"
+expect_error "finalize: a missing line (only Nassau) is refused" "$APP" "$CITY" "$GA" "$(FINX "$O3" "ARRAY['$GA','$GB']::uuid[]" "ARRAY['nassau','nassau']" "ARRAY[500,-500]::bigint[]" "ARRAY[false,false]")" "23514" "settlement lines must be exactly one per player and enabled game of the outing"
+expect_error "finalize: an extra line (a duplicate) is refused" "$APP" "$CITY" "$GA" "$(FINX "$O3" "ARRAY['$GA','$GB','$GA','$GB','$GA']::uuid[]" "ARRAY['nassau','nassau','skins','skins','skins']" "ARRAY[500,-500,-1,1,0]::bigint[]" "ARRAY[false,false,false,false,false]")" "23514" "settlement lines must be exactly one per player and enabled game of the outing"
+expect_error "finalize: a line for a game that is not enabled is refused" "$APP" "$CITY" "$GA" "$(FINX "$O3" "ARRAY['$GA','$GB','$GA','$GB','$GA','$GB']::uuid[]" "ARRAY['nassau','nassau','skins','skins','wolf','wolf']" "ARRAY[500,-500,-1,1,0,0]::bigint[]" "ARRAY[false,false,false,false,false,false]")" "23514" "settlement lines must be exactly one per player and enabled game of the outing"
+expect_error "finalize: lines that do not sum to zero are refused (Nassau +500/-400)" "$APP" "$CITY" "$GA" "$(FINX "$O3" "$G3" "$K3" "ARRAY[500,-400,-1,1]::bigint[]" "ARRAY[false,false,false,false]")" "23514" "settlement lines for nassau must sum to zero cents"
+expect_error "finalize: NULL arrays are refused" "$APP" "$CITY" "$GA" "$(FINX "$O3" "NULL::uuid[]" "$K3" "ARRAY[500,-500,-1,1]::bigint[]" "ARRAY[false,false,false,false]")" "23514" "settlement arrays must be present and the same length"
+expect_error "finalize: arrays of different lengths are refused" "$APP" "$CITY" "$GA" "$(FINX "$O3" "$G3" "$K3" "ARRAY[500,-500]::bigint[]" "ARRAY[false,false,false,false]")" "23514" "settlement arrays must be present and the same length"
+expect_error "finalize: a NULL element is refused" "$APP" "$CITY" "$GA" "$(FINX "$O3" "$G3" "$K3" "ARRAY[500,-500,-1,NULL]::bigint[]" "ARRAY[false,false,false,false]")" "23514" "settlement lines cannot contain NULLs"
+expect_error "finalize: a voided line must carry zero money (CHECK)" "$APP" "$CITY" "$GA" "$(FINX "$O3" "$G3" "$K3" "ARRAY[500,-500,-1,1]::bigint[]" "ARRAY[false,false,true,true]")" "23514" "violates check constraint \"outing_settlement_lines_check\""
+expect "finalize: every refused attempt rolled back (outing still open, no snapshot, no lines)" owner UNSET UNSET "SELECT status||':'||(SELECT count(*) FROM $S.outing_settlement_snapshots WHERE outing_id='$O3')||':'||(SELECT count(*) FROM $S.outing_settlement_lines WHERE outing_id='$O3') FROM $S.outings WHERE id='$O3'" "open:0:0"
+expect_error "finalize: a non-creator player cannot finalize with a valid settlement" "$APP" "$CITY" "$GB" "$(FINX "$O3" "$G3" "$K3" "ARRAY[500,-500,-1,1]::bigint[]" "ARRAY[false,false,false,false]")" "42501" "finalize not permitted"
+expect "finalize: a zero-sum settlement commits (Nassau +500/-500, Skins odd-cent split -1/+1) and closes the outing" "$APP" "$CITY" "$GA" "SELECT count(*) FROM (SELECT $S.finalize_outing('$O3', $G3, $K3, ARRAY[500,-500,-1,1]::bigint[], ARRAY[false,false,false,false])) x" "1"
+expect "snapshot: the outing is final with one snapshot and four lines" owner UNSET UNSET "SELECT o.status||':'||(SELECT count(*) FROM $S.outing_settlement_snapshots WHERE outing_id=o.id)||':'||(SELECT count(*) FROM $S.outing_settlement_lines WHERE outing_id=o.id) FROM $S.outings o WHERE o.id='$O3'" "final:1:4"
+expect_error "finalize: a settled outing cannot be finalized again" "$APP" "$CITY" "$GA" "SELECT $S.finalize_outing('$O3', $G3, $K3, ARRAY[500,-500,-1,1]::bigint[], ARRAY[false,false,false,false])" "42501" "finalize not permitted"
+expect "snapshot: players read the lines" "$APP" "$CITY" "$GB" "SELECT count(*)||':'||sum(net_cents) FROM $S.outing_settlement_lines WHERE outing_id='$O3'" "4:0"
 expect "snapshot: a non-player reads no snapshot or line" "$APP" "$CITY" "$GE" "SELECT (SELECT count(*) FROM $S.outing_settlement_snapshots)+(SELECT count(*) FROM $S.outing_settlement_lines)" "0"
 expect "snapshot: tenant B reads no snapshot or line" "$APP" "$OTHER" "$GF" "SELECT (SELECT count(*) FROM $S.outing_settlement_snapshots)+(SELECT count(*) FROM $S.outing_settlement_lines)" "0"
-expect_error "snapshot: only one per outing" "$APP" "$CITY" "$GA" "$INS_SN VALUES (gen_random_uuid(),'$CITY','$O3','gross-stroke-index-pending','$GA')" "23505" "duplicate key value violates unique constraint \"outing_settlement_snapshots_tenant_id_outing_id_key\""
+expect_error "snapshot: only one per outing (direct SQL)" owner UNSET UNSET "$INS_SN VALUES (gen_random_uuid(),'$CITY','$O3','gross-stroke-index-pending','$GA')" "23505" "duplicate key value violates unique constraint \"outing_settlement_snapshots_tenant_id_outing_id_key\""
 expect_error "snapshot: lines cannot be changed (no privilege)" "$APP" "$CITY" "$GA" "UPDATE $S.outing_settlement_lines SET net_cents=0" "42501" "permission denied for table outing_settlement_lines"
 expect_error "snapshot: lines cannot be changed even bypassing RLS" owner UNSET UNSET "UPDATE $S.outing_settlement_lines SET net_cents=0" "55000" "settlement lines cannot be changed or deleted"
 expect_error "snapshot: snapshots cannot be deleted even bypassing RLS" owner UNSET UNSET "DELETE FROM $S.outing_settlement_snapshots" "55000" "settlement snapshots cannot be changed or deleted"
-expect "snapshot: the creator finalizes O3 in the same flow" "$APP" "$CITY" "$GA" "$(n "UPDATE $S.outings SET status='final' WHERE id='$O3'")" "1"
-expect_error "snapshot: no snapshot can be added to a finalized outing" "$APP" "$CITY" "$GA" "$INS_SN VALUES (gen_random_uuid(),'$CITY','$O1','gross-stroke-index-pending','$GA')" "55000" "cannot add a settlement to a finalized outing"
+SN3="$("${PSQL[@]}" -tA -c "SELECT id FROM $S.outing_settlement_snapshots WHERE outing_id='$O3'")"
+expect_error "CTO-1: a line cannot be appended after finalization (bypassing RLS, a balanced pair)" owner UNSET UNSET "INSERT INTO $S.outing_settlement_lines (tenant_id, snapshot_id, outing_id, golfer_id, game_kind, net_cents) VALUES ('$CITY','$SN3','$O3','$GA','wolf',7), ('$CITY','$SN3','$O3','$GB','wolf',-7)" "55000" "cannot add settlement lines to a finalized outing"
+expect "CTO-1: the snapshot still has exactly its four lines" owner UNSET UNSET "SELECT count(*) FROM $S.outing_settlement_lines WHERE snapshot_id='$SN3'" "4"
+expect_error "CTO-1: a second snapshot cannot be added to a finalized outing (the app has no privilege)" "$APP" "$CITY" "$GA" "$INS_SN VALUES (gen_random_uuid(),'$CITY','$O1','gross-stroke-index-pending','$GA')" "42501" "permission denied for table outing_settlement_snapshots"
 
-echo "-- 0003: outing race (FOR SHARE on the outing row)"
+echo "-- 0004: lines name players only (CTO-1 foreign keys) and the zero-sum trigger (CTO-2)"
+O7=00000000-0000-4000-8000-00000000b007; SN7=00000000-0000-4000-8000-00000000c007
+setup owner UNSET UNSET "INSERT INTO $S.outings (id, tenant_id, outing_code, course_slug, created_by_golfer_id) VALUES ('$O7','$CITY','QWE789','downriver','$GA'); INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O7','$GA'), ('$CITY','$O7','$GB'); $INS_SN VALUES ('$SN7','$CITY','$O7','gross-stroke-index-pending','$GA')"
+expect_error "CTO-1: a line naming a golfer who is not a player of the outing -> foreign key (direct SQL)" owner UNSET UNSET "$INS_LN VALUES ('$CITY','$SN7','$O7','$GE','nassau',0)" "23503" "violates foreign key constraint \"outing_settlement_lines_player_fkey\""
+expect_error "CTO-1: a line whose outing_id is not the snapshot's outing -> foreign key (direct SQL)" owner UNSET UNSET "$INS_LN VALUES ('$CITY','$SN7','$O3','$GA','nassau',0)" "23503" "violates foreign key constraint \"outing_settlement_lines_snapshot_fkey\""
+expect_error "CTO-2: unbalanced lines are rejected at commit (deferred constraint trigger, direct SQL)" owner UNSET UNSET "$INS_LN VALUES ('$CITY','$SN7','$O7','$GA','nassau',500), ('$CITY','$SN7','$O7','$GB','nassau',-400)" "23514" "settlement lines for nassau must sum to zero cents (got 100)"
+expect_error "CTO-2: SET CONSTRAINTS ... DEFERRED explicitly still checks at commit" owner UNSET UNSET "SET CONSTRAINTS $S.outing_lines_zero_sum DEFERRED; $INS_LN VALUES ('$CITY','$SN7','$O7','$GA','nassau',500), ('$CITY','$SN7','$O7','$GB','nassau',-400)" "23514" "settlement lines for nassau must sum to zero cents (got 100)"
+expect_error "CTO-2: SET CONSTRAINTS ... IMMEDIATE forces the check after the first line statement (a half-written group fails at once)" owner UNSET UNSET "SET CONSTRAINTS $S.outing_lines_zero_sum IMMEDIATE; $INS_LN VALUES ('$CITY','$SN7','$O7','$GA','nassau',500); $INS_LN VALUES ('$CITY','$SN7','$O7','$GB','nassau',-500)" "23514" "settlement lines for nassau must sum to zero cents (got 500)"
+expect "CTO-2: the rejected groups left nothing behind" owner UNSET UNSET "SELECT count(*) FROM $S.outing_settlement_lines WHERE snapshot_id='$SN7'" "0"
+expect "CTO-2: the zero-sum trigger locks the snapshot row before it sums" owner UNSET UNSET "SELECT (prosrc LIKE '%FOR NO KEY UPDATE%' AND prosrc LIKE '%outing_settlement_snapshots%')::text FROM pg_proc WHERE oid='$S.outing_lines_zero_sum()'::regprocedure" "true"
+
+# race_gen LABEL HOLD_ROLE HOLD_TENANT HOLD_GOLFER HOLD_SQL ATK_ROLE ATK_TENANT ATK_GOLFER ATK_SQL WANT CODE MSG
+# One session runs HOLD_SQL and then sleeps ~4 s before it commits; a second session runs ATK_SQL meanwhile.
+#   WANT=block: the second session must wait >= 1 s for the first one, then fail with CODE: MSG (or succeed if CODE is empty).
+#   WANT=fast : the second session must fail with CODE: MSG in under 1 s, so it never waited for (or took) any lock.
+race_gen() {
+  local label="$1" hr="$2" ht="$3" hg="$4" hsql="$5" ar="$6" at="$7" ag="$8" asql="$9" want="${10}" code="${11}" msg="${12}" pid t0 t1 ms hs=""
+  hs="BEGIN;"$'\n'
+  if [ "$hr" != owner ]; then hs+="SET LOCAL ROLE $hr;"$'\n'; fi
+  if [ "$ht" != UNSET ]; then hs+="SELECT set_config('app.tenant_id', '$ht', true) \\g /dev/null"$'\n'; fi
+  if [ "$hg" != UNSET ]; then hs+="SELECT set_config('app.golfer_id', '$hg', true) \\g /dev/null"$'\n'; fi
+  hs+="$hsql;"$'\n'"SELECT pg_sleep(4);"$'\n'"COMMIT;"
+  printf '%s\n' "$hs" | "$PSQL_BIN" -X -q -tA -v ON_ERROR_STOP=1 -h "$TMP" -p "$PORT" -U owner -d postgres >"$TMP/race.out" 2>&1 &
+  pid=$!
+  sleep 1.5
+  t0=$(date +%s%N)
+  run_sql postgres "$ar" "$at" "$ag" "$asql"
+  t1=$(date +%s%N)
+  ms=$(( (t1 - t0) / 1000000 ))
+  wait "$pid" || { bad "$label" "the holding session failed: $(cat "$TMP/race.out")"; return; }
+  local shape_ok=0
+  if [ -z "$code" ]; then [ "$RC" -eq 0 ] && shape_ok=1
+  else [ "$RC" -ne 0 ] && printf '%s\n' "$OUT" | grep -F "ERROR:  $code: " | grep -qF -- "$msg" && shape_ok=1; fi
+  local timing_ok=0
+  if [ "$want" = block ] && [ "$ms" -ge 1000 ]; then timing_ok=1; fi
+  if [ "$want" = fast ] && [ "$ms" -lt 1000 ]; then timing_ok=1; fi
+  if [ "$shape_ok" -eq 1 ] && [ "$timing_ok" -eq 1 ]; then ok "$label"
+  else bad "$label" "expected ($want) ${code:-success} $msg; got exit $RC after $ms ms: $OUT"; fi
+}
+
+echo "-- 0004: concurrency (two-connection races)"
+O5=00000000-0000-4000-8000-00000000b005; O6=00000000-0000-4000-8000-00000000b006
+O10=00000000-0000-4000-8000-00000000b010; O11=00000000-0000-4000-8000-00000000b011; O12=00000000-0000-4000-8000-00000000b012
+SN12=00000000-0000-4000-8000-00000000c012
 setup "$APP" "$CITY" "$GA" "INSERT INTO $S.outings (id, tenant_id, outing_code, course_slug, created_by_golfer_id) VALUES ('$O4','$CITY','MNP456','esmeralda','$GA'); INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O4','$GA')"
 setup "$APP" "$CITY" "$GB" "INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O4','$GB')"
-race "(a) race: outing score written while the outing is being finalized blocks, then is rejected" "UPDATE $S.outings SET status='final' WHERE id='$O4'" "$INS_SC VALUES ('$CITY','$O4','$GB',1,4,'$GB')" "$GB" "55000" "cannot modify scores on a finalized outing"
-expect "(a) race: no score slipped onto the finalized outing" owner UNSET UNSET "SELECT count(*) FROM $S.outing_hole_scores WHERE outing_id='$O4'" "0"
+race_gen "(a) race: a score written while the creator is finalizing blocks on the outing lock, then is rejected" "$APP" "$CITY" "$GA" "$(FIN "$O4")" "$APP" "$CITY" "$GB" "$INS_SC VALUES ('$CITY','$O4','$GB',1,4,'$GB')" block 55000 "cannot modify scores on a finalized outing"
+expect "(a) race: no score slipped onto the finalized outing" owner UNSET UNSET "SELECT count(*)||':'||(SELECT status FROM $S.outings WHERE id='$O4')||':'||(SELECT count(*) FROM $S.outing_settlement_snapshots WHERE outing_id='$O4') FROM $S.outing_hole_scores WHERE outing_id='$O4'" "0:final:1"
+
+setup "$APP" "$CITY" "$GA" "INSERT INTO $S.outings (id, tenant_id, outing_code, course_slug, created_by_golfer_id) VALUES ('$O10','$CITY','RST234','downriver','$GA'); INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O10','$GA')"
+setup "$APP" "$CITY" "$GB" "INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O10','$GB')"
+setup "$APP" "$CITY" "$GA" "$INS_G VALUES ('$CITY','$O10','nassau',500,'$GA')"
+race_gen "CTO-2: two sessions racing finalize: the second waits for the first, then is refused (one snapshot)" "$APP" "$CITY" "$GA" "$(FIN "$O10")" "$APP" "$CITY" "$GA" "$(FIN "$O10")" block 42501 "finalize not permitted"
+expect "CTO-2: exactly one snapshot, two zero-sum lines, outing final" owner UNSET UNSET "SELECT (SELECT status FROM $S.outings WHERE id='$O10')||':'||count(DISTINCT snapshot_id)||':'||count(*)||':'||sum(net_cents) FROM $S.outing_settlement_lines WHERE outing_id='$O10'" "final:1:2:0"
+
+setup "$APP" "$CITY" "$GA" "INSERT INTO $S.outings (id, tenant_id, outing_code, course_slug, created_by_golfer_id) VALUES ('$O11','$CITY','TUV567','downriver','$GA'); INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O11','$GA')"
+race_gen "CTO-1: a join racing finalize blocks on the outing lock, then is rejected (no player added to a settled outing)" "$APP" "$CITY" "$GA" "$(FIN "$O11")" "$APP" "$CITY" "$GC" "INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O11','$GC')" block 55000 "cannot join a finalized outing"
+expect "CTO-1: the settled outing kept its one player" owner UNSET UNSET "SELECT count(*) FROM $S.outing_players WHERE outing_id='$O11'" "1"
+
+# A line insert racing the closing of its outing (the only remaining writer is a bypassing session; the app cannot).
+setup owner UNSET UNSET "INSERT INTO $S.outings (id, tenant_id, outing_code, course_slug, created_by_golfer_id) VALUES ('$O5','$CITY','BCD234','downriver','$GA'); INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O5','$GA'), ('$CITY','$O5','$GB'); $INS_SN VALUES ('00000000-0000-4000-8000-00000000c005','$CITY','$O5','gross-stroke-index-pending','$GA')"
+race_gen "CTO-1: a line insert racing the closing of its outing blocks on the outing lock, then is rejected" owner UNSET UNSET "UPDATE $S.outings SET status='final' WHERE id='$O5'" owner "$CITY" UNSET "$INS_LN VALUES ('$CITY','00000000-0000-4000-8000-00000000c005','$O5','$GA','wolf',0)" block 55000 "cannot add settlement lines to a finalized outing"
+expect "CTO-1: no line slipped into the closed snapshot" owner UNSET UNSET "SELECT count(*) FROM $S.outing_settlement_lines WHERE outing_id='$O5'" "0"
+
+setup owner UNSET UNSET "INSERT INTO $S.outings (id, tenant_id, outing_code, course_slug, created_by_golfer_id) VALUES ('$O12','$CITY','EFG234','downriver','$GA'); INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O12','$GA'), ('$CITY','$O12','$GB'), ('$CITY','$O12','$GC'), ('$CITY','$O12','$GE'); $INS_SN VALUES ('$SN12','$CITY','$O12','gross-stroke-index-pending','$GA')"
+race_gen "CTO-2: two sessions writing lines into one snapshot serialize on the snapshot row (the second waits for the first)" owner UNSET UNSET "SET CONSTRAINTS $S.outing_lines_zero_sum IMMEDIATE; $INS_LN VALUES ('$CITY','$SN12','$O12','$GA','nassau',5), ('$CITY','$SN12','$O12','$GB','nassau',-5); SET CONSTRAINTS $S.outing_lines_zero_sum DEFERRED" owner "$CITY" UNSET "SET CONSTRAINTS $S.outing_lines_zero_sum IMMEDIATE; $INS_LN VALUES ('$CITY','$SN12','$O12','$GC','skins',3), ('$CITY','$SN12','$O12','$GE','skins',-3)" block "" ""
+expect "CTO-2: both groups committed and every game sums to zero" owner UNSET UNSET "SELECT count(*)||':'||sum(net_cents) FROM $S.outing_settlement_lines WHERE snapshot_id='$SN12'" "4:0"
+
+echo "-- 0004: guards answer after RLS (CTO-3): unauthorized callers cannot tell missing, open, full and finalized outings apart"
+MISSING=00000000-0000-4000-8000-00000000dead; O8=00000000-0000-4000-8000-00000000b008; O9=00000000-0000-4000-8000-00000000b009
+setup "$APP" "$CITY" "$GA" "INSERT INTO $S.outings (id, tenant_id, outing_code, course_slug, created_by_golfer_id) VALUES ('$O8','$CITY','HJK234','downriver','$GA'), ('$O9','$CITY','HJK345','downriver','$GA'); INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O8','$GA'), ('$CITY','$O9','$GA')"
+setup "$APP" "$CITY" "$GB" "INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O8','$GB'), ('$CITY','$O9','$GB')"
+setup "$APP" "$CITY" "$GC" "INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O9','$GC')"
+for i in 4 5 6 7 8; do
+  gid="$(printf '00000000-0000-4000-8000-%012x' $((0x1000 + i)))"
+  setup "$APP" "$CITY" "$gid" "INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O9','$gid')"
+done
+expect "CTO-3 fixtures: O9 is open with 8 players (full), O8 is open, O1 is final" owner UNSET UNSET "SELECT (SELECT count(*) FROM $S.outing_players WHERE outing_id='$O9')||':'||(SELECT status FROM $S.outings WHERE id='$O9')||':'||(SELECT status FROM $S.outings WHERE id='$O8')||':'||(SELECT status FROM $S.outings WHERE id='$O1')" "8:open:open:final"
+# same_denial LABEL GOLFER SQL_WITH_@ID@: the SQL runs against a missing, an open, a full and a finalized outing and every
+# run must fail with exactly the same output (the same SQLSTATE, message and location), so nothing about the outing leaks.
+same_denial() {
+  local label="$1" g="$2" tpl="$3" ref="" first=1 good=1 detail="" st id
+  for st in missing open full final; do
+    case "$st" in missing) id="$MISSING";; open) id="$O8";; full) id="$O9";; final) id="$O1";; esac
+    run_sql postgres "$APP" "$CITY" "$g" "${tpl//@ID@/$id}"
+    if [ "$RC" -eq 0 ]; then good=0; detail+="[$st succeeded] "; fi
+    if [ "$first" -eq 1 ]; then ref="$OUT"; first=0; elif [ "$OUT" != "$ref" ]; then good=0; detail+="[$st differs: $OUT] "; fi
+  done
+  if [ "$good" -eq 1 ] && printf '%s' "$ref" | grep -qF "ERROR:  42501: "; then ok "$label"; else bad "$label" "${detail}reference: $ref"; fi
+}
+same_denial "CTO-3: unauthorized join (adding someone else) -> identical 42501 on missing, open, full and finalized outings" "$GE" "INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','@ID@','$GC')"
+same_denial "CTO-3: join with no signed-in golfer -> identical on every outing state" "" "INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','@ID@','$GE')"
+same_denial "CTO-3: unauthorized score (non-player) -> identical on every outing state" "$GE" "$INS_SC VALUES ('$CITY','@ID@','$GE',1,4,'$GE')"
+same_denial "CTO-3: unauthorized score for another golfer -> identical on every outing state" "$GE" "$INS_SC VALUES ('$CITY','@ID@','$GA',1,4,'$GE')"
+same_denial "CTO-3: unauthorized game (non-player) -> identical on every outing state" "$GE" "$INS_G VALUES ('$CITY','@ID@','skins',100,'$GE')"
+same_denial "CTO-3: unauthorized finalize (non-creator) -> identical on every outing state" "$GB" "$(FIN "@ID@")"
+same_denial "CTO-3: unauthorized snapshot insert -> identical on every outing state" "$GE" "$INS_SN VALUES (gen_random_uuid(),'$CITY','@ID@','gross-stroke-index-pending','$GE')"
+same_denial "CTO-3: unauthorized line insert -> identical on every outing state" "$GE" "$INS_LN VALUES ('$CITY',gen_random_uuid(),'@ID@','$GE','nassau',0)"
+# An unauthorized insert must not wait for, or take, a lock on the outing: while another session holds the outing row
+# FOR UPDATE for ~4 s, the denial still comes back at once. The authorized control write does wait.
+HOLD="SELECT 1 FROM $S.outings WHERE id='$O8' FOR UPDATE"
+race_gen "CTO-3: unauthorized join does not wait on the outing lock (denied in under 1 s)" owner UNSET UNSET "$HOLD" "$APP" "$CITY" "$GE" "INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O8','$GC')" fast 42501 "new row violates row-level security policy for table \"outing_players\""
+race_gen "CTO-3: unauthorized score does not wait on the outing lock (denied in under 1 s)" owner UNSET UNSET "$HOLD" "$APP" "$CITY" "$GE" "$INS_SC VALUES ('$CITY','$O8','$GE',1,4,'$GE')" fast 42501 "new row violates row-level security policy for table \"outing_hole_scores\""
+race_gen "CTO-3: unauthorized game does not wait on the outing lock (denied in under 1 s)" owner UNSET UNSET "$HOLD" "$APP" "$CITY" "$GE" "$INS_G VALUES ('$CITY','$O8','skins',100,'$GE')" fast 42501 "new row violates row-level security policy for table \"outing_games\""
+race_gen "CTO-3: unauthorized finalize does not wait on the outing lock (denied in under 1 s)" owner UNSET UNSET "$HOLD" "$APP" "$CITY" "$GB" "$(FIN "$O8")" fast 42501 "finalize not permitted"
+race_gen "CTO-3 control: an authorized score does wait on that same lock, then succeeds" owner UNSET UNSET "$HOLD" "$APP" "$CITY" "$GB" "$INS_SC VALUES ('$CITY','$O8','$GB',1,4,'$GB')" block "" ""
+
+echo "-- 0004: finalize with no enabled game (explicit rule) and final-needs-snapshot (CTO-4)"
+O13=00000000-0000-4000-8000-00000000b013
+setup "$APP" "$CITY" "$GA" "INSERT INTO $S.outings (id, tenant_id, outing_code, course_slug, created_by_golfer_id) VALUES ('$O13','$CITY','KMN234','downriver','$GA'); INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O13','$GA'); $INS_G VALUES ('$CITY','$O13','nassau',500,'$GA')"
+setup "$APP" "$CITY" "$GA" "UPDATE $S.outing_games SET enabled=false, updated_by_golfer_id='$GA' WHERE outing_id='$O13'"
+expect_error "CTO-4 rule: lines for a disabled game are refused" "$APP" "$CITY" "$GA" "$(FINX "$O13" "ARRAY['$GA']::uuid[]" "ARRAY['nassau']" "ARRAY[0]::bigint[]" "ARRAY[false]")" "23514" "settlement lines must be exactly one per player and enabled game of the outing"
+expect "CTO-4 rule: an outing with no enabled game finalizes with a snapshot and no lines" "$APP" "$CITY" "$GA" "SELECT count(*) FROM (SELECT $S.finalize_outing('$O13', $EMPTY_ARR)) x" "1"
+expect "CTO-4 rule: it is final, with one snapshot and zero lines" owner UNSET UNSET "SELECT o.status||':'||(SELECT count(*) FROM $S.outing_settlement_snapshots WHERE outing_id=o.id)||':'||(SELECT count(*) FROM $S.outing_settlement_lines WHERE outing_id=o.id) FROM $S.outings o WHERE o.id='$O13'" "final:1:0"
+O14=00000000-0000-4000-8000-00000000b014
+setup "$APP" "$CITY" "$GA" "INSERT INTO $S.outings (id, tenant_id, outing_code, course_slug, created_by_golfer_id) VALUES ('$O14','$CITY','NPQ234','downriver','$GA')"
+expect_error "CTO-4: direct SQL cannot set final without a snapshot (bypassing RLS)" owner UNSET UNSET "UPDATE $S.outings SET status='final' WHERE id='$O14'" "23514" "a finalized outing needs its settlement snapshot"
+expect_error "CTO-4: an outing cannot be created already final (bypassing RLS)" owner UNSET UNSET "INSERT INTO $S.outings (tenant_id, outing_code, course_slug, created_by_golfer_id, status, finalized_at) VALUES ('$CITY','QRS234','downriver','$GA','final', now())" "23514" "a finalized outing needs its settlement snapshot"
+expect "CTO-4: the refused finalizations left the outing open" owner UNSET UNSET "SELECT status FROM $S.outings WHERE id='$O14'" "open"
+expect "CTO-4: no outing is final without a snapshot (whole table)" owner UNSET UNSET "SELECT count(*) FROM $S.outings o WHERE o.status='final' AND NOT EXISTS (SELECT 1 FROM $S.outing_settlement_snapshots s WHERE s.tenant_id=o.tenant_id AND s.outing_id=o.id)" "0"
 
 echo "-- S2-6 / attack g: app role privilege guard"
 MIG="$ROOT/db/migrations/0001_spokane_golf_core.sql"
@@ -518,7 +663,7 @@ expect "FORCE flag set on owned table" owner UNSET UNSET "SELECT relforcerowsecu
 echo "-- re-apply and upgrade paths"
 echo "re-apply 0002 after 0003 (idempotent)"; "${PSQL[@]}" -f "$ROOT/db/migrations/0002_spokane_courses_seed.sql" >/dev/null
 expect "0002 re-applied after 0003: still 4 courses, 72 holes, 23 tees" "$APP" "$CITY" "" "SELECT (SELECT count(*) FROM $S.spokane_courses)||':'||(SELECT count(*) FROM $S.spokane_course_holes)||':'||(SELECT count(*) FROM $S.spokane_course_tees)" "4:72:23"
-expect "0003 data survives the 0002 re-apply (outings, accounts untouched)" owner UNSET UNSET "SELECT (SELECT count(*) FROM $S.outings)||':'||(SELECT count(*) FROM $S.golfer_accounts)" "4:2"
+expect "0003/0004 data survives the 0002 re-apply (outings, accounts untouched)" owner UNSET UNSET "SELECT (SELECT count(*) FROM $S.outings)||':'||(SELECT count(*) FROM $S.golfer_accounts)" "13:2"
 MIG3="$ROOT/db/migrations/0003_shared_api_sessions_and_outings.sql"
 set +e; OUT="$("$PSQL_BIN" -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -h "$TMP" -p "$PORT" -U owner -d postgres -f "$MIG3" 2>&1)"; RC=$?; set -e
 if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -qF 'ERROR:  42P07: relation "golfer_bag_clubs" already exists'; then ok "0003 is forward-only: a second apply fails on the first CREATE TABLE"; else bad "0003 is forward-only: a second apply fails on the first CREATE TABLE" "exit $RC: $OUT"; fi
@@ -532,6 +677,16 @@ UPG=("$PSQL_BIN" -X -q -v ON_ERROR_STOP=1 -h "$TMP" -p "$PORT" -U owner -d upgra
 "${UPG[@]}" -f "$MIG3" >/dev/null
 UPGOUT="$("${UPG[@]}" -tA -c "SELECT (SELECT count(*) FROM $S.golfer_profiles WHERE home_course_slug IS NULL AND handicap_band IS NULL AND updated_at IS NOT NULL AND course_pass_number='PASS-OLD')||':'||(SELECT count(*) FROM $S.golfer_rounds)")"
 if [ "$UPGOUT" = "1:1" ]; then ok "0003 upgrades a database with 0001-era golfers and rounds (rows kept, new columns NULL)"; else bad "0003 upgrades a database with 0001-era golfers and rounds" "got $UPGOUT"; fi
+
+# 0004 is forward-only too, and it upgrades a database that holds 0003-era settlements (lines get their outing_id).
+MIG4="$ROOT/db/migrations/0004_settlement_finalize_and_guard_order.sql"
+set +e; OUT="$("$PSQL_BIN" -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -h "$TMP" -p "$PORT" -U owner -d postgres -f "$MIG4" 2>&1)"; RC=$?; set -e
+if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -qF 'ERROR:  '; then ok "0004 is forward-only: a second apply fails and rolls back"; else bad "0004 is forward-only: a second apply fails and rolls back" "exit $RC: $OUT"; fi
+expect "0004 failed re-apply rolled back completely (still 35 definer functions, lines still bound to players)" owner UNSET UNSET "SELECT (SELECT count(*) FROM pg_proc WHERE pronamespace='$S'::regnamespace AND prosecdef)||':'||(SELECT count(*) FROM pg_constraint WHERE conname='outing_settlement_lines_player_fkey')" "35:1"
+"${UPG[@]}" -c "INSERT INTO $S.golfer_profiles (id, tenant_id, auth_subject, display_name) VALUES ('$GB','$CITY','sub-b','Golfer B'); INSERT INTO $S.outings (id, tenant_id, outing_code, course_slug, created_by_golfer_id) VALUES ('$O1','$CITY','ABC234','downriver','$GA'); INSERT INTO $S.outing_players (tenant_id, outing_id, golfer_id) VALUES ('$CITY','$O1','$GA'), ('$CITY','$O1','$GB'); INSERT INTO $S.outing_settlement_snapshots (id, tenant_id, outing_id, basis, computed_by_golfer_id) VALUES ('$SN1','$CITY','$O1','gross-stroke-index-pending','$GA'); INSERT INTO $S.outing_settlement_lines (tenant_id, snapshot_id, golfer_id, game_kind, net_cents) VALUES ('$CITY','$SN1','$GA','nassau',500), ('$CITY','$SN1','$GB','nassau',-500)" >/dev/null
+"${UPG[@]}" -f "$MIG4" >/dev/null
+UPG4="$("${UPG[@]}" -tA -c "SELECT (SELECT count(*) FROM $S.outing_settlement_lines WHERE outing_id='$O1')||':'||(SELECT count(*) FROM $S.outing_settlement_lines l JOIN $S.outing_settlement_snapshots s ON s.id=l.snapshot_id AND s.outing_id=l.outing_id)||':'||(SELECT count(*) FROM pg_trigger WHERE tgname='outing_lines_guard' AND tgenabled='O')")"
+if [ "$UPG4" = "2:2:1" ]; then ok "0004 upgrades a database with 0003-era settlement lines (outing_id backfilled, guard trigger re-enabled)"; else bad "0004 upgrades a database with 0003-era settlement lines" "got $UPG4"; fi
 
 total=$((passes+fails))
 if [ "$fails" -gt 0 ]; then echo "verify-migrations: $passes passed, $fails failed (of $total)"; exit 1; fi

@@ -21,12 +21,16 @@ object Fixtures {
     fun read(name: String): String = File(root, "server/tests/fixtures/$name").readText()
 }
 
-/** A fake server: [route] answers each request; null means the network is down. */
+/**
+ * A fake server: [route] answers each request; null means the network is down. By default that is a connection that
+ * never opened ([downBeforeSend]); set it false to model a timeout or lost answer after the request went out.
+ */
 class FakeServer(var route: (HttpRequest) -> Pair<Int, String>?) : HttpTransport {
     val requests = mutableListOf<HttpRequest>()
+    @Volatile var downBeforeSend = true
     override fun send(request: HttpRequest): HttpResponse {
         requests += request
-        val reply = route(request) ?: throw TransportFailure("down")
+        val reply = route(request) ?: throw TransportFailure("down", beforeSend = downBeforeSend)
         return HttpResponse(reply.first, reply.second.toByteArray())
     }
 }

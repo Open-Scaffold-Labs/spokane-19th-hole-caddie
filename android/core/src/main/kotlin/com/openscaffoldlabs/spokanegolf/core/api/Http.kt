@@ -8,8 +8,11 @@ data class HttpRequest(val method: String, val url: String, val headers: Map<Str
 
 data class HttpResponse(val status: Int, val body: ByteArray)
 
-/** The server could not be reached: no connection, a timeout, a DNS failure. Read as "offline". */
-class TransportFailure(message: String, cause: Throwable? = null) : IOException(message, cause)
+/**
+ * The server could not be reached: no connection, a timeout, a DNS failure. Read as "offline". [beforeSend] is true only
+ * when it is certain nothing was written (the connection never opened); otherwise the server may have received it.
+ */
+class TransportFailure(message: String, cause: Throwable? = null, val beforeSend: Boolean = false) : IOException(message, cause)
 
 /** One round trip. An interface so tests can script the server. */
 fun interface HttpTransport {
@@ -36,12 +39,21 @@ class UrlConnectionTransport(
             if (request.body != null) {
                 connection.doOutput = true
                 connection.setFixedLengthStreamingMode(request.body.size)
+            }
+            try {
+                connection.connect()
+            } catch (e: IOException) {
+                throw TransportFailure(e.message ?: "unreachable", e, beforeSend = true)
+            }
+            if (request.body != null) {
                 connection.outputStream.use { it.write(request.body) }
             }
             val status = connection.responseCode
             val stream = if (status >= 400) connection.errorStream else connection.inputStream
             val bytes = stream?.use { readLimited(it, maxResponseBytes) } ?: ByteArray(0)
             return HttpResponse(status, bytes)
+        } catch (e: TransportFailure) {
+            throw e
         } catch (e: IOException) {
             throw TransportFailure(e.message ?: "unreachable", e)
         } finally {

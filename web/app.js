@@ -1,7 +1,7 @@
 // The 19th Hole web client. Vanilla ES modules, same-origin /api/v1 only, no queued writes, no innerHTML for server text (every
 // string from the server, including player names, goes in as text).
 import {
-  canEnterScore, draftsFromGames, formatCents, formatToPar, gameLabel, gamesRequest, GAMES, joinLink, looksLikeEmail, MIN_PASSWORD,
+  canEnterScore, draftsFromGames, reconcileGameDrafts, resolveGameConflicts, formatCents, formatToPar, gameLabel, gamesRequest, GAMES, joinLink, looksLikeEmail, MIN_PASSWORD,
   createViewClock, gameStatusLine, gamesFormPlan, nameMap, normalizeOutingCode, routeFromPath, SCORING_BASIS_LABEL, scoreGrid, spacedCode, statusWords, transferSentences,
 } from "./lib.js";
 import { encodeQr, qrPath } from "./qr.js";
@@ -20,6 +20,8 @@ const state = {
   busy: false,
   gamesDirty: false,
   drafts: null,
+  draftBase: null, // the server's game values the drafts started from, to spot changes made by someone else
+  conflicts: [],
 };
 let outingParts = null;
 let pollTimer = null;
@@ -247,7 +249,7 @@ async function openOuting(view, code) {
   state.code = code;
   state.view = view;
   state.gamesDirty = false;
-  state.drafts = draftsFromGames(view.games);
+  resetDrafts(view.games);
   if (location.pathname !== `/join/${code}`) history.pushState(null, "", `/join/${code}`);
   buildOuting();
   updateOuting();
@@ -347,11 +349,70 @@ function updateOuting() {
   }
 }
 
+/** Updates the drafts in place: the form's input handlers hold on to the draft objects. */
+function adoptDrafts(next) {
+  for (const g of GAMES) Object.assign(state.drafts[g.kind], next[g.kind]);
+}
+
+function resetDrafts(games) {
+  state.drafts = draftsFromGames(games);
+  state.draftBase = draftsFromGames(games);
+  state.conflicts = [];
+}
+
+/** Puts the draft values into the inputs that are on screen, leaving a field alone when it already shows the value. */
+function syncGameInputs() {
+  const form = outingParts.games;
+  for (const g of GAMES) {
+    const d = state.drafts[g.kind];
+    for (const input of form.querySelectorAll(`[data-game="${g.kind}"]`)) {
+      const field = input.dataset.field;
+      if (input.type === "checkbox") {
+        if (input.checked !== d[field]) input.checked = d[field];
+      } else if (input.value !== d[field]) {
+        input.value = d[field];
+      }
+    }
+  }
+}
+
+/** Shows what someone else changed in a game the golfer has unsaved edits for, and asks which values to keep. */
+function renderConflicts() {
+  const box = outingParts.games.querySelector("[data-conflicts]");
+  if (!box) return;
+  if (!state.conflicts.length) {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+  const choose = (choice) => {
+    const r = resolveGameConflicts(state.draftBase, state.drafts, draftsFromGames(state.view.games), choice);
+    adoptDrafts(r.drafts);
+    state.draftBase = r.base;
+    state.conflicts = [];
+    syncGameInputs();
+    renderConflicts();
+  };
+  box.hidden = false;
+  box.replaceChildren(
+    h("p", { class: "error-text", role: "alert" }, "Someone changed the stakes while you were editing. Choose which values to keep before saving."),
+    h("ul", {}, state.conflicts.map((c) => h("li", {}, c.sentence))),
+    h("div", { class: "row" },
+      h("button", { type: "button", class: "btn btn-secondary", onclick: () => choose("mine") }, "Keep my edits"),
+      h("button", { type: "button", class: "btn btn-primary", onclick: () => choose("theirs") }, "Use theirs")));
+}
+
 function updateGames(final) {
   const parts = outingParts;
   const plan = gamesFormPlan({ final, dirty: state.gamesDirty, focused: parts.games.contains(document.activeElement) });
   if (plan.action === "keep-edits") {
-    // Keep what a golfer is typing, but show what the server says about each game.
+    // Keep what a golfer is typing, but show what the server says about each game and what someone else changed.
+    const r = reconcileGameDrafts(state.draftBase, state.drafts, draftsFromGames(state.view.games));
+    adoptDrafts(r.drafts);
+    state.draftBase = r.base;
+    state.conflicts = r.conflicts;
+    syncGameInputs();
+    renderConflicts();
     for (const g of GAMES) {
       const line = gameStatusLine(state.view.settlement.games.find((x) => x.gameKind === g.kind), state.drafts[g.kind].enabled);
       const el = parts.games.querySelector(`[data-status="${g.kind}"]`);
@@ -366,7 +427,7 @@ function updateGames(final) {
     state.gamesDirty = false;
     notify("This outing was finished, so the games are locked. Your unsaved changes to the games were not saved.");
   }
-  state.drafts = draftsFromGames(state.view.games);
+  resetDrafts(state.view.games);
   drawGames(final);
 }
 
@@ -380,19 +441,24 @@ function drawGames(final) {
     const st = view.settlement.games.find((x) => x.gameKind === g.kind);
     const line = gameStatusLine(st, d.enabled);
     const stakeId = `stake-${g.kind}`;
-    const stake = h("input", { id: stakeId, class: "stake", type: "text", inputmode: "decimal", autocomplete: "off", value: d.stake, placeholder: "0", disabled: final, oninput: (e) => { d.stake = e.target.value; e.target.removeAttribute("aria-invalid"); dirty(); } });
+    const stake = h("input", { id: stakeId, class: "stake", type: "text", inputmode: "decimal", autocomplete: "off", "data-game": g.kind, "data-field": "stake", value: d.stake, placeholder: "0", disabled: final, oninput: (e) => { d.stake = e.target.value; e.target.removeAttribute("aria-invalid"); dirty(); } });
     return h("div", { class: "game" },
-      h("label", { class: "toggle" }, h("input", { type: "checkbox", role: "switch", checked: d.enabled, disabled: final, onchange: (e) => { d.enabled = e.target.checked; dirty(); } }), g.label),
+      h("label", { class: "toggle" }, h("input", { type: "checkbox", role: "switch", "data-game": g.kind, "data-field": "enabled", checked: d.enabled, disabled: final, onchange: (e) => { d.enabled = e.target.checked; dirty(); } }), g.label),
       h("p", { class: "quiet small" }, g.blurb),
       h("div", { class: "game-fields" },
         h("div", { class: "field" }, h("label", { for: stakeId }, "Stake in dollars"), h("div", { class: "stake-wrap" }, h("span", {}, "$"), stake)),
-        g.kind === "skins" ? h("label", { class: "check" }, h("input", { type: "checkbox", checked: d.skinsCarryover, disabled: final, onchange: (e) => { d.skinsCarryover = e.target.checked; dirty(); } }), "Carryover") : null,
-        g.kind === "nassau" ? h("label", { class: "check" }, h("input", { type: "checkbox", checked: d.nassauAutoPress, disabled: final, onchange: (e) => { d.nassauAutoPress = e.target.checked; dirty(); } }), "Auto-press") : null),
+        g.kind === "skins" ? h("label", { class: "check" }, h("input", { type: "checkbox", "data-game": g.kind, "data-field": "skinsCarryover", checked: d.skinsCarryover, disabled: final, onchange: (e) => { d.skinsCarryover = e.target.checked; dirty(); } }), "Carryover") : null,
+        g.kind === "nassau" ? h("label", { class: "check" }, h("input", { type: "checkbox", "data-game": g.kind, "data-field": "nassauAutoPress", checked: d.nassauAutoPress, disabled: final, onchange: (e) => { d.nassauAutoPress = e.target.checked; dirty(); } }), "Auto-press") : null),
       h("p", { class: line.className, "data-status": g.kind }, line.text));
   });
   const save = h("button", { type: "submit", class: "btn btn-primary", disabled: final }, "Save games");
   const form = h("form", { class: "games", novalidate: true, onsubmit: async (e) => {
     e.preventDefault();
+    if (state.conflicts.length) {
+      err.textContent = "Someone changed the stakes. Choose Keep my edits or Use theirs first.";
+      err.hidden = false;
+      return;
+    }
     const req = gamesRequest(state.drafts);
     if (!req.ok) {
       err.textContent = req.message;
@@ -407,7 +473,7 @@ function drawGames(final) {
       const r = await api("PUT", `/outings/${state.code}/games`, req.body);
       state.gamesDirty = false;
       applyWrite(r.data);
-      state.drafts = draftsFromGames(state.view.games);
+      resetDrafts(state.view.games);
       drawGames(false); // the form kept focus, so applyView left it alone; show what the server now holds
       notify("Games saved.", true);
     } catch (ex) {
@@ -415,8 +481,9 @@ function drawGames(final) {
       err.textContent = ex.message;
       err.hidden = false;
     }
-  } }, items, err, h("div", { class: "row" }, save));
+  } }, h("div", { "data-conflicts": "", class: "conflicts", hidden: true }), items, err, h("div", { class: "row" }, save));
   fill(parts.games, h("h2", {}, "19th Hole games"), h("p", { class: "quiet small" }, `${SCORING_BASIS_LABEL}. Stakes are in dollars, up to $1,000 each.`), form);
+  renderConflicts();
 }
 
 function updateShare() {

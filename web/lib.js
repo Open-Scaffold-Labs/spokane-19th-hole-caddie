@@ -210,6 +210,87 @@ export function gamesRequest(drafts) {
   return { ok: true, body: { games } };
 }
 
+// ---- someone else changed the stakes -------------------------------------------------------------------------------
+/** The form fields that belong to each game, with the words used for them. */
+const GAME_FIELDS = [
+  { field: "enabled", label: "on or off", kinds: null },
+  { field: "stake", label: "stake", kinds: null },
+  { field: "skinsCarryover", label: "carryover", kinds: ["skins"] },
+  { field: "nassauAutoPress", label: "auto-press", kinds: ["nassau"] },
+];
+
+/** Same value for the golfer's purposes: stakes compare as integer cents when both parse, everything else exactly. @param {string} field @param {unknown} a @param {unknown} b */
+function sameDraftValue(field, a, b) {
+  if (field !== "stake") return a === b;
+  const x = parseDollarsToCents(String(a).trim() === "" ? "0" : String(a));
+  const y = parseDollarsToCents(String(b).trim() === "" ? "0" : String(b));
+  return x.ok && y.ok ? x.cents === y.cents : String(a).trim() === String(b).trim();
+}
+
+/** @param {string} field @param {unknown} v */
+function draftValueWords(field, v) {
+  if (field === "stake") return `$${String(v).trim() === "" ? "0" : String(v).trim()}`;
+  return v ? "on" : "off";
+}
+
+/**
+ * @typedef {{ kind: string, game: string, field: string, fieldLabel: string, mine: unknown, theirs: unknown, sentence: string }} DraftConflict
+ */
+
+/**
+ * Compares the golfer's draft with what the server now holds, against the server values the draft started from ("base").
+ * A field the golfer did not touch quietly takes the new server value. A field both sides changed to different values is
+ * a conflict: the draft keeps the golfer's value, the base stays old so the conflict persists, and the golfer must choose.
+ * Does not change its inputs.
+ * @param {Record<string, GameDraft>} base @param {Record<string, GameDraft>} drafts @param {Record<string, GameDraft>} server
+ * @returns {{ drafts: Record<string, GameDraft>, base: Record<string, GameDraft>, conflicts: DraftConflict[] }}
+ */
+export function reconcileGameDrafts(base, drafts, server) {
+  /** @type {Record<string, any>} */
+  const nextDrafts = {};
+  /** @type {Record<string, any>} */
+  const nextBase = {};
+  /** @type {DraftConflict[]} */
+  const conflicts = [];
+  for (const g of GAMES) {
+    nextDrafts[g.kind] = { ...drafts[g.kind] };
+    nextBase[g.kind] = { ...base[g.kind] };
+    for (const f of GAME_FIELDS) {
+      if (f.kinds && !f.kinds.includes(g.kind)) continue;
+      const b = /** @type {any} */ (base[g.kind])[f.field];
+      const d = /** @type {any} */ (drafts[g.kind])[f.field];
+      const sv = /** @type {any} */ (server[g.kind])[f.field];
+      if (sameDraftValue(f.field, sv, b)) continue; // the server has not moved on this field
+      if (sameDraftValue(f.field, d, b)) {
+        nextDrafts[g.kind][f.field] = sv; // the golfer has not touched it
+        nextBase[g.kind][f.field] = sv;
+      } else if (sameDraftValue(f.field, d, sv)) {
+        nextBase[g.kind][f.field] = sv; // both arrived at the same value
+      } else {
+        conflicts.push({
+          kind: g.kind, game: g.label, field: f.field, fieldLabel: f.label, mine: d, theirs: sv,
+          sentence: `${g.label}, ${f.label}: you have ${draftValueWords(f.field, d)}, now ${draftValueWords(f.field, sv)}.`,
+        });
+      }
+    }
+  }
+  return { drafts: nextDrafts, base: nextBase, conflicts };
+}
+
+/**
+ * The golfer's explicit answer to a conflict. "theirs" takes the server value for each conflicting field; "mine" keeps the
+ * draft value and records that the server's newer value was seen, so the draft may then be saved over it.
+ * @param {Record<string, GameDraft>} base @param {Record<string, GameDraft>} drafts @param {Record<string, GameDraft>} server @param {"mine" | "theirs"} choice
+ */
+export function resolveGameConflicts(base, drafts, server, choice) {
+  const r = reconcileGameDrafts(base, drafts, server);
+  for (const c of r.conflicts) {
+    if (choice === "theirs") /** @type {any} */ (r.drafts[c.kind])[c.field] = c.theirs;
+    /** @type {any} */ (r.base[c.kind])[c.field] = c.theirs;
+  }
+  return { drafts: r.drafts, base: r.base, conflicts: /** @type {DraftConflict[]} */ ([]) };
+}
+
 // ---- keeping the view fresh ----------------------------------------------------------------------------------------
 /**
  * Orders reads against writes so an older answer never replaces a newer one. A read takes a ticket when it starts. Any

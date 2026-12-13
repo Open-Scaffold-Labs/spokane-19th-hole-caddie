@@ -311,6 +311,11 @@ export function createApp(config: Config, pool: Pool): Server {
     return { json: envelope(buildOutingView(data), data.outing.code) };
   }
 
+  /** A member's write to a finished outing: the database refuses it with its generic RLS denial, so the API says why. */
+  async function requireOpenOuting(c: Conn, found: Found): Promise<void> {
+    if (!(await repo.isOutingOpen(c, T, found.id))) throw conflict("This outing is finished, so it can no longer change.", "outing_final");
+  }
+
   function mapOutingWriteError(err: unknown): never {
     const code = pgCode(err);
     const message = err instanceof Error ? err.message : "";
@@ -375,6 +380,7 @@ export function createApp(config: Config, pool: Pool): Server {
     }
     return withTx(pool, T, s.golferId, async (c) => {
       const found = await findMemberOuting(c, s, ip, rawCode);
+      await requireOpenOuting(c, found);
       try {
         await repo.upsertScore(c, T, found.id, golferId, hole, strokes, s.golferId);
       } catch (err) {
@@ -410,6 +416,7 @@ export function createApp(config: Config, pool: Pool): Server {
     const games = parseGames(raw);
     return withTx(pool, T, s.golferId, async (c) => {
       const found = await findMemberOuting(c, s, ip, rawCode);
+      await requireOpenOuting(c, found);
       try {
         for (const g of games) await repo.upsertGame(c, T, found.id, g, s.golferId);
       } catch (err) {
@@ -437,7 +444,7 @@ export function createApp(config: Config, pool: Pool): Server {
       const found = await findMemberOuting(c, s, ip, rawCode);
       let outcome: repo.FinalizeOutcome;
       try {
-        outcome = await repo.finalizeOuting(c, T, s.golferId, found.id, voidKinds);
+        outcome = await repo.finalizeOuting(c, found.id, voidKinds);
       } catch (err) {
         mapOutingWriteError(err);
       }

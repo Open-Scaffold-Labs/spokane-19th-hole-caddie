@@ -27,6 +27,11 @@ class SyncCoordinatorTest {
         }
     }
 
+    /** Fails every call as the connection layer would: [beforeSend] says whether anything could have been written. */
+    private class Failing(val beforeSend: Boolean) : HttpTransport {
+        override fun send(request: HttpRequest): HttpResponse = throw TransportFailure("failed", beforeSend = beforeSend)
+    }
+
     private fun setup(script: Script, signedInAs: StoredSession? = StoredSession("tokA", "golferA", "tenant1")): SyncCoordinator {
         signedInAs?.let { tokens.save(it) }
         return SyncCoordinator(SpokaneApiClient("http://api.test", tokens, script), store) { now }
@@ -244,10 +249,79 @@ class SyncCoordinatorTest {
         assertEquals(SyncCoordinator.CancelResult.NOTHING_WAITING, sync.cancelQueued("K7M2PQ", 3))
     }
 
-    @Test fun s2_4_aFailedSendLeavesTheScoreCancellable() {
-        val sync = setup(Script(mutableListOf(null)))
+    @Test fun s2_4_aSendThatNeverLeftThePhoneLeavesTheScoreCancellable() {
+        val sync = SyncCoordinator(SpokaneApiClient("http://api.test", tokens.also { it.save(StoredSession("tokA", "golferA", "tenant1")) }, Failing(beforeSend = true)), store) { now }
         sync.queueScore("K7M2PQ", 3, 5)
         assertEquals(1, sync.pendingCount)
         assertEquals(SyncCoordinator.CancelResult.CANCELLED, sync.cancelQueued("K7M2PQ", 3))
+    }
+
+    @Test fun s2_4_aRejectedScoreLeavesNothingToCancel() {
+        val sync = setup(Script(mutableListOf(err403)))
+        sync.queueScore("K7M2PQ", 3, 5)
+        assertEquals(SyncCoordinator.CancelResult.NOTHING_WAITING, sync.cancelQueued("K7M2PQ", 3))
+    }
+
+    @Test fun p2_aTimeoutAfterTheServerCommittedRefusesTheClear() {
+        val sync = SyncCoordinator(SpokaneApiClient("http://api.test", tokens.also { it.save(StoredSession("tokA", "golferA", "tenant1")) }, Failing(beforeSend = false)), store) { now }
+        sync.queueScore("K7M2PQ", 3, 5)
+        assertEquals(1, sync.pendingCount) // still queued for a retry
+        assertEquals(SyncCoordinator.CancelResult.ALREADY_SENT, sync.cancelQueued("K7M2PQ", 3))
+        assertEquals(1, sync.pendingCount) // and nothing was removed
+    }
+
+    @Test fun p2_aServerErrorOrUnreadableAnswerAlsoRefusesTheClear() {
+        for (reply in listOf(500 to "{}", 200 to "not json")) {
+            val localStore = InMemoryOutboxStore()
+            val session = InMemoryTokenStore().apply { save(StoredSession("tokA", "golferA", "tenant1")) }
+            val sync = SyncCoordinator(SpokaneApiClient("http://api.test", session, Script(mutableListOf(reply))), localStore) { now }
+            sync.queueScore("K7M2PQ", 3, 5)
+            assertEquals(reply.toString(), SyncCoordinator.CancelResult.ALREADY_SENT, sync.cancelQueued("K7M2PQ", 3))
+        }
+    }
+
+    @Test fun p2_aLaterRejectionOfTheRetryMakesItNotSentAgain() {
+        val script = Script(mutableListOf(null, err403))
+        val sync = setup(script)
+        sync.queueScore("K7M2PQ", 3, 5)
+        assertEquals(SyncCoordinator.CancelResult.ALREADY_SENT, sync.cancelQueued("K7M2PQ", 3))
+        now += SyncBackoff.delayMillis(1) + 1
+        assertEquals(1, sync.flush().dropped.size) // the server says it never took it
+        assertEquals(SyncCoordinator.CancelResult.NOTHING_WAITING, sync.cancelQueued("K7M2PQ", 3))
+    }
+
+    @Test fun p2_aLaterSuccessfulRetryKeepsTheClearRefused() {
+        val script = Script(mutableListOf(null, 200 to outingJson))
+        val sync = setup(script)
+        sync.queueScore("K7M2PQ", 3, 5)
+        now += SyncBackoff.delayMillis(1) + 1
+        assertEquals(1, sync.flush().sent)
+        assertEquals(SyncCoordinator.CancelResult.ALREADY_SENT, sync.cancelQueued("K7M2PQ", 3))
+    }
+
+    @Test fun p1_aSecondCoordinatorNeverLosesScoresTheFirstWrites() {
+        val gate = Gated(200 to outingJson)
+        val session = InMemoryTokenStore().apply { save(StoredSession("tokA", "golferA", "tenant1")) }
+        val old = SyncCoordinator(SpokaneApiClient("http://old.test", session, gate), store) { now }
+        old.enqueue("K7M2PQ", 1, 4)
+        val sending = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            val report = sending.submit<SyncCoordinator.Report> { old.flush(force = true) }
+            assertTrue(gate.started.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            // The address changes while the old send is still on the wire; a score is queued for the new server.
+            val fresh = SyncCoordinator(SpokaneApiClient("http://new.test", session, Script(mutableListOf())), store) { now }
+            fresh.enqueue("K7M2PQ", 2, 5)
+            gate.release.countDown()
+            assertEquals(1, report.get(10, java.util.concurrent.TimeUnit.SECONDS).sent)
+            // The old send finished and removed only its own score.
+            val saved = store.load().pending
+            assertEquals(listOf(2), saved.map { it.hole })
+            assertEquals("http://new.test", saved.single().serverUrl)
+            assertEquals(1, fresh.pendingHere)
+            assertEquals(1, old.pendingCount)
+        } finally {
+            gate.release.countDown()
+            sending.shutdownNow()
+        }
     }
 }

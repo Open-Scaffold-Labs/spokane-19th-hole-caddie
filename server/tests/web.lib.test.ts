@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { normalizeOutingCode as serverNormalize } from "../src/outingCode.ts";
 import { SCORING_BASIS_LABEL as SERVER_LABEL, MAX_STAKE_CENTS as SERVER_MAX } from "../src/games.ts";
 import {
-  canEnterScore, centsToInput, createViewClock, gameStatusLine, gamesFormPlan, draftsFromGames, formatCents, formatToPar, gamesRequest, GAMES, joinLink, looksLikeEmail, MAX_STAKE_CENTS,
+  canEnterScore, centsToInput, createViewClock, gameStatusLine, gamesFormPlan, draftsFromGames, reconcileGameDrafts, resolveGameConflicts, formatCents, formatToPar, gamesRequest, GAMES, joinLink, looksLikeEmail, MAX_STAKE_CENTS,
   nameMap, normalizeOutingCode, parseDollarsToCents, routeFromPath, SCORING_BASIS_LABEL, scoreGrid, spacedCode, transferSentences,
 } from "../../web/lib.js";
 
@@ -205,5 +205,54 @@ describe("web/lib.js games form plan", () => {
     assert.deepEqual(gameStatusLine(undefined, true), { className: "quiet small", text: "Save to start this game." });
     assert.match(gameStatusLine({ status: "in_progress", message: "Two holes left" }, true).text, /\. Two holes left$/);
     assert.match(gameStatusLine({ status: "in_progress" }, true).className, /^status in_progress$/);
+  });
+});
+
+describe("web/lib.js someone else changed the stakes", () => {
+  const game = (kind: string, stakeCents: number, enabled = true) => ({ gameKind: kind, stakeCents, enabled, skinsCarryover: true, nassauAutoPress: false });
+  const seen = [game("skins", 500), game("nassau", 1000)];
+  const base = () => draftsFromGames(seen);
+
+  it("takes the server's new value for a field the golfer did not touch", () => {
+    const r = reconcileGameDrafts(base(), base(), draftsFromGames([game("skins", 500), game("nassau", 2000)]));
+    assert.equal(r.conflicts.length, 0);
+    assert.equal(r.drafts.nassau.stake, "20");
+    assert.equal(r.base.nassau.stake, "20");
+  });
+
+  it("flags a stake both sides changed, keeps the golfer's draft, and names both values", () => {
+    const drafts = base();
+    drafts.skins.stake = "7";
+    const server = draftsFromGames([game("skins", 1000), game("nassau", 1000)]);
+    const r = reconcileGameDrafts(base(), drafts, server);
+    assert.equal(r.conflicts.length, 1);
+    assert.equal(r.drafts.skins.stake, "7");
+    assert.deepEqual(r.base.skins, base().skins); // still unresolved on the next poll
+    assert.match(r.conflicts[0].sentence, /Skins, stake: you have \$7, now \$10/);
+    assert.equal(reconcileGameDrafts(r.base, r.drafts, server).conflicts.length, 1);
+  });
+
+  it("is no conflict when both arrive at the same cents, or when only the golfer changed", () => {
+    const same = base();
+    same.skins.stake = "10";
+    assert.equal(reconcileGameDrafts(base(), same, draftsFromGames([game("skins", 1000), game("nassau", 1000)])).conflicts.length, 0);
+    const mine = base();
+    mine.skins.stake = "7";
+    assert.equal(reconcileGameDrafts(base(), mine, draftsFromGames(seen)).conflicts.length, 0);
+  });
+
+  it("an explicit choice resolves it: theirs takes the server value, mine keeps the draft and allows the save", () => {
+    const drafts = base();
+    drafts.skins.stake = "7";
+    const server = draftsFromGames([game("skins", 1000), game("nassau", 1000)]);
+    const theirs = resolveGameConflicts(base(), drafts, server, "theirs");
+    assert.equal(theirs.drafts.skins.stake, "10");
+    assert.equal(reconcileGameDrafts(theirs.base, theirs.drafts, server).conflicts.length, 0);
+    const mine = resolveGameConflicts(base(), drafts, server, "mine");
+    assert.equal(mine.drafts.skins.stake, "7");
+    assert.equal(reconcileGameDrafts(mine.base, mine.drafts, server).conflicts.length, 0);
+    // The request after "mine" still carries integer cents.
+    const req = gamesRequest(mine.drafts);
+    assert.ok(req.ok && req.body.games.some((g: any) => g.gameKind === "skins" && g.stakeCents === 700));
   });
 });
