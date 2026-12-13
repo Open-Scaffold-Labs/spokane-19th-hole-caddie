@@ -35,11 +35,18 @@ enum SwingVideoError: Error {
 /// finds the joints. There is no network code here and nothing is uploaded.
 struct OnDeviceSwingPoseExtractor: Sendable {
     static let privacyNote = "Analyzed on-device — video never uploaded"
+    /// Frames read in the first (whole-clip) pass.
     static let maximumFrames = 120
     static let preferredFramesPerSecond = 30.0
     static let minimumJointConfidence: Float = 0.3
+    /// Clips longer than this (the first pass can no longer reach 30 fps) get a second, dense pass around the swing.
+    static let densePassMinimumDuration = 4.0
+    /// The second pass reads at most this many frames, at up to 30 fps, so a swing keeps fine keyframes.
+    static let maximumDenseFrames = 180
 
-    /// Samples up to 120 frames (30 per second for clips up to 4 s, evenly spread for longer ones).
+    /// Reads up to 120 frames (30 per second for clips up to 4 s, evenly spread for longer ones). A longer clip is then
+    /// read a second time at up to 30 fps around the swing the first pass found (from just before the backswing to
+    /// well past impact), so a swing in a 15 to 20 s clip is not left with 5 to 8 frames per second.
     func extractPoses(from url: URL) async throws -> SwingCapture {
         let asset = AVURLAsset(url: url)
         let duration = try await asset.load(.duration).seconds
@@ -47,13 +54,36 @@ struct OnDeviceSwingPoseExtractor: Sendable {
         let generator = Self.makeGenerator(asset)
         let count = min(Self.maximumFrames, max(1, Int(duration * Self.preferredFramesPerSecond)))
         let step = duration / Double(count)
+        let coarse = try await readFrames(generator, times: (0..<count).map { Double($0) * step })
+        guard duration > Self.densePassMinimumDuration,
+              let window = Self.swingWindow(in: coarse, duration: duration) else { return coarse }
 
+        let denseCount = min(Self.maximumDenseFrames, max(1, Int((window.upperBound - window.lowerBound) * Self.preferredFramesPerSecond)))
+        let denseStep = (window.upperBound - window.lowerBound) / Double(denseCount)
+        let dense = try await readFrames(generator, times: (0..<denseCount).map { window.lowerBound + Double($0) * denseStep })
+        // Keep the dense pass only if it can still be analyzed; otherwise the first pass stands.
+        guard (try? SwingKeyframeDetector.detect(dense.frames, aspectRatio: dense.aspectRatio)) != nil else { return coarse }
+        return dense
+    }
+
+    /// The time range around the swing found in a first-pass capture: from half a second before Address to the later of
+    /// 1.5 s and three downswing-times after Impact (never past Finish plus half a second or the end of the clip).
+    static func swingWindow(in capture: SwingCapture, duration: Double) -> ClosedRange<Double>? {
+        guard let keyframes = try? SwingKeyframeDetector.detect(capture.frames, aspectRatio: capture.aspectRatio) else { return nil }
+        let t = { (index: Int) in capture.frames[index].timestamp }
+        let downswing = t(keyframes.impact) - t(keyframes.top)
+        let start = max(0, t(keyframes.address) - 0.5)
+        let end = min(duration, t(keyframes.finish) + 0.5, t(keyframes.impact) + max(1.5, 3 * downswing))
+        return end > start ? start...end : nil
+    }
+
+    /// Runs Vision on the frame nearest each time and keeps the ones where a body was found.
+    private func readFrames(_ generator: AVAssetImageGenerator, times: [Double]) async throws -> SwingCapture {
         var frames: [SwingPoseFrame] = []
         var aspectRatio = 1.0
-        for index in 0..<count {
+        for seconds in times {
             try Task.checkCancellation()
-            let time = CMTime(seconds: Double(index) * step, preferredTimescale: 600)
-            guard let result = try? await generator.image(at: time) else { continue }
+            guard let result = try? await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600)) else { continue }
             let image = result.image
             aspectRatio = Double(image.width) / Double(max(1, image.height))
             if let frame = try Self.pose(in: image, at: result.actualTime.seconds) {

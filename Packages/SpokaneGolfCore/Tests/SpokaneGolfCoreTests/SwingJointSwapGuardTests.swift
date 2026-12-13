@@ -1,8 +1,8 @@
 import XCTest
 @testable import SpokaneGolfCore
 
-/// A left/right joint swap in a frame or two must not flip a 40° face-on turn to 140°, and a camera about 45° off the
-/// target line must still read the true turn.
+/// A left/right joint swap in a frame or two must not flip a 40° face-on turn to 140° (or a down-the-line hip turn), and
+/// a camera about 45° off the target line must still read the true turn.
 final class SwingJointSwapGuardTests: XCTestCase {
     private let aspect = SampleSwingSequence.aspectRatio
     private var shoulderWidth: Double { SampleSwingSequence.torsoLength * SwingBiomechanicsAnalyzer.shoulderWidthToTorsoRatio }
@@ -31,8 +31,24 @@ final class SwingJointSwapGuardTests: XCTestCase {
         return SwingCapture(frames: frames, aspectRatio: aspect, isSampleData: false)
     }
 
+    /// Face-on gap for a turn: width·cos(turn) with Vision's residual separation. Always positive: with the residual,
+    /// a clean sweep through 90° keeps the same order of the two joints (see `crossingGap` for a real crossing).
+    private func faceOnGap(turn: Double, width: Double) -> Double {
+        let c = cos(turn * Double.pi / 180)
+        let rho = SwingTurnMath.faceOnResidualSeparation
+        return width * (c * c * (1 - rho * rho) + rho * rho).squareRoot()
+    }
+
+    /// A persistent crossing: follows `faceOnGap` up to 80°, then ramps straight through overlap to -0.75·width by 95°
+    /// (a large, persistent crossing past the residual separation on the other side), without a one-frame jump.
+    private func crossingGap(turn: Double, width: Double) -> Double {
+        guard turn > 80 else { return faceOnGap(turn: turn, width: width) }
+        let start = faceOnGap(turn: 80, width: width)
+        return start + (-0.75 * width - start) * min(1, (turn - 80) / 15)
+    }
+
     private func faceOn(_ settings: SampleSwingSequence.Settings) -> SwingCapture {
-        rerender(settings, widthScale: 1.1) { turn, width in width * cos(turn * Double.pi / 180) }
+        rerender(settings, widthScale: 1.1) { turn, width in faceOnGap(turn: turn, width: width) }
     }
 
     private func offAxis(_ settings: SampleSwingSequence.Settings, degrees: Double) -> SwingCapture {
@@ -77,30 +93,45 @@ final class SwingJointSwapGuardTests: XCTestCase {
         }
     }
 
-    func testSwappedFaceOnTopFrameDoesNotFlipTheHipTurnTo140() throws {
-        let capture = faceOn(.clean)
+    func testSwappedFaceOnTopFrameDoesNotFlipTheShoulderTurnTo140() throws {
+        let capture = faceOn(.earlyExtension)
         let top = try topIndex(capture)
         let clean = try SwingBiomechanicsAnalyzer.analyze(capture)
-        let cleanHip = try XCTUnwrap(clean.metric(.hipTurnAtTop)).value
-        XCTAssertEqual(cleanHip, 47, accuracy: 4)
+        let cleanShoulder = try XCTUnwrap(clean.metric(.shoulderTurnAtTop)).value
+        XCTAssertEqual(cleanShoulder, 72, accuracy: 4)
 
-        let glitched = swapped(capture, frames: [top])
-        let report = try SwingBiomechanicsAnalyzer.analyze(glitched)
-        let hip = try XCTUnwrap(report.metric(.hipTurnAtTop)).value
-        XCTAssertEqual(hip, cleanHip, accuracy: 1, "a swapped top frame must not read \(180 - cleanHip)°")
-        XCTAssertLessThan(hip, 90)
-        XCTAssertEqual(try XCTUnwrap(report.metric(.shoulderTurnAtTop)).value, try XCTUnwrap(clean.metric(.shoulderTurnAtTop)).value, accuracy: 1)
-        XCTAssertTrue(report.notes.contains { $0.contains("swapped") }, "the report says it corrected a swap")
+        // The turn is a median over five frames around Top, so one or two flipped frames cannot move it. (A flip that
+        // lasts three or more frames looks exactly like a real, persistent crossing and is read as one.)
+        for frames in [Set([top]), Set([top - 1, top]), Set([top, top + 1])] {
+            let report = try SwingBiomechanicsAnalyzer.analyze(swapped(capture, frames: frames))
+            let shoulder = try XCTUnwrap(report.metric(.shoulderTurnAtTop)).value
+            XCTAssertEqual(shoulder, cleanShoulder, accuracy: 2, "swapped frames \(frames.sorted()) must not read \(180 - cleanShoulder)°")
+            XCTAssertLessThan(shoulder, 90)
+        }
     }
 
-    func testSwapThatStaysSwappedFromTheTopOnwardIsAlsoCorrected() throws {
-        let capture = faceOn(.earlyExtension)
+    func testDownTheLineSwapThatStaysSwappedFromTheTopOnwardIsAlsoCorrected() throws {
+        let capture = offAxis(.earlyExtension, degrees: 0)
         let top = try topIndex(capture)
         let clean = try SwingBiomechanicsAnalyzer.analyze(capture)
         let tail = Set(top..<capture.frames.count)
         let report = try SwingBiomechanicsAnalyzer.analyze(swapped(capture, frames: tail))
         XCTAssertEqual(try XCTUnwrap(report.metric(.hipTurnAtTop)).value, try XCTUnwrap(clean.metric(.hipTurnAtTop)).value, accuracy: 1)
+        XCTAssertEqual(try XCTUnwrap(report.metric(.shoulderTurnAtTop)).value, try XCTUnwrap(clean.metric(.shoulderTurnAtTop)).value, accuracy: 1)
         XCTAssertLessThan(try XCTUnwrap(report.metric(.hipTurnAtTop)).value, 90)
+    }
+
+    func testSwappedDownTheLineTopFrameIsNotedAndCorrected() throws {
+        let capture = offAxis(.clean, degrees: 0)
+        let top = try topIndex(capture)
+        let report = try SwingBiomechanicsAnalyzer.analyze(swapped(capture, frames: [top]))
+        XCTAssertTrue(report.notes.contains { $0.contains("swapped") }, "the report says it corrected a swap")
+    }
+
+    func testFaceOnClipsAreNotRunThroughTheSwapGuard() throws {
+        // Near overlap the face-on pair flips sign with tracker noise; the guard would "correct" real frames.
+        let report = try SwingBiomechanicsAnalyzer.analyze(faceOn(.clean))
+        XCTAssertFalse(report.notes.contains { $0.contains("swapped") })
     }
 
     func testSwappedDownTheLineTopFrameKeepsTheTurn() throws {
@@ -115,7 +146,7 @@ final class SwingJointSwapGuardTests: XCTestCase {
     func testRealCrossingPastNinetyDegreesIsNotMistakenForASwap() throws {
         var settings = SampleSwingSequence.Settings.clean
         settings.shoulderTurnAtTop = 89
-        let capture = rerender(settings, widthScale: 1.1) { turn, width in width * cos((turn * 105.0 / 89.0) * Double.pi / 180) }
+        let capture = rerender(settings, widthScale: 1.1) { turn, width in crossingGap(turn: turn * 105.0 / 89.0, width: width) }
         XCTAssertEqual(SwingJointSwapGuard.corrected(capture.frames, aspectRatio: aspect).correctedPairFrames, 0)
         XCTAssertGreaterThan(try XCTUnwrap(SwingBiomechanicsAnalyzer.analyze(capture).metric(.shoulderTurnAtTop)).value, 95)
     }

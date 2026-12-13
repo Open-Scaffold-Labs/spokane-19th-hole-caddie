@@ -43,6 +43,7 @@ final class GolferSession {
     private static let liveRoundKey = IntentBridge.liveRoundKey
     private static let historyKey = "spokane.roundHistory.v1"
     private static let currentHoleKey = "spokane.currentHole"
+    private static let paceNoticeKey = "spokane.paceNoticeMinutes"
     static let historyLimit = 20
 
     let app: AppSessionModel
@@ -52,11 +53,22 @@ final class GolferSession {
     private let profileStore: any ProfileStore
     private let journalStore: JSONFileJournalStore
     private let defaults: UserDefaults
+    private let teeTimeStore: TeeTimeBookStore
+    private let feedbackStore: FeedbackLogStore
 
     private(set) var profile: GolferProfile
     private(set) var journal: ShotJournal
     private(set) var liveRound: LiveRound?
     private(set) var history: [RoundSummary]
+    /// Tee times the golfer saved from the City's confirmation, and what they said about their visits. Local only.
+    private(set) var teeTimes: TeeTimeBook
+    private(set) var feedbackLog: FeedbackLog
+    /// A full-pane form open on Home (tee time editor or feedback). Never a sheet, so nothing straddles the fold.
+    var inlineFlow: InlineFlow?
+    /// Set when a round ends, so Home and Play can offer a skippable "How was your visit?".
+    var feedbackOffer: FeedbackOffer?
+    /// A delay the golfer was told about, in minutes. Shifts the pace target for the live round.
+    private(set) var paceNotice: PaceNotice?
 
     var selectedTab: Tab = .home
     /// Where "Tell me about your game" is: welcome page, one of the five steps, or the summary.
@@ -78,6 +90,8 @@ final class GolferSession {
         arguments: [String] = ProcessInfo.processInfo.arguments,
         profileStore: (any ProfileStore)? = nil,
         journalStore: JSONFileJournalStore? = nil,
+        teeTimeStore: TeeTimeBookStore? = nil,
+        feedbackStore: FeedbackLogStore? = nil,
         defaults: UserDefaults = .standard,
         voiceEngine: SpokaneVoiceEngine? = nil,
         speaker: (any VoiceReplyOutput)? = nil,
@@ -88,6 +102,8 @@ final class GolferSession {
         self.profileStore = profileStore ?? UserDefaultsProfileStore(defaults: defaults)
         self.journalStore = journalStore ?? JSONFileJournalStore(url: IntentBridge.journalURL)
         self.locationManager = locationManager ?? SpokaneLocationManager()
+        self.teeTimeStore = teeTimeStore ?? TeeTimeBookStore(url: LocalDataLocations.teeTimesURL)
+        self.feedbackStore = feedbackStore ?? FeedbackLogStore(url: LocalDataLocations.feedbackURL)
 
         if arguments.contains(Self.uiTestResetArgument) {
             try? self.profileStore.clear()
@@ -95,6 +111,9 @@ final class GolferSession {
             defaults.removeObject(forKey: Self.liveRoundKey)
             defaults.removeObject(forKey: Self.historyKey)
             defaults.removeObject(forKey: Self.currentHoleKey)
+            defaults.removeObject(forKey: Self.paceNoticeKey)
+            try? self.teeTimeStore.clear()
+            try? self.feedbackStore.clear()
         }
         var loaded: GolferProfile
         do {
@@ -112,6 +131,10 @@ final class GolferSession {
         self.journal = (try? self.journalStore.load()) ?? ShotJournal()
         self.liveRound = Self.decode(LiveRound.self, defaults: defaults, key: Self.liveRoundKey)
         self.history = Self.decode([RoundSummary].self, defaults: defaults, key: Self.historyKey) ?? []
+        self.teeTimes = (try? self.teeTimeStore.load()) ?? TeeTimeBook()
+        self.feedbackLog = (try? self.feedbackStore.load()) ?? FeedbackLog()
+        let savedDelay = defaults.integer(forKey: Self.paceNoticeKey)
+        self.paceNotice = savedDelay > 0 ? PaceNotice(delayMinutes: savedDelay) : nil
 
         let engine = voiceEngine ?? SpokaneVoiceEngine()
         self.voice = VoiceCaddieController(session: self, engine: engine, output: speaker ?? SpokaneSpeaker())
@@ -159,13 +182,22 @@ final class GolferSession {
         onboardingStage = .welcome
     }
 
-    /// Resets the profile and the journal to a clean first launch. Used by "Erase everything on this phone".
+    /// Resets the profile, the journal and the saved swing history to a clean first launch. Used by "Erase everything on this phone".
     func eraseEverything() {
         try? profileStore.clear()
         try? journalStore.clear()
         defaults.removeObject(forKey: Self.liveRoundKey)
         defaults.removeObject(forKey: Self.historyKey)
+        defaults.removeObject(forKey: Self.paceNoticeKey)
+        try? teeTimeStore.clear()
+        try? feedbackStore.clear()
+        teeTimes = TeeTimeBook()
+        feedbackLog = FeedbackLog()
+        inlineFlow = nil
+        feedbackOffer = nil
+        paceNotice = nil
         voice.reset()
+        app.swingCoach.eraseHistory()
         profile = GolferProfile()
         journal = ShotJournal()
         liveRound = nil
@@ -218,6 +250,7 @@ final class GolferSession {
         app.selectHole(1)
         app.setCompetitionMode(profile.competitionModeDefault)
         liveRound = LiveRound(course: course, golferName: profile.name, handicap: profile.handicapRange.representativeHandicap)
+        feedbackOffer = nil
         currentDistances = nil
         distanceNote = nil
         persistRound()
@@ -233,6 +266,9 @@ final class GolferSession {
             history = Array(history.prefix(Self.historyLimit))
             updateProfile { $0.onboarding.loggedFirstRound = true }
         }
+        feedbackOffer = FeedbackOffer(course: round.course, playedOn: round.startedAt,
+                                      reservationID: teeTimes.reservation(course: round.course, playedOn: round.startedAt)?.id)
+        setPaceNotice(minutes: 0)
         liveRound = nil
         isConfirmingCompetitionOff = false
         locationManager.setBackgroundUpdatesAllowed(false)
@@ -268,6 +304,39 @@ final class GolferSession {
             defaults.removeObject(forKey: Self.liveRoundKey)
         }
         if let data = try? JSONEncoder().encode(history) { defaults.set(data, forKey: Self.historyKey) }
+    }
+
+    // MARK: Tee times, feedback and pace (local only)
+
+    /// Applies a change to the saved tee times and writes them to this phone. Rethrows the change's own error and
+    /// saves nothing in that case.
+    func mutateTeeTimes(_ change: (inout TeeTimeBook) throws -> Void) rethrows {
+        var copy = teeTimes
+        try change(&copy)
+        teeTimes = copy
+        do {
+            try teeTimeStore.save(copy)
+        } catch {
+            storageWarning = "Your tee times could not be saved on this phone."
+        }
+    }
+
+    func mutateFeedback(_ change: (inout FeedbackLog) throws -> Void) rethrows {
+        var copy = feedbackLog
+        try change(&copy)
+        feedbackLog = copy
+        do {
+            try feedbackStore.save(copy)
+        } catch {
+            storageWarning = "Your feedback could not be saved on this phone."
+        }
+    }
+
+    /// 0 clears the notice. Values outside 0...180 are ignored.
+    func setPaceNotice(minutes: Int) {
+        guard let notice = PaceNotice(delayMinutes: minutes) else { return }
+        paceNotice = minutes == 0 ? nil : notice
+        defaults.set(minutes, forKey: Self.paceNoticeKey)
     }
 
     // MARK: Scores (shared by quick scoring and Voice Caddie)

@@ -112,15 +112,27 @@ final class SwingCoachTests: XCTestCase {
 
     func testOverRotatedHipsAreFlagged() throws {
         var settings = SampleSwingSequence.Settings.clean
-        settings.hipTurnAtTop = 70
+        settings.hipTurnAtTop = 62
         let report = try SwingBiomechanicsAnalyzer.analyze(SampleSwingSequence.capture(settings: settings))
         XCTAssertEqual(report.metric(.hipTurnAtTop)?.status, .above)
         XCTAssertNotNil(report.finding(.overRotatedHips))
     }
 
+    /// Past about 64° the hip line is as wide as the clip itself ever shows it, so the number is uncertain: it reads as
+    /// "or more" and raises no over-rotation fault (no confidently wrong red number).
+    func testSaturatedHipTurnIsALowerBoundAndRaisesNoFault() throws {
+        var settings = SampleSwingSequence.Settings.clean
+        settings.hipTurnAtTop = 70
+        let report = try SwingBiomechanicsAnalyzer.analyze(SampleSwingSequence.capture(settings: settings))
+        XCTAssertEqual(report.metric(.hipTurnAtTop)?.isLowerBound, true)
+        XCTAssertNil(report.finding(.overRotatedHips))
+        XCTAssertTrue(report.notes.contains { $0.contains("hip turn reads") })
+    }
+
     func testTempoAndHeadStability() throws {
         let good = try SwingBiomechanicsAnalyzer.analyze(clean)
-        XCTAssertEqual(try XCTUnwrap(good.metric(.tempoRatio)).value, 3.0, accuracy: 0.35)
+        // Tempo now starts at the takeaway, not Address, so the sample's slow smoothstep start reads a little under 3.
+        XCTAssertEqual(try XCTUnwrap(good.metric(.tempoRatio)).value, 3.0, accuracy: 0.5)
         XCTAssertLessThan(try XCTUnwrap(good.metric(.headVerticalTravel)).value, 2)
 
         let bad = try SwingBiomechanicsAnalyzer.analyze(faulted)
@@ -146,7 +158,8 @@ final class SwingCoachTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(good.swingScore, 90)
         XCTAssertLessThanOrEqual(bad.swingScore, 65)
         XCTAssertTrue(good.findings.isEmpty)
-        XCTAssertEqual(bad.swingScore, 100 - bad.findings.map(\.severity).reduce(0, +))
+        // A fault's severity is the points it costs the weighted score (each rounded to a whole point).
+        XCTAssertEqual(Double(bad.swingScore), Double(100 - bad.findings.map(\.severity).reduce(0, +)), accuracy: Double(bad.findings.count))
         XCTAssertTrue((0...100).contains(bad.swingScore))
     }
 
@@ -163,7 +176,10 @@ final class SwingCoachTests: XCTestCase {
 
         let overview = SwingCoachAdvisor.answer(.overview, report: bad)
         XCTAssertEqual(overview.headline, "Swing score \(bad.swingScore) of 100")
-        XCTAssertTrue(overview.body.first?.contains("early extension") ?? false)
+        // The overview always leads with the shoulder turn and the camera view it was read from.
+        XCTAssertTrue(overview.body.first?.hasPrefix("Shoulder turn at top: about 72°") ?? false)
+        XCTAssertTrue(overview.body.first?.contains("(camera: Down the line)") ?? false)
+        XCTAssertTrue(overview.body.dropFirst().first?.contains("early extension") ?? false)
         XCTAssertEqual(overview.focusPhase, .impact)
 
         let fault = SwingCoachAdvisor.answer(.biggestFault, report: bad)
@@ -194,7 +210,7 @@ final class SwingCoachTests: XCTestCase {
         let good = try SwingBiomechanicsAnalyzer.analyze(clean)
         XCTAssertEqual(SwingCoachAdvisor.answer(.biggestFault, report: good).headline, "No major fault found")
         XCTAssertEqual(SwingCoachAdvisor.answer(.drillCue, report: good).headline, "3 to 1 tempo drill")
-        XCTAssertTrue(SwingCoachAdvisor.answer(.overview, report: good).body.first?.contains("Nothing measured") ?? false)
+        XCTAssertTrue(SwingCoachAdvisor.answer(.overview, report: good).body.contains { $0.contains("Nothing measured") })
     }
 
     func testPillTitles() {
