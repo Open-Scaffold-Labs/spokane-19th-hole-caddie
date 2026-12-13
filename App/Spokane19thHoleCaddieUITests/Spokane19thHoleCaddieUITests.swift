@@ -199,6 +199,10 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
         XCTAssertTrue(anyElement(app, "swing-sample-label").waitForExistence(timeout: 10), "sample disclaimer missing")
         XCTAssertTrue(anyElement(app, "swing-privacy-badge").exists, "on-device privacy badge missing")
+        XCTAssertTrue(anyElement(app, "swingCoach.cameraBadge").exists, "camera view badge missing")
+        for view in ["Auto", "Down the line", "Face on"] {
+            XCTAssertTrue(app.buttons[view].exists, "camera view button \(view) missing")
+        }
         for phase in ["Address", "Top", "Impact", "Finish"] {
             XCTAssertTrue(app.buttons[phase].exists, "keyframe button \(phase) missing")
         }
@@ -221,6 +225,9 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         XCTAssertTrue(selectedPills.isEmpty, "other pills selected: \(selectedPills)")
         XCTAssertEqual(["Address", "Top", "Impact", "Finish"].filter { app.buttons[$0].isSelected }.count, 1)
         scrollIntoView(app, anyElement(app, "swing-estimate-label"))
+        scrollIntoView(app, anyElement(app, "swing-history-footer"))
+        XCTAssertTrue(anyElement(app, "swing-history-card").exists, "swing history card missing")
+        XCTAssertTrue(anyElement(app, "swing-history-footer").exists, "swing history privacy footer missing")
 
         // Landscape: two panes, frame on the left and the coach on the right. Kept for the UI and QA review.
         rotate(app, to: .landscapeLeft)

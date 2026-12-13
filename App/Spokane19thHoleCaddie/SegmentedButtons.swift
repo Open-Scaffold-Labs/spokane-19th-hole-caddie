@@ -17,7 +17,10 @@ struct SegmentedButtons<Value: Hashable>: View {
                 } label: {
                     Text(option.title)
                         .font(.system(.subheadline, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                         .foregroundStyle(isSelected ? YardageBook.sheet : YardageBook.ink)
+                        .padding(.horizontal, 4)
                         .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
                         .background(isSelected ? YardageBook.booked : Color.clear)
                         .contentShape(Rectangle())

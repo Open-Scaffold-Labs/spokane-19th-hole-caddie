@@ -4,6 +4,11 @@ import Foundation
 /// (a face-on turn at 40° then reads as 140°). A real turn changes the on-screen width of a shoulder or hip line a
 /// little each frame and passes through zero width when the line crosses; a swap jumps from a wide positive width to a
 /// wide negative one in a single frame. This guard finds those jumps and puts the pair back in order.
+///
+/// It is meant for down-the-line clips, where the sign of the width is the turn direction. Face on, the pair hovers
+/// around overlap at the top with a gap near half its widest, flipping sign with the tracker's noise; that is not a
+/// label swap, and "fixing" it flips every frame after it. The analyzer reads only the size of the gap face on, so
+/// it does not run this guard there.
 public enum SwingJointSwapGuard {
     /// A jump counts as a swap only when both widths are at least this share of the widest the pair is seen in the clip.
     /// A real jump would need more than a 50° turn in one frame, which no golf swing does at video frame rates.
