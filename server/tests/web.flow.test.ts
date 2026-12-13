@@ -131,7 +131,7 @@ describe("web client flow for two golfers (live Postgres)", { skip }, () => {
     const view = (await call(api, "GET", `/api/v1/outings/${code}`, { token: benToken })).body.data;
     const base = draftsFromGames(view.games);
     const drafts = draftsFromGames(view.games);
-    drafts.skins.stake = "7";
+    drafts.skins!.stake = "7";
     assert.equal(view.gamesVersion, first.gamesVersion);
 
     // Ana saves $10 after Ben's last poll, before Ben presses save.
@@ -149,7 +149,7 @@ describe("web client flow for two golfers (live Postgres)", { skip }, () => {
     // The page turns the 409 payload into the "Someone changed the stakes" choice.
     const r = reconcileRefusedSave(base, drafts, refused.body.error.games, refused.body.error.gamesVersion);
     assert.equal(r.conflicts.length, 1);
-    assert.match(r.conflicts[0].sentence, /Skins, stake: you have \$7, now \$10/);
+    assert.match(r.conflicts[0]!.sentence, /Skins, stake: you have \$7, now \$10/);
     assert.equal(r.version, undefined);
 
     // Ben chooses to keep his edit; the save is now based on what he saw and goes through.

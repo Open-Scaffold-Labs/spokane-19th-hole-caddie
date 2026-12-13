@@ -216,40 +216,40 @@ describe("web/lib.js someone else changed the stakes", () => {
   it("takes the server's new value for a field the golfer did not touch", () => {
     const r = reconcileGameDrafts(base(), base(), draftsFromGames([game("skins", 500), game("nassau", 2000)]));
     assert.equal(r.conflicts.length, 0);
-    assert.equal(r.drafts.nassau.stake, "20");
-    assert.equal(r.base.nassau.stake, "20");
+    assert.equal(r.drafts.nassau!.stake, "20");
+    assert.equal(r.base.nassau!.stake, "20");
   });
 
   it("flags a stake both sides changed, keeps the golfer's draft, and names both values", () => {
     const drafts = base();
-    drafts.skins.stake = "7";
+    drafts.skins!.stake = "7";
     const server = draftsFromGames([game("skins", 1000), game("nassau", 1000)]);
     const r = reconcileGameDrafts(base(), drafts, server);
     assert.equal(r.conflicts.length, 1);
-    assert.equal(r.drafts.skins.stake, "7");
+    assert.equal(r.drafts.skins!.stake, "7");
     assert.deepEqual(r.base.skins, base().skins); // still unresolved on the next poll
-    assert.match(r.conflicts[0].sentence, /Skins, stake: you have \$7, now \$10/);
+    assert.match(r.conflicts[0]!.sentence, /Skins, stake: you have \$7, now \$10/);
     assert.equal(reconcileGameDrafts(r.base, r.drafts, server).conflicts.length, 1);
   });
 
   it("is no conflict when both arrive at the same cents, or when only the golfer changed", () => {
     const same = base();
-    same.skins.stake = "10";
+    same.skins!.stake = "10";
     assert.equal(reconcileGameDrafts(base(), same, draftsFromGames([game("skins", 1000), game("nassau", 1000)])).conflicts.length, 0);
     const mine = base();
-    mine.skins.stake = "7";
+    mine.skins!.stake = "7";
     assert.equal(reconcileGameDrafts(base(), mine, draftsFromGames(seen)).conflicts.length, 0);
   });
 
   it("an explicit choice resolves it: theirs takes the server value, mine keeps the draft and allows the save", () => {
     const drafts = base();
-    drafts.skins.stake = "7";
+    drafts.skins!.stake = "7";
     const server = draftsFromGames([game("skins", 1000), game("nassau", 1000)]);
     const theirs = resolveGameConflicts(base(), drafts, server, "theirs");
-    assert.equal(theirs.drafts.skins.stake, "10");
+    assert.equal(theirs.drafts.skins!.stake, "10");
     assert.equal(reconcileGameDrafts(theirs.base, theirs.drafts, server).conflicts.length, 0);
     const mine = resolveGameConflicts(base(), drafts, server, "mine");
-    assert.equal(mine.drafts.skins.stake, "7");
+    assert.equal(mine.drafts.skins!.stake, "7");
     assert.equal(reconcileGameDrafts(mine.base, mine.drafts, server).conflicts.length, 0);
     // The request after "mine" still carries integer cents.
     const req = gamesRequest(mine.drafts);
@@ -272,11 +272,11 @@ describe("web/lib.js a save refused because the games changed in between (T5)", 
 
   it("a refusal carrying a stake both sides changed raises the same choice a poll would, and holds the old version back", () => {
     const drafts = draftsFromGames(seen);
-    drafts.skins.stake = "7";
+    drafts.skins!.stake = "7";
     const r = reconcileRefusedSave(draftsFromGames(seen), drafts, [game("skins", 1000), game("nassau", 1000)], "v2");
     assert.equal(r.conflicts.length, 1);
-    assert.match(r.conflicts[0].sentence, /Skins, stake: you have \$7, now \$10/);
-    assert.equal(r.drafts.skins.stake, "7");
+    assert.match(r.conflicts[0]!.sentence, /Skins, stake: you have \$7, now \$10/);
+    assert.equal(r.drafts.skins!.stake, "7");
     assert.equal(r.version, undefined, "no save may go out until the golfer chooses");
     const chosen = resolveGameConflicts(r.base, r.drafts, draftsFromGames([game("skins", 1000), game("nassau", 1000)]), "mine");
     assert.equal(chosen.conflicts.length, 0);
@@ -285,11 +285,11 @@ describe("web/lib.js a save refused because the games changed in between (T5)", 
 
   it("a refusal about a field the golfer did not touch is taken quietly and the next save uses the new version", () => {
     const drafts = draftsFromGames(seen);
-    drafts.skins.stake = "7";
+    drafts.skins!.stake = "7";
     const r = reconcileRefusedSave(draftsFromGames(seen), drafts, [game("skins", 500), game("nassau", 2000)], "v3");
     assert.equal(r.conflicts.length, 0);
-    assert.equal(r.drafts.nassau.stake, "20");
-    assert.equal(r.drafts.skins.stake, "7");
+    assert.equal(r.drafts.nassau!.stake, "20");
+    assert.equal(r.drafts.skins!.stake, "7");
     assert.equal(r.version, "v3");
   });
 });
