@@ -385,3 +385,18 @@ class VoiceCaddieControllerTest {
         assertNull(c.draft)
     }
 }
+
+class VoiceSetupConfirmationTest {
+    @Test fun f3_theSpokenAndVisibleConfirmationSaysWhatChangedInTheBag() {
+        val host = object : VoiceHost by FakeVoiceHost() {
+            override fun applyIntake(intake: com.openscaffoldlabs.spokanegolf.core.voice.OnboardingIntake, done: (String?) -> Unit) =
+                done("Driver set to 240 yards, other estimates updated. Your own distance for 1 club was kept.")
+        }
+        val spoken = mutableListOf<String>()
+        val c = VoiceCaddieController(host) { spoken += it; true }
+        c.submit("I'm a 14 handicap and I hit my driver 240")
+        assertTrue(c.lastReply!!.text.startsWith("Driver set to 240 yards"))
+        assertTrue(c.statusLine.contains("Your own distance for 1 club was kept."))
+        assertTrue(spoken.single().startsWith("Driver set to 240"))
+    }
+}

@@ -38,6 +38,8 @@ import com.openscaffoldlabs.spokanegolf.core.journal.ShotJournal
 import com.openscaffoldlabs.spokanegolf.core.voice.DistanceReading
 import com.openscaffoldlabs.spokanegolf.core.voice.OnboardingIntake
 import com.openscaffoldlabs.spokanegolf.core.voice.StandingsLines
+import kotlinx.coroutines.launch
+import com.openscaffoldlabs.spokanegolf.voice.ScoreResult
 import com.openscaffoldlabs.spokanegolf.voice.VoiceHost
 import com.openscaffoldlabs.spokanegolf.location.Fix
 import com.openscaffoldlabs.spokanegolf.location.LocationPolicy
@@ -111,14 +113,21 @@ private class PlayVoiceHost : VoiceHost {
     override fun suggestedClub() = distances?.let { ClubRecommender.recommend(state.profile.bag, it.center, competitionMode) }
     override fun standingsLines() = StandingsLines.lines(state.display?.leaderboard.orEmpty())
     override fun scoreFor(hole: Int) = state.round.scores[hole]
-    override fun setScore(hole: Int, strokes: Int?) = viewModel.localThenNet({ setOwnScore(hole, strokes) }, { flushPending() })
+    override fun setScore(hole: Int, strokes: Int?, done: (ScoreResult) -> Unit) {
+        viewModel.scope.launch {
+            done(viewModel.ask { changeOwnScore(hole, strokes) })
+            viewModel.net { flushPending() }
+        }
+    }
     override fun selectHole(hole: Int) = viewModel.local { selectHole(hole) }
     override val journal get() = viewModel.state.value.journal
     override fun saveJournal(journal: ShotJournal) {
         viewModel.controller.stageJournal(journal)
         viewModel.local { persistJournal() }
     }
-    override fun applyIntake(intake: OnboardingIntake) = viewModel.local { applyVoiceIntake(intake) }
+    override fun applyIntake(intake: OnboardingIntake, done: (String?) -> Unit) {
+        viewModel.scope.launch { done(viewModel.ask { applyVoiceIntake(intake) }) }
+    }
     override fun needsConfirmToTurnCompetitionOff() = CompetitionMode.needsConfirmToTurnOff(competitionMode, state.roundInProgress)
     override fun applyCompetitionMode(on: Boolean) = viewModel.local { setCompetitionMode(on) }
 }

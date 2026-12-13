@@ -23,6 +23,7 @@ import com.openscaffoldlabs.spokanegolf.core.api.SyncCoordinator
 import com.openscaffoldlabs.spokanegolf.core.api.TokenStore
 import com.openscaffoldlabs.spokanegolf.core.journal.ShotJournal
 import com.openscaffoldlabs.spokanegolf.core.voice.OnboardingIntake
+import com.openscaffoldlabs.spokanegolf.voice.ScoreResult
 import com.openscaffoldlabs.spokanegolf.data.Account
 import com.openscaffoldlabs.spokanegolf.data.LocalOuting
 import com.openscaffoldlabs.spokanegolf.data.LocalPlayer
@@ -274,23 +275,31 @@ class AppController(private val deps: AppDependencies) {
 
     /**
      * Applies what a spoken setup sentence told us. Only the parts that were heard change: handicap range, home course,
-     * typical miss, and the bag when a driver distance (or a new range) was heard.
+     * typical miss, and the bag when a driver distance (or a new range) was heard. The bag keeps every club distance the
+     * golfer set themselves; only the driver (when heard) and estimated carries change. Returns a plain sentence saying
+     * what happened to the bag, or null when the bag was not touched.
      */
-    fun applyVoiceIntake(intake: OnboardingIntake) {
+    fun applyVoiceIntake(intake: OnboardingIntake): String? {
         val before = _state.value.profile
         var profile = before
         intake.handicapRange?.let { profile = profile.copy(handicapRange = it) }
         intake.typicalMiss?.let { profile = profile.copy(typicalMiss = it) }
         val range = profile.handicapRange
-        // A new range alone rebuilds the bag only around a driver distance the golfer typed or said before.
+        // A new range alone refreshes the estimates only around a driver distance the golfer typed or said before.
         val enteredDriver = before.bag.firstOrNull { it.club == Club.DRIVER }?.takeIf { !it.isEstimate }?.carryYards
         val driver = intake.driverYards ?: enteredDriver.takeIf { intake.handicapRange != null }
+        var bagNote: String? = null
         if (range != null && driver != null) {
-            profile = profile.copy(bag = DefaultBag.bag(range, driver.coerceIn(DefaultBag.DRIVER_RANGE), driverEntered = true))
+            val merged = DefaultBag.merge(before.bag, range, driver.coerceIn(DefaultBag.DRIVER_RANGE), driverHeard = intake.driverYards != null)
+            profile = profile.copy(bag = merged.bag)
+            val own = merged.keptOwn
+            val kept = when (own) { 0 -> ""; 1 -> " Your own distance for 1 club was kept."; else -> " Your own distances for $own clubs were kept." }
+            bagNote = (if (intake.driverYards != null) "Driver set to ${driver.coerceIn(DefaultBag.DRIVER_RANGE)} yards, other estimates updated." else "Estimated distances updated for your new range.") + kept
         }
         if (profile != before) update(profile = profile)
         intake.course?.let { setHomeCourse(it.slug) }
         if (profile != before) pushProfileQuietly()
+        return bagNote
     }
 
     /**
@@ -300,22 +309,33 @@ class AppController(private val deps: AppDependencies) {
      * still waiting to send also cancels that waiting write.
      */
     fun setOwnScore(hole: Int, strokes: Int?) {
-        if (hole !in Scoring.HOLES || (strokes != null && strokes !in Scoring.STROKES)) return
+        changeOwnScore(hole, strokes)
+    }
+
+    /** Same as [setOwnScore], and says whether the change applied and which committed score it replaced. */
+    fun changeOwnScore(hole: Int, strokes: Int?): ScoreResult {
+        if (hole !in Scoring.HOLES || (strokes != null && strokes !in Scoring.STROKES)) return ScoreResult(false, null, "That score looks off.")
         val before = _state.value
-        if (strokes == null && !before.sharedCourseMismatch && before.sharedScoreSent(hole)) return notice(SHARED_SCORE_STAYS_MESSAGE)
+        val previous = before.round.scores[hole]
+        if (strokes == null && !before.sharedCourseMismatch && before.sharedScoreSent(hole)) {
+            notice(SHARED_SCORE_STAYS_MESSAGE)
+            return ScoreResult(false, previous, SHARED_SCORE_STAYS_MESSAGE)
+        }
         val round = before.round
         update(round = round.copy(scores = if (strokes == null) round.scores - hole else round.scores + (hole to strokes)))
         _state.value.localOuting?.let { local ->
             val mine = local.scores[LocalOuting.YOU].orEmpty()
             saveLocal(local.copy(scores = local.scores + (LocalOuting.YOU to (if (strokes == null) mine - hole else mine + (hole to strokes)))))
         }
+        val applied = ScoreResult(true, previous)
         val shared = _state.value.shared
-        if (shared == null || !_state.value.signedIn) return
+        if (shared == null || !_state.value.signedIn) return applied
         if (_state.value.sharedCourseMismatch) {
             if (strokes != null) notice(courseMismatchMessage(shared))
-            return
+            return applied
         }
         if (strokes != null) queueScore(shared.code, hole, strokes) else cancelQueuedScore(shared.code, hole)
+        return applied
     }
 
     private fun courseMismatchMessage(shared: SharedOutingState): String {

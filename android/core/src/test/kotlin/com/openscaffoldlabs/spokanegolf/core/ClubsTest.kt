@@ -72,3 +72,16 @@ class ClubsTest {
         assertEquals("""{"club":"iron7","carryYards":150,"brandModel":"Example 7","isEstimate":true}""", text)
     }
 }
+
+class DefaultBagMergeTest {
+    @Test fun f3_mergeKeepsCustomizedClubsAndRefreshesEstimates() {
+        val existing = DefaultBag.bag(HandicapRange.ELEVEN_TO_FIFTEEN, 230, driverEntered = true).map {
+            if (it.club == Club.IRON7) it.copy(carryYards = 141, isEstimate = false, brandModel = "Mizuno") else it
+        }
+        val merged = DefaultBag.merge(existing, HandicapRange.ELEVEN_TO_FIFTEEN, 250, driverHeard = true)
+        assertEquals(1, merged.keptOwn)
+        assertEquals(141, merged.bag.first { it.club == Club.IRON7 }.carryYards)
+        assertEquals("Mizuno", merged.bag.first { it.club == Club.IRON7 }.brandModel)
+        assertEquals(250, merged.bag.first { it.club == Club.DRIVER }.carryYards)
+    }
+}

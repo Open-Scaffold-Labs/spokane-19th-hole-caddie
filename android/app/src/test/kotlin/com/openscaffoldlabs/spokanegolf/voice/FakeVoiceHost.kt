@@ -22,12 +22,36 @@ internal class FakeVoiceHost(override var competitionMode: Boolean = false, over
     override fun suggestedClub(): Club? { clubLookups += 1; return club }
     override fun standingsLines() = standings
     override fun scoreFor(hole: Int) = scores[hole]
-    override fun setScore(hole: Int, strokes: Int?) { if (strokes == null) scores.remove(hole) else scores[hole] = strokes }
+    /** When true, score writes wait in [pendingWrites] until a test completes them, like the app's background lane. */
+    var deferScores = false
+    val pendingWrites = ArrayDeque<() -> Unit>()
+
+    /** When true, clearing a score is refused, like a score already sent to a shared outing. */
+    var refuseClears = false
+
+    override fun setScore(hole: Int, strokes: Int?, done: (ScoreResult) -> Unit) {
+        val write = {
+            val previous = scores[hole]
+            if (strokes == null && refuseClears) {
+                done(ScoreResult(false, previous, SHARED_REFUSAL))
+            } else {
+                if (strokes == null) scores.remove(hole) else scores[hole] = strokes
+                done(ScoreResult(true, previous))
+            }
+        }
+        if (deferScores) pendingWrites.addLast(write) else write()
+    }
+
+    fun completeNextWrite() = pendingWrites.removeFirst()()
     override fun selectHole(hole: Int) { currentHole = hole }
     override var journal = ShotJournal()
     override fun saveJournal(journal: ShotJournal) { this.journal = journal }
     val intakes = mutableListOf<OnboardingIntake>()
-    override fun applyIntake(intake: OnboardingIntake) { intakes += intake }
+    override fun applyIntake(intake: OnboardingIntake, done: (String?) -> Unit) { intakes += intake; done(null) }
     override fun needsConfirmToTurnCompetitionOff() = confirmNeeded
     override fun applyCompetitionMode(on: Boolean) { competitionMode = on }
+
+    companion object {
+        const val SHARED_REFUSAL = "A shared score cannot be removed once it is sent, but you can change it."
+    }
 }

@@ -96,3 +96,46 @@ class ShotJournalStateTest {
         assertEquals(true, h.settingsStore.load().voiceIntroSeen)
     }
 }
+
+class VoiceSetupBagTest {
+    private fun custom(c: AppController) {
+        c.setCarry(Club.IRON7, "150")
+        c.setCarry(Club.SAND_WEDGE, "70")
+    }
+
+    @Test fun f3_aHeardDriverKeepsClubDistancesTheGolferSetThemselves() {
+        val c = Harness().controller()
+        c.resetBag(HandicapRange.ELEVEN_TO_FIFTEEN, 230)
+        custom(c)
+        val note = c.applyVoiceIntake(OnboardingIntake(handicapRange = HandicapRange.ELEVEN_TO_FIFTEEN, driverYards = 260))
+        val bag = c.state.value.profile.bag
+        assertEquals(260, bag.first { it.club == Club.DRIVER }.carryYards)
+        assertEquals(150, bag.first { it.club == Club.IRON7 }.carryYards)
+        assertEquals(70, bag.first { it.club == Club.SAND_WEDGE }.carryYards)
+        assertEquals(false, bag.first { it.club == Club.IRON7 }.isEstimate)
+        assertEquals(true, bag.first { it.club == Club.IRON8 }.isEstimate)
+        assertEquals(true, bag.first { it.club == Club.WOOD3 }.carryYards!! > 200)
+        assertEquals("Driver set to 260 yards, other estimates updated. Your own distances for 2 clubs were kept.", note)
+    }
+
+    @Test fun f3_aNewRangeKeepsOwnClubsEvenOnesTheNewRangeDoesNotList() {
+        val c = Harness().controller()
+        c.resetBag(HandicapRange.ZERO_TO_FIVE, 270) // lists the 4 iron
+        c.setCarry(Club.IRON4, "190")
+        c.setCarry(Club.IRON7, "150")
+        val note = c.applyVoiceIntake(OnboardingIntake(handicapRange = HandicapRange.SIXTEEN_TO_TWENTY))
+        val bag = c.state.value.profile.bag
+        assertEquals(190, bag.first { it.club == Club.IRON4 }.carryYards)
+        assertEquals(150, bag.first { it.club == Club.IRON7 }.carryYards)
+        assertEquals(270, bag.first { it.club == Club.DRIVER }.carryYards)
+        assertEquals(Club.PUTTER, bag.last().club)
+        assertEquals("Estimated distances updated for your new range. Your own distances for 3 clubs were kept.", note)
+    }
+
+    @Test fun f3_nothingHeardAboutTheBagLeavesItAndSaysNothing() {
+        val c = Harness().controller()
+        val before = c.state.value.profile.bag
+        assertNull(c.applyVoiceIntake(OnboardingIntake(typicalMiss = TypicalMiss.LEFT)))
+        assertEquals(before, c.state.value.profile.bag)
+    }
+}
