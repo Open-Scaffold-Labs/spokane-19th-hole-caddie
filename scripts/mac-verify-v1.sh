@@ -149,9 +149,10 @@ for t in json.load(open(sys.argv[1])):
       if [ -n "$SHOT" ]; then
         DEST="$OUT/$FILE"
         cp "$LOGS/attachments/$SHOT" "$DEST"
-        # XCUIScreen captures the raw portrait framebuffer; turn it upright (landscape-left content).
+        # XCUIScreen captures the raw portrait framebuffer; turn landscape captures upright (landscape-left content).
+        # Portrait captures (file names ending in -393x852) are already upright.
         W="$(sips -g pixelWidth "$DEST" | awk '/pixelWidth/ {print $2}')"; H="$(sips -g pixelHeight "$DEST" | awk '/pixelHeight/ {print $2}')"
-        if [ "$W" -lt "$H" ]; then sips -r 270 "$DEST" >/dev/null; fi
+        case "$FILE" in *-852x393.png) if [ "$W" -lt "$H" ]; then sips -r 270 "$DEST" >/dev/null; fi ;; esac
         echo "saved $DEST"
       else
         warn "no '$NAME' screenshot attachment in the iPhone test results"
