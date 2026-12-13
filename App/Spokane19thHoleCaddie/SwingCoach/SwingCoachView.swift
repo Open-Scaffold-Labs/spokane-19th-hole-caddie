@@ -202,24 +202,35 @@ struct SwingCoachView: View {
         }
     }
 
+    /// A non-lazy 2 x 2 grid so all four pills always exist (and are reachable by VoiceOver and UI tests) even when
+    /// scrolled below the fold.
     private var quickAsk: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-            ForEach(SwingCoachPrompt.allCases, id: \.self) { prompt in
-                let isActive = coach.session.activePrompt == prompt
-                Button { coach.ask(prompt) } label: {
-                    Text(prompt.pillTitle)
-                        .font(.system(.subheadline, weight: .semibold))
-                        .foregroundStyle(isActive ? YardageBook.sheet : YardageBook.booked)
-                        .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
-                        .background(isActive ? YardageBook.booked : YardageBook.sheet, in: Capsule())
-                        .overlay(Capsule().stroke(YardageBook.booked.opacity(0.6), lineWidth: 1))
-                        .contentShape(Capsule())
+        let prompts = SwingCoachPrompt.allCases
+        return Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+            ForEach(Array(stride(from: 0, to: prompts.count, by: 2)), id: \.self) { start in
+                GridRow {
+                    ForEach(prompts[start..<min(start + 2, prompts.count)], id: \.self) { prompt in
+                        quickAskPill(prompt)
+                    }
                 }
-                .buttonStyle(.plain)
-                .disabled(coach.report == nil)
-                .accessibilityAddTraits(isActive ? .isSelected : [])
             }
         }
+    }
+
+    private func quickAskPill(_ prompt: SwingCoachPrompt) -> some View {
+        let isActive = coach.session.activePrompt == prompt
+        return Button { coach.ask(prompt) } label: {
+            Text(prompt.pillTitle)
+                .font(.system(.subheadline, weight: .semibold))
+                .foregroundStyle(isActive ? YardageBook.sheet : YardageBook.booked)
+                .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
+                .background(isActive ? YardageBook.booked : YardageBook.sheet, in: Capsule())
+                .overlay(Capsule().stroke(YardageBook.booked.opacity(0.6), lineWidth: 1))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(coach.report == nil)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
     @ViewBuilder private var answerCard: some View {
