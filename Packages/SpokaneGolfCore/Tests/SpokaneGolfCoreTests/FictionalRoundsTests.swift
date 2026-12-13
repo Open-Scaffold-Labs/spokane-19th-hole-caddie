@@ -24,29 +24,53 @@ final class FictionalRoundsTests: XCTestCase {
     }
 
     func testStrokeAllocationByStrokeIndex() {
+        // Test-only stroke index fixture; real Spokane stroke indexes wait on the City scorecard.
+        let fixture = [7, 3, 15, 1, 11, 9, 17, 5, 13, 8, 2, 16, 10, 4, 6, 18, 12, 14]
+        func holes(_ handicap: Int, receiving count: Int) -> [Int] {
+            (1...18).filter { StrokeAllocation.strokes(handicap: handicap, strokeIndex: fixture[$0 - 1]) == count }
+        }
+        XCTAssertEqual(holes(5, receiving: 1), [2, 4, 8, 11, 14])
+        XCTAssertEqual(holes(18, receiving: 1), Array(1...18))
+        XCTAssertEqual(holes(20, receiving: 2), [4, 11])
+        XCTAssertEqual(holes(-3, receiving: 0), Array(1...18))
+        XCTAssertEqual(StrokeAllocation.strokes(handicap: 5, strokeIndex: nil), 0)
+        XCTAssertEqual(StrokeAllocation.strokes(handicap: 23, strokeIndex: nil), 1)
+    }
+
+    func testUnpublishedStrokeIndexPlacesOnlyEvenStrokes() {
         let course = SpokaneCourse.downriver
+        XCTAssertFalse(course.hasPublishedStrokeIndexes)
         let five = Scorecard(course: course, handicap: 5, strokes: [:])
-        let got = (1...18).filter { five.strokesReceived(onHole: $0) == 1 }
-        XCTAssertEqual(got, [2, 4, 8, 11, 14])
+        XCTAssertTrue((1...18).allSatisfy { five.strokesReceived(onHole: $0) == 0 })
+        XCTAssertEqual(five.unallocatedHandicapStrokes, 5)
         let eighteen = Scorecard(course: course, handicap: 18, strokes: [:])
         XCTAssertTrue((1...18).allSatisfy { eighteen.strokesReceived(onHole: $0) == 1 })
-        let twenty = Scorecard(course: course, handicap: 20, strokes: [:])
-        XCTAssertEqual((1...18).filter { twenty.strokesReceived(onHole: $0) == 2 }, [4, 11])
+        XCTAssertEqual(eighteen.unallocatedHandicapStrokes, 0)
         let plus = Scorecard(course: course, handicap: -3, strokes: [:])
         XCTAssertTrue((1...18).allSatisfy { plus.strokesReceived(onHole: $0) == 0 })
     }
 
     func testScorecardTotals() {
+        // Downriver pars (OpenStreetMap, cross-checked to the City's par 71): 1=5, 2=3, 4=4, 10=4, 11=4.
         let card = Scorecard(course: .downriver, handicap: 5, strokes: [1: 4, 2: 5, 4: 6, 10: 5, 11: 6])
         XCTAssertEqual(card.front9, 15)
         XCTAssertEqual(card.back9, 11)
         XCTAssertEqual(card.total, 26)
         XCTAssertEqual(card.holesPlayed, 5)
-        XCTAssertEqual(card.parPlayed, 4 + 4 + 5 + 4 + 5)
-        XCTAssertEqual(card.grossToPar, 26 - 22)
-        // Strokes received on holes 2, 4, 11.
-        XCTAssertEqual(card.netTotal, 26 - 3)
-        XCTAssertEqual(card.netToPar, 26 - 3 - 22)
+        XCTAssertEqual(card.parPlayed, 5 + 3 + 4 + 4 + 4)
+        XCTAssertEqual(card.grossToPar, 26 - 20)
+        // No stroke index published yet, so a 5 handicap places no per-hole strokes.
+        XCTAssertEqual(card.netTotal, 26)
+        XCTAssertEqual(card.netToPar, 6)
+    }
+
+    func testToParSkipsHolesWithoutPublishedPar() {
+        // Esmeralda: OpenStreetMap maps only holes 3, 6 and 13, so hole 1 has no par.
+        let card = Scorecard(course: .esmeralda, handicap: 0, strokes: [1: 5, 3: 6])
+        XCTAssertEqual(card.scoredHolesWithoutPar, [1])
+        XCTAssertEqual(card.scoredHolesWithPar, [3])
+        XCTAssertEqual(card.total, 11)
+        XCTAssertEqual(card.grossToPar, 6 - 5)
     }
 
     func testRoundRejectsBadScores() {

@@ -1,0 +1,3614 @@
+{
+ "schema": "spokane-courses-verified/1",
+ "retrieved": "2026-12-12",
+ "generator": "scripts/build-spokane-course-data.py",
+ "allowlist": [
+  "downriver",
+  "esmeralda",
+  "indian-canyon",
+  "creek-at-qualchan"
+ ],
+ "policy": "Only values published by the City of Spokane, OpenStreetMap, or USGS 3DEP are stored. Unpublished values are null and listed in needsCityConfirmation.",
+ "sources": [
+  {
+   "id": "city-of-spokane",
+   "publisher": "City of Spokane Parks & Recreation",
+   "urls": [
+    "https://my.spokanecity.org/golf/downriver/",
+    "https://my.spokanecity.org/golf/esmeralda/",
+    "https://my.spokanecity.org/golf/indian-canyon/",
+    "https://my.spokanecity.org/golf/qualchan/",
+    "https://static.spokanecity.org/documents/golf/brochures/golf-the-best-of-beautiful-spokane-brochure.pdf"
+   ],
+   "provides": [
+    "course par",
+    "course total yards",
+    "tee course rating/slope"
+   ],
+   "note": "The City pages and brochure do not publish hole-by-hole yardages or stroke index; those wait for the City scorecard PDF."
+  },
+  {
+   "id": "openstreetmap",
+   "publisher": "OpenStreetMap contributors",
+   "url": "https://overpass-api.de/api/interpreter",
+   "license": "ODbL 1.0",
+   "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+   "attribution": "\u00a9 OpenStreetMap contributors",
+   "provides": [
+    "hole numbers (ref)",
+    "hole par tag",
+    "hole line tee-to-green geometry"
+   ]
+  },
+  {
+   "id": "usgs-3dep",
+   "publisher": "U.S. Geological Survey, 3D Elevation Program",
+   "url": "https://epqs.nationalmap.gov/v1/json",
+   "license": "Public domain (U.S. Government work)",
+   "attribution": "Elevation data: U.S. Geological Survey 3D Elevation Program",
+   "provides": [
+    "tee and green ground elevation (feet)"
+   ]
+  }
+ ],
+ "derivations": {
+  "tee": "first node of the OSM golf=hole way",
+  "green": "last node of the OSM golf=hole way",
+  "elevationDeltaFt": "greenElevationFt - teeElevationFt, rounded to 0.1 ft (positive = uphill)",
+  "playsLikeDeltaYd": "round(elevationDeltaFt / 3.0), half away from zero; added to the yardage in non-competition play",
+  "osmLineYards": "geodesic length of the OSM hole line in yards; a map measurement, not a scorecard yardage",
+  "par": "OSM par tag; marked cross-checked only when all 18 OSM pars sum to the City-published course par"
+ },
+ "courses": [
+  {
+   "slug": "downriver",
+   "name": "Downriver Golf Course",
+   "displayName": "Downriver",
+   "city": {
+    "sourceUrl": "https://my.spokanecity.org/golf/downriver/",
+    "retrieved": "2026-12-12",
+    "address": "3225 N. Columbia Circle, Spokane, WA 99205",
+    "proShopPhone": "509.327.5269",
+    "par": 71,
+    "yards": 6130,
+    "yardsNote": "Total yards as published by the City (longest tees).",
+    "established": 1916,
+    "ratings": [
+     {
+      "tee": "blue",
+      "gender": "men",
+      "courseRating": 69.1,
+      "slope": 116
+     },
+     {
+      "tee": "blue",
+      "gender": "women",
+      "courseRating": 73.0,
+      "slope": 118
+     },
+     {
+      "tee": "white",
+      "gender": "men",
+      "courseRating": 68.3,
+      "slope": 114
+     },
+     {
+      "tee": "white",
+      "gender": "women",
+      "courseRating": 70.8,
+      "slope": 112
+     }
+    ]
+   },
+   "osm": {
+    "courseElementType": "way",
+    "courseElementId": 224776655,
+    "osmName": "Downriver Golf Course",
+    "timestampOsmBase": "2026-12-13T01:54:53Z",
+    "holeWaysFound": 18,
+    "duplicateHoleRefs": [],
+    "parTotal": 71,
+    "parsMatchCityTotal": true,
+    "query": "[out:json][timeout:120];(way[\"golf\"~\"^(hole|tee|green)$\"](47.67989,-117.47600,47.68964,-117.45768);node[\"golf\"~\"^(pin|tee|hole)$\"](47.67989,-117.47600,47.68964,-117.45768);way(224776655););out tags geom;"
+   },
+   "coverage": {
+    "holesWithPar": 18,
+    "holesWithGeometry": 18,
+    "holesWithElevation": 18,
+    "holesWithStrokeIndex": 0,
+    "holesWithScorecardYards": 0
+   },
+   "holes": [
+    {
+     "number": 1,
+     "par": 5,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 679343604,
+     "osmLineYards": 436,
+     "tee": {
+      "lat": 47.6869721,
+      "lon": -117.4658582
+     },
+     "green": {
+      "lat": 47.6837365,
+      "lon": -117.4661148
+     },
+     "teeElevationFt": 1828.0,
+     "greenElevationFt": 1789.0,
+     "elevationDeltaFt": -39.0,
+     "playsLikeDeltaYd": -13,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 139739,
+      "greenRasterId": 139739,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4658582,
+        47.6869721
+       ],
+       [
+        -117.4670268,
+        47.6853378
+       ],
+       [
+        -117.4668416,
+        47.6843904
+       ],
+       [
+        -117.4661148,
+        47.6837365
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 2,
+     "par": 3,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 878079836,
+     "osmLineYards": 181,
+     "tee": {
+      "lat": 47.6839574,
+      "lon": -117.4671266
+     },
+     "green": {
+      "lat": 47.6824899,
+      "lon": -117.4674967
+     },
+     "teeElevationFt": 1789.0,
+     "greenElevationFt": 1771.0,
+     "elevationDeltaFt": -18.0,
+     "playsLikeDeltaYd": -6,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 139739,
+      "greenRasterId": 139739,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4671266,
+        47.6839574
+       ],
+       [
+        -117.4674967,
+        47.6824899
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 3,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 878079837,
+     "osmLineYards": 353,
+     "tee": {
+      "lat": 47.6817164,
+      "lon": -117.4688444
+     },
+     "green": {
+      "lat": 47.6820939,
+      "lon": -117.4645803
+     },
+     "teeElevationFt": 1758.5,
+     "greenElevationFt": 1721.2,
+     "elevationDeltaFt": -37.3,
+     "playsLikeDeltaYd": -12,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 139739,
+      "greenRasterId": 139739,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4688444,
+        47.6817164
+       ],
+       [
+        -117.4660222,
+        47.6818823
+       ],
+       [
+        -117.4645803,
+        47.6820939
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 4,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 878079838,
+     "osmLineYards": 393,
+     "tee": {
+      "lat": 47.6816832,
+      "lon": -117.4652827
+     },
+     "green": {
+      "lat": 47.6819529,
+      "lon": -117.4605071
+     },
+     "teeElevationFt": 1722.5,
+     "greenElevationFt": 1719.9,
+     "elevationDeltaFt": -2.6,
+     "playsLikeDeltaYd": -1,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 139739,
+      "greenRasterId": 139739,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4652827,
+        47.6816832
+       ],
+       [
+        -117.4623249,
+        47.6819612
+       ],
+       [
+        -117.4605071,
+        47.6819529
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 5,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 878079839,
+     "osmLineYards": 425,
+     "tee": {
+      "lat": 47.6821895,
+      "lon": -117.4599553
+     },
+     "green": {
+      "lat": 47.6823338,
+      "lon": -117.4651121
+     },
+     "teeElevationFt": 1721.2,
+     "greenElevationFt": 1720.6,
+     "elevationDeltaFt": -0.6,
+     "playsLikeDeltaYd": 0,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 139739,
+      "greenRasterId": 139739,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4599553,
+        47.6821895
+       ],
+       [
+        -117.463154,
+        47.6824425
+       ],
+       [
+        -117.4651121,
+        47.6823338
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 6,
+     "par": 3,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 878079841,
+     "osmLineYards": 119,
+     "tee": {
+      "lat": 47.6829396,
+      "lon": -117.4649808
+     },
+     "green": {
+      "lat": 47.6829065,
+      "lon": -117.4664289
+     },
+     "teeElevationFt": 1785.5,
+     "greenElevationFt": 1780.6,
+     "elevationDeltaFt": -4.9,
+     "playsLikeDeltaYd": -2,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 139739,
+      "greenRasterId": 139739,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4649808,
+        47.6829396
+       ],
+       [
+        -117.4664289,
+        47.6829065
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 7,
+     "par": 5,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 878079842,
+     "osmLineYards": 503,
+     "tee": {
+      "lat": 47.6832643,
+      "lon": -117.4664656
+     },
+     "green": {
+      "lat": 47.6831368,
+      "lon": -117.4605633
+     },
+     "teeElevationFt": 1786.1,
+     "greenElevationFt": 1815.8,
+     "elevationDeltaFt": 29.7,
+     "playsLikeDeltaYd": 10,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 139739,
+      "greenRasterId": 139739,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4664656,
+        47.6832643
+       ],
+       [
+        -117.4636979,
+        47.6837027
+       ],
+       [
+        -117.4617829,
+        47.6835583
+       ],
+       [
+        -117.4605633,
+        47.6831368
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 8,
+     "par": 3,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 878079844,
+     "osmLineYards": 182,
+     "tee": {
+      "lat": 47.6836462,
+      "lon": -117.4609989
+     },
+     "green": {
+      "lat": 47.6846561,
+      "lon": -117.4626325
+     },
+     "teeElevationFt": 1813.7,
+     "greenElevationFt": 1807.7,
+     "elevationDeltaFt": -6.0,
+     "playsLikeDeltaYd": -2,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 139739,
+      "greenRasterId": 139739,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4609989,
+        47.6836462
+       ],
+       [
+        -117.4626325,
+        47.6846561
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 9,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 878079845,
+     "osmLineYards": 291,
+     "tee": {
+      "lat": 47.6842004,
+      "lon": -117.4632149
+     },
+     "green": {
+      "lat": 47.6863562,
+      "lon": -117.4647367
+     },
+     "teeElevationFt": 1801.4,
+     "greenElevationFt": 1828.8,
+     "elevationDeltaFt": 27.4,
+     "playsLikeDeltaYd": 9,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 139739,
+      "greenRasterId": 139739,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4632149,
+        47.6842004
+       ],
+       [
+        -117.4640353,
+        47.685566
+       ],
+       [
+        -117.4647367,
+        47.6863562
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 10,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 878079846,
+     "osmLineYards": 370,
+     "tee": {
+      "lat": 47.687866,
+      "lon": -117.4668499
+     },
+     "green": {
+      "lat": 47.6861103,
+      "lon": -117.4705233
+     },
+     "teeElevationFt": 1816.4,
+     "greenElevationFt": 1770.1,
+     "elevationDeltaFt": -46.3,
+     "playsLikeDeltaYd": -15,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 139739,
+      "greenRasterId": 139739,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4668499,
+        47.687866
+       ],
+       [
+        -117.4690197,
+        47.6866579
+       ],
+       [
+        -117.4705233,
+        47.6861103
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 11,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 878079847,
+     "osmLineYards": 377,
+     "tee": {
+      "lat": 47.6860606,
+      "lon": -117.4693401
+     },
+     "green": {
+      "lat": 47.6855102,
+      "lon": -117.4736625
+     },
+     "teeElevationFt": 1777.8,
+     "greenElevationFt": 1739.6,
+     "elevationDeltaFt": -38.2,
+     "playsLikeDeltaYd": -13,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 139739,
+      "greenRasterId": 139739,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4693401,
+        47.6860606
+       ],
+       [
+        -117.4719529,
+        47.6852765
+       ],
+       [
+        -117.4736625,
+        47.6855102
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 12,
+     "par": 3,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 878079848,
+     "osmLineYards": 210,
+     "tee": {
+      "lat": 47.6850786,
+      "lon": -117.4734382
+     },
+     "green": {
+      "lat": 47.6834109,
+      "lon": -117.4741098
+     },
+     "teeElevationFt": 1744.2,
+     "greenElevationFt": 1747.6,
+     "elevationDeltaFt": 3.4,
+     "playsLikeDeltaYd": 1,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 139739,
+      "greenRasterId": 139739,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4734382,
+        47.6850786
+       ],
+       [
+        -117.4741098,
+        47.6834109
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 13,
+     "par": 5,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 878079849,
+     "osmLineYards": 475,
+     "tee": {
+      "lat": 47.6830915,
+      "lon": -117.4739928
+     },
+     "green": {
+      "lat": 47.6821995,
+      "lon": -117.4683483
+     },
+     "teeElevationFt": 1746.4,
+     "greenElevationFt": 1770.3,
+     "elevationDeltaFt": 23.9,
+     "playsLikeDeltaYd": 8,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 139739,
+      "greenRasterId": 139739,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4739928,
+        47.6830915
+       ],
+       [
+        -117.4711459,
+        47.68266
+       ],
+       [
+        -117.4695561,
+        47.682407
+       ],
+       [
+        -117.4683483,
+        47.6821995
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 14,
+     "par": 5,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 878079850,
+     "osmLineYards": 470,
+     "tee": {
+      "lat": 47.6827169,
+      "lon": -117.4679463
+     },
+     "green": {
+      "lat": 47.6839196,
+      "lon": -117.4734032
+     },
+     "teeElevationFt": 1771.5,
+     "greenElevationFt": 1746.7,
+     "elevationDeltaFt": -24.8,
+     "playsLikeDeltaYd": -8,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 139739,
+      "greenRasterId": 139739,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4679463,
+        47.6827169
+       ],
+       [
+        -117.4702807,
+        47.6832128
+       ],
+       [
+        -117.4717887,
+        47.6835712
+       ],
+       [
+        -117.4734032,
+        47.6839196
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 15,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 878079851,
+     "osmLineYards": 314,
+     "tee": {
+      "lat": 47.6844768,
+      "lon": -117.4729187
+     },
+     "green": {
+      "lat": 47.6851612,
+      "lon": -117.4692153
+     },
+     "teeElevationFt": 1751.9,
+     "greenElevationFt": 1780.4,
+     "elevationDeltaFt": 28.5,
+     "playsLikeDeltaYd": 10,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 139739,
+      "greenRasterId": 139739,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4729187,
+        47.6844768
+       ],
+       [
+        -117.4705586,
+        47.6848833
+       ],
+       [
+        -117.4692153,
+        47.6851612
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 16,
+     "par": 3,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 878079852,
+     "osmLineYards": 183,
+     "tee": {
+      "lat": 47.6848335,
+      "lon": -117.4693077
+     },
+     "green": {
+      "lat": 47.6833816,
+      "lon": -117.4687347
+     },
+     "teeElevationFt": 1779.6,
+     "greenElevationFt": 1776.2,
+     "elevationDeltaFt": -3.4,
+     "playsLikeDeltaYd": -1,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 139739,
+      "greenRasterId": 139739,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4693077,
+        47.6848335
+       ],
+       [
+        -117.4687347,
+        47.6833816
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 17,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 878079853,
+     "osmLineYards": 296,
+     "tee": {
+      "lat": 47.6829833,
+      "lon": -117.4678658
+     },
+     "green": {
+      "lat": 47.6853852,
+      "lon": -117.4684512
+     },
+     "teeElevationFt": 1774.8,
+     "greenElevationFt": 1782.5,
+     "elevationDeltaFt": 7.7,
+     "playsLikeDeltaYd": 3,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 139739,
+      "greenRasterId": 139739,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4678658,
+        47.6829833
+       ],
+       [
+        -117.4681739,
+        47.6843357
+       ],
+       [
+        -117.4684512,
+        47.6853852
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 18,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 878079854,
+     "osmLineYards": 310,
+     "tee": {
+      "lat": 47.6855512,
+      "lon": -117.4694125
+     },
+     "green": {
+      "lat": 47.6870896,
+      "lon": -117.4663856
+     },
+     "teeElevationFt": 1777.8,
+     "greenElevationFt": 1807.7,
+     "elevationDeltaFt": 29.9,
+     "playsLikeDeltaYd": 10,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 139739,
+      "greenRasterId": 139739,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4694125,
+        47.6855512
+       ],
+       [
+        -117.4674714,
+        47.6865468
+       ],
+       [
+        -117.4663856,
+        47.6870896
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    }
+   ]
+  },
+  {
+   "slug": "esmeralda",
+   "name": "Esmeralda Golf Course",
+   "displayName": "Esmeralda",
+   "city": {
+    "sourceUrl": "https://my.spokanecity.org/golf/esmeralda/",
+    "retrieved": "2026-12-12",
+    "address": "3933 E. Courtland Ave., Spokane, WA 99217",
+    "proShopPhone": "509.487.6291",
+    "par": 70,
+    "yards": 6331,
+    "yardsNote": "Total yards as published by the City (longest tees).",
+    "established": 1956,
+    "ratings": [
+     {
+      "tee": "blue",
+      "gender": "men",
+      "courseRating": 68.3,
+      "slope": 111
+     },
+     {
+      "tee": "blue",
+      "gender": "women",
+      "courseRating": 72.9,
+      "slope": 120
+     },
+     {
+      "tee": "white",
+      "gender": "men",
+      "courseRating": 67.2,
+      "slope": 110
+     },
+     {
+      "tee": "white",
+      "gender": "women",
+      "courseRating": 67.7,
+      "slope": 112
+     },
+     {
+      "tee": "red",
+      "gender": "women",
+      "courseRating": 69.7,
+      "slope": 112
+     }
+    ]
+   },
+   "osm": {
+    "courseElementType": "relation",
+    "courseElementId": 20993502,
+    "osmName": "Esmeralda Municipal Golf Course",
+    "timestampOsmBase": "2026-12-13T01:47:57Z",
+    "holeWaysFound": 3,
+    "duplicateHoleRefs": [],
+    "parTotal": null,
+    "parsMatchCityTotal": false,
+    "query": "[out:json][timeout:120];area(3620993502)->.a;(way[\"golf\"~\"^(hole|tee|green)$\"](area.a);node[\"golf\"~\"^(pin|tee|hole)$\"](area.a););out tags geom;"
+   },
+   "coverage": {
+    "holesWithPar": 3,
+    "holesWithGeometry": 3,
+    "holesWithElevation": 3,
+    "holesWithStrokeIndex": 0,
+    "holesWithScorecardYards": 0
+   },
+   "holes": [
+    {
+     "number": 1,
+     "par": null,
+     "parSource": null,
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": null,
+     "osmLineYards": null,
+     "tee": null,
+     "green": null,
+     "teeElevationFt": null,
+     "greenElevationFt": null,
+     "elevationDeltaFt": null,
+     "playsLikeDeltaYd": null,
+     "elevationSource": null,
+     "osmGeometry": null,
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex",
+      "par",
+      "geometry"
+     ]
+    },
+    {
+     "number": 2,
+     "par": null,
+     "parSource": null,
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": null,
+     "osmLineYards": null,
+     "tee": null,
+     "green": null,
+     "teeElevationFt": null,
+     "greenElevationFt": null,
+     "elevationDeltaFt": null,
+     "playsLikeDeltaYd": null,
+     "elevationSource": null,
+     "osmGeometry": null,
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex",
+      "par",
+      "geometry"
+     ]
+    },
+    {
+     "number": 3,
+     "par": 5,
+     "parSource": "openstreetmap-unconfirmed",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 1018260111,
+     "osmLineYards": 481,
+     "tee": {
+      "lat": 47.6915912,
+      "lon": -117.357118
+     },
+     "green": {
+      "lat": 47.6955351,
+      "lon": -117.3567195
+     },
+     "teeElevationFt": 2040.6,
+     "greenElevationFt": 2041.0,
+     "elevationDeltaFt": 0.4,
+     "playsLikeDeltaYd": 0,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 124160,
+      "greenRasterId": 124160,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.357118,
+        47.6915912
+       ],
+       [
+        -117.3567195,
+        47.6955351
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex",
+      "par"
+     ],
+     "osmHandicapTag": 3
+    },
+    {
+     "number": 4,
+     "par": null,
+     "parSource": null,
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": null,
+     "osmLineYards": null,
+     "tee": null,
+     "green": null,
+     "teeElevationFt": null,
+     "greenElevationFt": null,
+     "elevationDeltaFt": null,
+     "playsLikeDeltaYd": null,
+     "elevationSource": null,
+     "osmGeometry": null,
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex",
+      "par",
+      "geometry"
+     ]
+    },
+    {
+     "number": 5,
+     "par": null,
+     "parSource": null,
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": null,
+     "osmLineYards": null,
+     "tee": null,
+     "green": null,
+     "teeElevationFt": null,
+     "greenElevationFt": null,
+     "elevationDeltaFt": null,
+     "playsLikeDeltaYd": null,
+     "elevationSource": null,
+     "osmGeometry": null,
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex",
+      "par",
+      "geometry"
+     ]
+    },
+    {
+     "number": 6,
+     "par": 4,
+     "parSource": "openstreetmap-unconfirmed",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 1018515759,
+     "osmLineYards": 373,
+     "tee": {
+      "lat": 47.6920349,
+      "lon": -117.3539065
+     },
+     "green": {
+      "lat": 47.6950276,
+      "lon": -117.354903
+     },
+     "teeElevationFt": 2046.3,
+     "greenElevationFt": 2043.8,
+     "elevationDeltaFt": -2.5,
+     "playsLikeDeltaYd": -1,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 124160,
+      "greenRasterId": 124160,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.3539065,
+        47.6920349
+       ],
+       [
+        -117.354903,
+        47.6950276
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex",
+      "par"
+     ],
+     "osmHandicapTag": 5
+    },
+    {
+     "number": 7,
+     "par": null,
+     "parSource": null,
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": null,
+     "osmLineYards": null,
+     "tee": null,
+     "green": null,
+     "teeElevationFt": null,
+     "greenElevationFt": null,
+     "elevationDeltaFt": null,
+     "playsLikeDeltaYd": null,
+     "elevationSource": null,
+     "osmGeometry": null,
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex",
+      "par",
+      "geometry"
+     ]
+    },
+    {
+     "number": 8,
+     "par": null,
+     "parSource": null,
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": null,
+     "osmLineYards": null,
+     "tee": null,
+     "green": null,
+     "teeElevationFt": null,
+     "greenElevationFt": null,
+     "elevationDeltaFt": null,
+     "playsLikeDeltaYd": null,
+     "elevationSource": null,
+     "osmGeometry": null,
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex",
+      "par",
+      "geometry"
+     ]
+    },
+    {
+     "number": 9,
+     "par": null,
+     "parSource": null,
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": null,
+     "osmLineYards": null,
+     "tee": null,
+     "green": null,
+     "teeElevationFt": null,
+     "greenElevationFt": null,
+     "elevationDeltaFt": null,
+     "playsLikeDeltaYd": null,
+     "elevationSource": null,
+     "osmGeometry": null,
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex",
+      "par",
+      "geometry"
+     ]
+    },
+    {
+     "number": 10,
+     "par": null,
+     "parSource": null,
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": null,
+     "osmLineYards": null,
+     "tee": null,
+     "green": null,
+     "teeElevationFt": null,
+     "greenElevationFt": null,
+     "elevationDeltaFt": null,
+     "playsLikeDeltaYd": null,
+     "elevationSource": null,
+     "osmGeometry": null,
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex",
+      "par",
+      "geometry"
+     ]
+    },
+    {
+     "number": 11,
+     "par": null,
+     "parSource": null,
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": null,
+     "osmLineYards": null,
+     "tee": null,
+     "green": null,
+     "teeElevationFt": null,
+     "greenElevationFt": null,
+     "elevationDeltaFt": null,
+     "playsLikeDeltaYd": null,
+     "elevationSource": null,
+     "osmGeometry": null,
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex",
+      "par",
+      "geometry"
+     ]
+    },
+    {
+     "number": 12,
+     "par": null,
+     "parSource": null,
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": null,
+     "osmLineYards": null,
+     "tee": null,
+     "green": null,
+     "teeElevationFt": null,
+     "greenElevationFt": null,
+     "elevationDeltaFt": null,
+     "playsLikeDeltaYd": null,
+     "elevationSource": null,
+     "osmGeometry": null,
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex",
+      "par",
+      "geometry"
+     ]
+    },
+    {
+     "number": 13,
+     "par": 4,
+     "parSource": "openstreetmap-unconfirmed",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 1018516471,
+     "osmLineYards": 273,
+     "tee": {
+      "lat": 47.696493,
+      "lon": -117.3503801
+     },
+     "green": {
+      "lat": 47.6957294,
+      "lon": -117.3535155
+     },
+     "teeElevationFt": 2035.4,
+     "greenElevationFt": 2038.0,
+     "elevationDeltaFt": 2.6,
+     "playsLikeDeltaYd": 1,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 124160,
+      "greenRasterId": 124160,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.3503801,
+        47.696493
+       ],
+       [
+        -117.3535155,
+        47.6957294
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex",
+      "par"
+     ],
+     "osmHandicapTag": 16
+    },
+    {
+     "number": 14,
+     "par": null,
+     "parSource": null,
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": null,
+     "osmLineYards": null,
+     "tee": null,
+     "green": null,
+     "teeElevationFt": null,
+     "greenElevationFt": null,
+     "elevationDeltaFt": null,
+     "playsLikeDeltaYd": null,
+     "elevationSource": null,
+     "osmGeometry": null,
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex",
+      "par",
+      "geometry"
+     ]
+    },
+    {
+     "number": 15,
+     "par": null,
+     "parSource": null,
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": null,
+     "osmLineYards": null,
+     "tee": null,
+     "green": null,
+     "teeElevationFt": null,
+     "greenElevationFt": null,
+     "elevationDeltaFt": null,
+     "playsLikeDeltaYd": null,
+     "elevationSource": null,
+     "osmGeometry": null,
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex",
+      "par",
+      "geometry"
+     ]
+    },
+    {
+     "number": 16,
+     "par": null,
+     "parSource": null,
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": null,
+     "osmLineYards": null,
+     "tee": null,
+     "green": null,
+     "teeElevationFt": null,
+     "greenElevationFt": null,
+     "elevationDeltaFt": null,
+     "playsLikeDeltaYd": null,
+     "elevationSource": null,
+     "osmGeometry": null,
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex",
+      "par",
+      "geometry"
+     ]
+    },
+    {
+     "number": 17,
+     "par": null,
+     "parSource": null,
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": null,
+     "osmLineYards": null,
+     "tee": null,
+     "green": null,
+     "teeElevationFt": null,
+     "greenElevationFt": null,
+     "elevationDeltaFt": null,
+     "playsLikeDeltaYd": null,
+     "elevationSource": null,
+     "osmGeometry": null,
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex",
+      "par",
+      "geometry"
+     ]
+    },
+    {
+     "number": 18,
+     "par": null,
+     "parSource": null,
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": null,
+     "osmLineYards": null,
+     "tee": null,
+     "green": null,
+     "teeElevationFt": null,
+     "greenElevationFt": null,
+     "elevationDeltaFt": null,
+     "playsLikeDeltaYd": null,
+     "elevationSource": null,
+     "osmGeometry": null,
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex",
+      "par",
+      "geometry"
+     ]
+    }
+   ]
+  },
+  {
+   "slug": "indian-canyon",
+   "name": "Indian Canyon Golf Course",
+   "displayName": "Indian Canyon",
+   "city": {
+    "sourceUrl": "https://my.spokanecity.org/golf/indian-canyon/",
+    "retrieved": "2026-12-12",
+    "address": "1000 S. Assembly Drive, Spokane, WA 99224",
+    "proShopPhone": "509.747.5353",
+    "par": 71,
+    "yards": 6255,
+    "yardsNote": "Total yards as published by the City (longest tees).",
+    "established": null,
+    "ratings": [
+     {
+      "tee": "blue",
+      "gender": "men",
+      "courseRating": 69.8,
+      "slope": 124
+     },
+     {
+      "tee": "blue",
+      "gender": "women",
+      "courseRating": 75.1,
+      "slope": 136
+     },
+     {
+      "tee": "white",
+      "gender": "men",
+      "courseRating": 68.3,
+      "slope": 121
+     },
+     {
+      "tee": "white",
+      "gender": "women",
+      "courseRating": 73.4,
+      "slope": 132
+     },
+     {
+      "tee": "red",
+      "gender": "men",
+      "courseRating": 65.6,
+      "slope": 112
+     },
+     {
+      "tee": "red",
+      "gender": "women",
+      "courseRating": 70.2,
+      "slope": 125
+     }
+    ]
+   },
+   "osm": {
+    "courseElementType": "way",
+    "courseElementId": 224773587,
+    "osmName": "Indian Canyon Golf Course",
+    "timestampOsmBase": "2026-12-13T01:52:58Z",
+    "holeWaysFound": 18,
+    "duplicateHoleRefs": [],
+    "parTotal": 71,
+    "parsMatchCityTotal": true,
+    "query": "[out:json][timeout:120];(way[\"golf\"~\"^(hole|tee|green)$\"](47.64254,-117.48241,47.65622,-117.46474);node[\"golf\"~\"^(pin|tee|hole)$\"](47.64254,-117.48241,47.65622,-117.46474);way(224773587););out tags geom;"
+   },
+   "coverage": {
+    "holesWithPar": 18,
+    "holesWithGeometry": 18,
+    "holesWithElevation": 18,
+    "holesWithStrokeIndex": 0,
+    "holesWithScorecardYards": 0
+   },
+   "holes": [
+    {
+     "number": 1,
+     "par": 5,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 767446262,
+     "osmLineYards": 474,
+     "tee": {
+      "lat": 47.647061,
+      "lon": -117.4740356
+     },
+     "green": {
+      "lat": 47.6508773,
+      "lon": -117.4752244
+     },
+     "teeElevationFt": 2193.8,
+     "greenElevationFt": 2033.7,
+     "elevationDeltaFt": -160.1,
+     "playsLikeDeltaYd": -53,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4740356,
+        47.647061
+       ],
+       [
+        -117.4750164,
+        47.6500826
+       ],
+       [
+        -117.4752244,
+        47.6508773
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 2,
+     "par": 5,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 767446272,
+     "osmLineYards": 446,
+     "tee": {
+      "lat": 47.6516715,
+      "lon": -117.4752758
+     },
+     "green": {
+      "lat": 47.65284,
+      "lon": -117.4704562
+     },
+     "teeElevationFt": 2027.1,
+     "greenElevationFt": 1980.3,
+     "elevationDeltaFt": -46.8,
+     "playsLikeDeltaYd": -16,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4752758,
+        47.6516715
+       ],
+       [
+        -117.4721743,
+        47.6518058
+       ],
+       [
+        -117.4710626,
+        47.6523067
+       ],
+       [
+        -117.4704562,
+        47.65284
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 3,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 767446264,
+     "osmLineYards": 311,
+     "tee": {
+      "lat": 47.6533235,
+      "lon": -117.4701574
+     },
+     "green": {
+      "lat": 47.6522854,
+      "lon": -117.473591
+     },
+     "teeElevationFt": 1987.3,
+     "greenElevationFt": 1977.2,
+     "elevationDeltaFt": -10.1,
+     "playsLikeDeltaYd": -3,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4701574,
+        47.6533235
+       ],
+       [
+        -117.4723088,
+        47.6528501
+       ],
+       [
+        -117.473591,
+        47.6522854
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 4,
+     "par": 3,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 767446265,
+     "osmLineYards": 148,
+     "tee": {
+      "lat": 47.6528489,
+      "lon": -117.4739443
+     },
+     "green": {
+      "lat": 47.6520181,
+      "lon": -117.4752711
+     },
+     "teeElevationFt": 2005.1,
+     "greenElevationFt": 2025.3,
+     "elevationDeltaFt": 20.2,
+     "playsLikeDeltaYd": 7,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4739443,
+        47.6528489
+       ],
+       [
+        -117.4752711,
+        47.6520181
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 5,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 767446266,
+     "osmLineYards": 380,
+     "tee": {
+      "lat": 47.6521847,
+      "lon": -117.4759651
+     },
+     "green": {
+      "lat": 47.6490637,
+      "lon": -117.4759038
+     },
+     "teeElevationFt": 2028.8,
+     "greenElevationFt": 2094.5,
+     "elevationDeltaFt": 65.7,
+     "playsLikeDeltaYd": 22,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4759651,
+        47.6521847
+       ],
+       [
+        -117.4758931,
+        47.6501627
+       ],
+       [
+        -117.4759038,
+        47.6490637
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 6,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 767446267,
+     "osmLineYards": 349,
+     "tee": {
+      "lat": 47.6493076,
+      "lon": -117.4765188
+     },
+     "green": {
+      "lat": 47.6520418,
+      "lon": -117.4778121
+     },
+     "teeElevationFt": 2100.7,
+     "greenElevationFt": 2038.8,
+     "elevationDeltaFt": -61.9,
+     "playsLikeDeltaYd": -21,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4765188,
+        47.6493076
+       ],
+       [
+        -117.4773566,
+        47.6511322
+       ],
+       [
+        -117.4778121,
+        47.6520418
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 7,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 767446268,
+     "osmLineYards": 314,
+     "tee": {
+      "lat": 47.6519651,
+      "lon": -117.4783082
+     },
+     "green": {
+      "lat": 47.649998,
+      "lon": -117.4799513
+     },
+     "teeElevationFt": 2045.4,
+     "greenElevationFt": 2070.5,
+     "elevationDeltaFt": 25.1,
+     "playsLikeDeltaYd": 8,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4783082,
+        47.6519651
+       ],
+       [
+        -117.4784709,
+        47.6505021
+       ],
+       [
+        -117.4799513,
+        47.649998
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 8,
+     "par": 3,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 767446269,
+     "osmLineYards": 203,
+     "tee": {
+      "lat": 47.6496832,
+      "lon": -117.4799543
+     },
+     "green": {
+      "lat": 47.6499199,
+      "lon": -117.4775009
+     },
+     "teeElevationFt": 2094.6,
+     "greenElevationFt": 2066.6,
+     "elevationDeltaFt": -28.0,
+     "playsLikeDeltaYd": -9,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4799543,
+        47.6496832
+       ],
+       [
+        -117.4775009,
+        47.6499199
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 9,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 767446270,
+     "osmLineYards": 332,
+     "tee": {
+      "lat": 47.6493094,
+      "lon": -117.4776858
+     },
+     "green": {
+      "lat": 47.6475082,
+      "lon": -117.4746435
+     },
+     "teeElevationFt": 2109.4,
+     "greenElevationFt": 2159.7,
+     "elevationDeltaFt": 50.3,
+     "playsLikeDeltaYd": 17,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4776858,
+        47.6493094
+       ],
+       [
+        -117.4756033,
+        47.6480014
+       ],
+       [
+        -117.4746435,
+        47.6475082
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 10,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 767446271,
+     "osmLineYards": 440,
+     "tee": {
+      "lat": 47.6469651,
+      "lon": -117.4733937
+     },
+     "green": {
+      "lat": 47.6504957,
+      "lon": -117.472284
+     },
+     "teeElevationFt": 2194.3,
+     "greenElevationFt": 2037.8,
+     "elevationDeltaFt": -156.5,
+     "playsLikeDeltaYd": -52,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4733937,
+        47.6469651
+       ],
+       [
+        -117.4725834,
+        47.6489065
+       ],
+       [
+        -117.472284,
+        47.6504957
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 11,
+     "par": 3,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 767446263,
+     "osmLineYards": 102,
+     "tee": {
+      "lat": 47.6503185,
+      "lon": -117.4728147
+     },
+     "green": {
+      "lat": 47.6505209,
+      "lon": -117.4740271
+     },
+     "teeElevationFt": 2045.5,
+     "greenElevationFt": 2037.2,
+     "elevationDeltaFt": -8.3,
+     "playsLikeDeltaYd": -3,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4728147,
+        47.6503185
+       ],
+       [
+        -117.4740271,
+        47.6505209
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 12,
+     "par": 5,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 767446273,
+     "osmLineYards": 512,
+     "tee": {
+      "lat": 47.6509894,
+      "lon": -117.4743525
+     },
+     "green": {
+      "lat": 47.6528347,
+      "lon": -117.4689708
+     },
+     "teeElevationFt": 2031.8,
+     "greenElevationFt": 1986.2,
+     "elevationDeltaFt": -45.6,
+     "playsLikeDeltaYd": -15,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4743525,
+        47.6509894
+       ],
+       [
+        -117.4714974,
+        47.6513725
+       ],
+       [
+        -117.4699143,
+        47.6521607
+       ],
+       [
+        -117.4689708,
+        47.6528347
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 13,
+     "par": 3,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 767446274,
+     "osmLineYards": 155,
+     "tee": {
+      "lat": 47.6534885,
+      "lon": -117.4685901
+     },
+     "green": {
+      "lat": 47.6536945,
+      "lon": -117.4667285
+     },
+     "teeElevationFt": 1968.5,
+     "greenElevationFt": 1962.1,
+     "elevationDeltaFt": -6.4,
+     "playsLikeDeltaYd": -2,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4685901,
+        47.6534885
+       ],
+       [
+        -117.4667285,
+        47.6536945
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 14,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 767446275,
+     "osmLineYards": 423,
+     "tee": {
+      "lat": 47.653328,
+      "lon": -117.4665752
+     },
+     "green": {
+      "lat": 47.6508215,
+      "lon": -117.4699388
+     },
+     "teeElevationFt": 1969.1,
+     "greenElevationFt": 2000.2,
+     "elevationDeltaFt": 31.1,
+     "playsLikeDeltaYd": 10,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4665752,
+        47.653328
+       ],
+       [
+        -117.4689579,
+        47.652164
+       ],
+       [
+        -117.4699388,
+        47.6508215
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 15,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 767446276,
+     "osmLineYards": 294,
+     "tee": {
+      "lat": 47.6509941,
+      "lon": -117.4708091
+     },
+     "green": {
+      "lat": 47.6486743,
+      "lon": -117.4715636
+     },
+     "teeElevationFt": 2017.3,
+     "greenElevationFt": 2089.0,
+     "elevationDeltaFt": 71.7,
+     "playsLikeDeltaYd": 24,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4708091,
+        47.6509941
+       ],
+       [
+        -117.4715542,
+        47.6498016
+       ],
+       [
+        -117.4715636,
+        47.6486743
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 16,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 767446277,
+     "osmLineYards": 410,
+     "tee": {
+      "lat": 47.6485943,
+      "lon": -117.4711946
+     },
+     "green": {
+      "lat": 47.6514182,
+      "lon": -117.4684514
+     },
+     "teeElevationFt": 2094.9,
+     "greenElevationFt": 1993.9,
+     "elevationDeltaFt": -101.0,
+     "playsLikeDeltaYd": -34,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4711946,
+        47.6485943
+       ],
+       [
+        -117.4693576,
+        47.6505378
+       ],
+       [
+        -117.4684514,
+        47.6514182
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 17,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 767446278,
+     "osmLineYards": 254,
+     "tee": {
+      "lat": 47.6515552,
+      "lon": -117.467724
+     },
+     "green": {
+      "lat": 47.6496159,
+      "lon": -117.4669843
+     },
+     "teeElevationFt": 1989.0,
+     "greenElevationFt": 2042.4,
+     "elevationDeltaFt": 53.4,
+     "playsLikeDeltaYd": 18,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.467724,
+        47.6515552
+       ],
+       [
+        -117.4675946,
+        47.6501184
+       ],
+       [
+        -117.4669843,
+        47.6496159
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 18,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 767446279,
+     "osmLineYards": 432,
+     "tee": {
+      "lat": 47.6493043,
+      "lon": -117.4683572
+     },
+     "green": {
+      "lat": 47.6471815,
+      "lon": -117.4725703
+     },
+     "teeElevationFt": 2074.4,
+     "greenElevationFt": 2164.0,
+     "elevationDeltaFt": 89.6,
+     "playsLikeDeltaYd": 30,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4683572,
+        47.6493043
+       ],
+       [
+        -117.4710106,
+        47.6480827
+       ],
+       [
+        -117.4725703,
+        47.6471815
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    }
+   ]
+  },
+  {
+   "slug": "creek-at-qualchan",
+   "name": "The Creek at Qualchan Golf Course",
+   "displayName": "The Creek at Qualchan",
+   "city": {
+    "sourceUrl": "https://my.spokanecity.org/golf/qualchan/",
+    "retrieved": "2026-12-12",
+    "address": "301 E. Meadowlane Road, Spokane, WA 99224",
+    "proShopPhone": "509.448.9317",
+    "par": 72,
+    "yards": 6559,
+    "yardsNote": "Total yards as published by the City (longest tees).",
+    "established": null,
+    "ratings": [
+     {
+      "tee": "blue",
+      "gender": "men",
+      "courseRating": 71.3,
+      "slope": 127
+     },
+     {
+      "tee": "blue",
+      "gender": "women",
+      "courseRating": 78.1,
+      "slope": 138
+     },
+     {
+      "tee": "white",
+      "gender": "men",
+      "courseRating": 69.4,
+      "slope": 124
+     },
+     {
+      "tee": "white",
+      "gender": "women",
+      "courseRating": 75.7,
+      "slope": 133
+     },
+     {
+      "tee": "short-white",
+      "gender": "men",
+      "courseRating": 68.5,
+      "slope": 121
+     },
+     {
+      "tee": "short-white",
+      "gender": "women",
+      "courseRating": 72.2,
+      "slope": 123
+     },
+     {
+      "tee": "red",
+      "gender": "men",
+      "courseRating": 66.7,
+      "slope": 118
+     },
+     {
+      "tee": "red",
+      "gender": "women",
+      "courseRating": 71.2,
+      "slope": 120
+     }
+    ]
+   },
+   "osm": {
+    "courseElementType": "way",
+    "courseElementId": 227232050,
+    "osmName": "Creek at Qualchan Golf Course",
+    "timestampOsmBase": "2026-12-13T01:55:51Z",
+    "holeWaysFound": 18,
+    "duplicateHoleRefs": [],
+    "parTotal": 72,
+    "parsMatchCityTotal": true,
+    "query": "[out:json][timeout:120];(way[\"golf\"~\"^(hole|tee|green)$\"](47.60146,-117.42526,47.61554,-117.40302);node[\"golf\"~\"^(pin|tee|hole)$\"](47.60146,-117.42526,47.61554,-117.40302);way(227232050););out tags geom;"
+   },
+   "coverage": {
+    "holesWithPar": 18,
+    "holesWithGeometry": 18,
+    "holesWithElevation": 18,
+    "holesWithStrokeIndex": 0,
+    "holesWithScorecardYards": 0
+   },
+   "holes": [
+    {
+     "number": 1,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 678007456,
+     "osmLineYards": 336,
+     "tee": {
+      "lat": 47.609006,
+      "lon": -117.4123134
+     },
+     "green": {
+      "lat": 47.606613,
+      "lon": -117.4142897
+     },
+     "teeElevationFt": 1902.2,
+     "greenElevationFt": 1834.2,
+     "elevationDeltaFt": -68.0,
+     "playsLikeDeltaYd": -23,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4123134,
+        47.609006
+       ],
+       [
+        -117.4138901,
+        47.6074502
+       ],
+       [
+        -117.4142897,
+        47.606613
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 2,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 678184570,
+     "osmLineYards": 333,
+     "tee": {
+      "lat": 47.6068005,
+      "lon": -117.4148759
+     },
+     "green": {
+      "lat": 47.6093984,
+      "lon": -117.4160258
+     },
+     "teeElevationFt": 1831.7,
+     "greenElevationFt": 1842.2,
+     "elevationDeltaFt": 10.5,
+     "playsLikeDeltaYd": 4,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4148759,
+        47.6068005
+       ],
+       [
+        -117.4152371,
+        47.6083183
+       ],
+       [
+        -117.4160258,
+        47.6093984
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 3,
+     "par": 5,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 678184583,
+     "osmLineYards": 481,
+     "tee": {
+      "lat": 47.6096138,
+      "lon": -117.4165649
+     },
+     "green": {
+      "lat": 47.6124445,
+      "lon": -117.4204862
+     },
+     "teeElevationFt": 1848.0,
+     "greenElevationFt": 1827.4,
+     "elevationDeltaFt": -20.6,
+     "playsLikeDeltaYd": -7,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4165649,
+        47.6096138
+       ],
+       [
+        -117.417433,
+        47.6107205
+       ],
+       [
+        -117.4190755,
+        47.6118634
+       ],
+       [
+        -117.4204862,
+        47.6124445
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 4,
+     "par": 3,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 678185834,
+     "osmLineYards": 179,
+     "tee": {
+      "lat": 47.6127762,
+      "lon": -117.4208356
+     },
+     "green": {
+      "lat": 47.6133114,
+      "lon": -117.418795
+     },
+     "teeElevationFt": 1819.4,
+     "greenElevationFt": 1819.2,
+     "elevationDeltaFt": -0.2,
+     "playsLikeDeltaYd": 0,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4208356,
+        47.6127762
+       ],
+       [
+        -117.418795,
+        47.6133114
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 5,
+     "par": 5,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 678218734,
+     "osmLineYards": 477,
+     "tee": {
+      "lat": 47.613032,
+      "lon": -117.4180043
+     },
+     "green": {
+      "lat": 47.6104439,
+      "lon": -117.4143921
+     },
+     "teeElevationFt": 1820.4,
+     "greenElevationFt": 1823.1,
+     "elevationDeltaFt": 2.7,
+     "playsLikeDeltaYd": 1,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4180043,
+        47.613032
+       ],
+       [
+        -117.41572,
+        47.612175
+       ],
+       [
+        -117.4145007,
+        47.6115915
+       ],
+       [
+        -117.4143921,
+        47.6104439
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 6,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 678266806,
+     "osmLineYards": 284,
+     "tee": {
+      "lat": 47.6102452,
+      "lon": -117.4147591
+     },
+     "green": {
+      "lat": 47.6120412,
+      "lon": -117.41693
+     },
+     "teeElevationFt": 1824.5,
+     "greenElevationFt": 1832.7,
+     "elevationDeltaFt": 8.2,
+     "playsLikeDeltaYd": 3,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4147591,
+        47.6102452
+       ],
+       [
+        -117.4160355,
+        47.6115431
+       ],
+       [
+        -117.41693,
+        47.6120412
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 7,
+     "par": 3,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 678018901,
+     "osmLineYards": 101,
+     "tee": {
+      "lat": 47.6126801,
+      "lon": -117.4179859
+     },
+     "green": {
+      "lat": 47.612633,
+      "lon": -117.4192205
+     },
+     "teeElevationFt": 1830.2,
+     "greenElevationFt": 1831.1,
+     "elevationDeltaFt": 0.9,
+     "playsLikeDeltaYd": 0,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4179859,
+        47.6126801
+       ],
+       [
+        -117.4192205,
+        47.612633
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 8,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 678266815,
+     "osmLineYards": 307,
+     "tee": {
+      "lat": 47.611351,
+      "lon": -117.4171108
+     },
+     "green": {
+      "lat": 47.6093746,
+      "lon": -117.4148416
+     },
+     "teeElevationFt": 1831.7,
+     "greenElevationFt": 1824.3,
+     "elevationDeltaFt": -7.4,
+     "playsLikeDeltaYd": -2,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4171108,
+        47.611351
+       ],
+       [
+        -117.4159683,
+        47.6106334
+       ],
+       [
+        -117.4148416,
+        47.6093746
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 9,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 683383654,
+     "osmLineYards": 298,
+     "tee": {
+      "lat": 47.6088335,
+      "lon": -117.4145219
+     },
+     "green": {
+      "lat": 47.6102091,
+      "lon": -117.4115637
+     },
+     "teeElevationFt": 1820.4,
+     "greenElevationFt": 1849.6,
+     "elevationDeltaFt": 29.2,
+     "playsLikeDeltaYd": 10,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4145219,
+        47.6088335
+       ],
+       [
+        -117.4128546,
+        47.6098334
+       ],
+       [
+        -117.4115637,
+        47.6102091
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 10,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 678431758,
+     "osmLineYards": 321,
+     "tee": {
+      "lat": 47.609941,
+      "lon": -117.4093079
+     },
+     "green": {
+      "lat": 47.6090038,
+      "lon": -117.4065211
+     },
+     "teeElevationFt": 1888.1,
+     "greenElevationFt": 1892.6,
+     "elevationDeltaFt": 4.5,
+     "playsLikeDeltaYd": 2,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4093079,
+        47.609941
+       ],
+       [
+        -117.4068953,
+        47.6099821
+       ],
+       [
+        -117.4065211,
+        47.6090038
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 11,
+     "par": 3,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 678431762,
+     "osmLineYards": 158,
+     "tee": {
+      "lat": 47.608794,
+      "lon": -117.40718
+     },
+     "green": {
+      "lat": 47.6095205,
+      "lon": -117.4087741
+     },
+     "teeElevationFt": 1879.8,
+     "greenElevationFt": 1865.6,
+     "elevationDeltaFt": -14.2,
+     "playsLikeDeltaYd": -5,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.40718,
+        47.608794
+       ],
+       [
+        -117.4087741,
+        47.6095205
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 12,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 678446654,
+     "osmLineYards": 376,
+     "tee": {
+      "lat": 47.6088866,
+      "lon": -117.4090895
+     },
+     "green": {
+      "lat": 47.6061224,
+      "lon": -117.4070617
+     },
+     "teeElevationFt": 1866.6,
+     "greenElevationFt": 1889.9,
+     "elevationDeltaFt": 23.3,
+     "playsLikeDeltaYd": 8,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4090895,
+        47.6088866
+       ],
+       [
+        -117.4077271,
+        47.6073346
+       ],
+       [
+        -117.4070617,
+        47.6061224
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 13,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 678450452,
+     "osmLineYards": 258,
+     "tee": {
+      "lat": 47.6059777,
+      "lon": -117.4064721
+     },
+     "green": {
+      "lat": 47.6042107,
+      "lon": -117.4064107
+     },
+     "teeElevationFt": 1914.6,
+     "greenElevationFt": 1855.1,
+     "elevationDeltaFt": -59.5,
+     "playsLikeDeltaYd": -20,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4064721,
+        47.6059777
+       ],
+       [
+        -117.4071687,
+        47.604542
+       ],
+       [
+        -117.4064107,
+        47.6042107
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 14,
+     "par": 3,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 678450474,
+     "osmLineYards": 118,
+     "tee": {
+      "lat": 47.6036649,
+      "lon": -117.405771
+     },
+     "green": {
+      "lat": 47.6040584,
+      "lon": -117.4070874
+     },
+     "teeElevationFt": 1852.1,
+     "greenElevationFt": 1840.9,
+     "elevationDeltaFt": -11.2,
+     "playsLikeDeltaYd": -4,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.405771,
+        47.6036649
+       ],
+       [
+        -117.4070874,
+        47.6040584
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 15,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 678516900,
+     "osmLineYards": 279,
+     "tee": {
+      "lat": 47.6046893,
+      "lon": -117.4080851
+     },
+     "green": {
+      "lat": 47.6069139,
+      "lon": -117.4089105
+     },
+     "teeElevationFt": 1840.1,
+     "greenElevationFt": 1840.4,
+     "elevationDeltaFt": 0.3,
+     "playsLikeDeltaYd": 0,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4080851,
+        47.6046893
+       ],
+       [
+        -117.4085238,
+        47.6057246
+       ],
+       [
+        -117.4089105,
+        47.6069139
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 16,
+     "par": 5,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 678518316,
+     "osmLineYards": 400,
+     "tee": {
+      "lat": 47.6073437,
+      "lon": -117.4093163
+     },
+     "green": {
+      "lat": 47.6045271,
+      "lon": -117.4088615
+     },
+     "teeElevationFt": 1832.7,
+     "greenElevationFt": 1837.3,
+     "elevationDeltaFt": 4.6,
+     "playsLikeDeltaYd": 2,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4093163,
+        47.6073437
+       ],
+       [
+        -117.4101447,
+        47.6057391
+       ],
+       [
+        -117.4096038,
+        47.604777
+       ],
+       [
+        -117.4088615,
+        47.6045271
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 17,
+     "par": 4,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 678518798,
+     "osmLineYards": 318,
+     "tee": {
+      "lat": 47.603892,
+      "lon": -117.4092668
+     },
+     "green": {
+      "lat": 47.6052736,
+      "lon": -117.4123428
+     },
+     "teeElevationFt": 1826.9,
+     "greenElevationFt": 1826.1,
+     "elevationDeltaFt": -0.8,
+     "playsLikeDeltaYd": 0,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4092668,
+        47.603892
+       ],
+       [
+        -117.4117532,
+        47.6045798
+       ],
+       [
+        -117.4123428,
+        47.6052736
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    },
+    {
+     "number": 18,
+     "par": 5,
+     "parSource": "openstreetmap-cross-checked-city-total",
+     "strokeIndex": null,
+     "strokeIndexSource": null,
+     "scorecardYards": {},
+     "scorecardYardsSource": null,
+     "osmWayId": 678526571,
+     "osmLineYards": 446,
+     "tee": {
+      "lat": 47.6062059,
+      "lon": -117.4139435
+     },
+     "green": {
+      "lat": 47.6088898,
+      "lon": -117.4103174
+     },
+     "teeElevationFt": 1836.9,
+     "greenElevationFt": 1855.1,
+     "elevationDeltaFt": 18.2,
+     "playsLikeDeltaYd": 6,
+     "elevationSource": {
+      "service": "usgs-3dep-epqs",
+      "teeRasterId": 118273,
+      "greenRasterId": 118273,
+      "teeResolutionM": 1,
+      "greenResolutionM": 1
+     },
+     "osmGeometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        -117.4139435,
+        47.6062059
+       ],
+       [
+        -117.4121916,
+        47.6078784
+       ],
+       [
+        -117.4108093,
+        47.6086595
+       ],
+       [
+        -117.4103174,
+        47.6088898
+       ]
+      ]
+     },
+     "needsCityConfirmation": [
+      "scorecardYards",
+      "strokeIndex"
+     ]
+    }
+   ]
+  }
+ ]
+}

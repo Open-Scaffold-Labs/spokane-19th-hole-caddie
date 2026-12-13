@@ -23,18 +23,18 @@ final class LeaderboardTests: XCTestCase {
     func testGrossSortingToParThruAndStableNameTies() throws {
         let entries = Leaderboard.entries(for: try round(), mode: .gross)
         XCTAssertEqual(entries.map(\.name), ["Anna", "Dee", "Cy", "Ben"])
-        XCTAssertEqual(entries.map(\.toPar), [0, 0, 1, 3])
+        XCTAssertEqual(entries.map(\.toPar), [-1, -1, 1, 2])
         XCTAssertEqual(entries.map(\.thru), [3, 3, 4, 3])
         XCTAssertEqual(entries.map(\.rank), [1, 1, 3, 4])
         XCTAssertEqual(entries.map(\.isTied), [true, true, false, false])
-        XCTAssertEqual(entries.map(\.toParString), ["E", "E", "+1", "+3"])
+        XCTAssertEqual(entries.map(\.toParString), ["-1", "-1", "+1", "+2"])
     }
 
     func testNetAppliesHandicapStrokes() throws {
         let entries = Leaderboard.entries(for: try round(), mode: .net)
-        // Ben's 18 handicap takes a stroke on every hole: +3 gross becomes even net.
+        // Downriver pars 5, 3, 4, 4. Ben's 18 handicap takes a stroke on every hole: +2 gross becomes -1 net.
         XCTAssertEqual(entries.map(\.name), ["Anna", "Ben", "Dee", "Cy"])
-        XCTAssertEqual(entries.map(\.toPar), [0, 0, 0, 1])
+        XCTAssertEqual(entries.map(\.toPar), [-1, -1, -1, 1])
     }
 
     func testMoreHolesPlayedRanksAheadAtSameToPar() throws {

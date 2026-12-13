@@ -12,14 +12,21 @@ struct CaddieHoleCardView: View {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 6) {
                     YardageHeader(title: "The Caddie", subtitle: course.displayName)
-                    HoleIllustrationView(par: hole.par)
+                    if let par = hole.par {
+                        HoleIllustrationView(par: par)
+                    }
                 }
 
                 holeSelector(selected: hole.number)
                 holeDetails(hole)
                 caddieNotes(hole)
 
-                Text(SpokaneCourse.sampleDataLabel)
+                if hole.needsCityConfirmation {
+                    Text(SpokaneCourse.pendingCityScorecardNote)
+                        .font(YardageBook.caption)
+                        .foregroundStyle(YardageBook.quietInk)
+                }
+                Text(SpokaneCourse.dataAttribution)
                     .font(YardageBook.caption)
                     .foregroundStyle(YardageBook.quietInk)
             }
@@ -71,12 +78,18 @@ struct CaddieHoleCardView: View {
                 .font(YardageBook.heading(.title3))
                 .foregroundStyle(YardageBook.ink)
             HStack(spacing: 24) {
-                fact("Par", "\(hole.par)")
-                fact("Stroke index", "\(hole.strokeIndex)")
+                fact("Par", hole.par.map(String.init) ?? "—")
+                fact("Stroke index", hole.strokeIndex.map(String.init) ?? "—")
             }
             HStack(spacing: 24) {
                 ForEach(Tee.allCases, id: \.self) { tee in
-                    fact("\(tee.displayName) tee", "\(hole.yards[tee] ?? 0) yd")
+                    fact("\(tee.displayName) tee", hole.yards[tee].map { "\($0) yd" } ?? "—")
+                }
+            }
+            if let delta = hole.elevationDeltaFeet, let adjust = PlaysLikeCalculator().adjustment(for: hole) {
+                HStack(spacing: 24) {
+                    fact("Elevation", String(format: "%+.0f ft", delta))
+                    fact("Plays like", adjust == 0 ? "Even" : "\(adjust > 0 ? "+" : "")\(adjust) yd")
                 }
             }
         }

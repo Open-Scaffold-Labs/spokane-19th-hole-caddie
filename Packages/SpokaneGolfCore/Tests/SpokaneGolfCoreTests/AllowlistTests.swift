@@ -40,31 +40,19 @@ final class AllowlistTests: XCTestCase {
         XCTAssertThrowsError(try JSONDecoder().decode(SpokaneCourse.self, from: Data("\"pebble\"".utf8)))
     }
 
-    func testEachCourseHas18SampleHolesWithUniqueStrokeIndexes() {
+    func testEachCourseHas18HolesAndNoSampleData() {
         for course in SpokaneCourse.allCases {
             let holes = course.holes
             XCTAssertEqual(holes.map(\.number), Array(1...18), course.displayName)
-            XCTAssertEqual(Set(holes.map(\.strokeIndex)), Set(1...18), course.displayName)
-            XCTAssertTrue(course.isSampleData)
-            XCTAssertTrue(holes.allSatisfy(\.isSampleData))
-            XCTAssertTrue(holes.allSatisfy { (3...5).contains($0.par) })
-            XCTAssertTrue(holes.allSatisfy { $0.yards.count >= 2 && $0.yards.values.allSatisfy { $0 > 0 } })
-            XCTAssertEqual(course.par, holes.reduce(0) { $0 + $1.par })
-            XCTAssertEqual(course.par, 72, course.displayName)
-        }
-        XCTAssertEqual(SpokaneCourse.sampleDataLabel, "Sample v1 scorecard data — not official")
-    }
-
-    func testFrontAndBackParSums() {
-        for course in SpokaneCourse.allCases {
-            let holes = course.holes
-            XCTAssertEqual(holes[0..<9].reduce(0) { $0 + $1.par }, 36)
-            XCTAssertEqual(holes[9...].reduce(0) { $0 + $1.par }, 36)
+            XCTAssertFalse(course.isSampleData)
+            XCTAssertFalse(holes.contains(where: \.isSampleData))
+            XCTAssertTrue(holes.compactMap(\.par).allSatisfy { (3...5).contains($0) }, course.displayName)
         }
     }
 
     func testHoleLookup() {
-        XCTAssertEqual(SpokaneCourse.downriver.hole(4)?.par, 5)
+        XCTAssertEqual(SpokaneCourse.downriver.hole(1)?.par, 5)
+        XCTAssertEqual(SpokaneCourse.downriver.hole(2)?.par, 3)
         XCTAssertNil(SpokaneCourse.downriver.hole(0))
         XCTAssertNil(SpokaneCourse.downriver.hole(19))
     }

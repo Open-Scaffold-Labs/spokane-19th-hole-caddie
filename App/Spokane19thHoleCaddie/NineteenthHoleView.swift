@@ -33,12 +33,14 @@ struct NineteenthHoleView: View {
 
     private func scoreEntry(_ round: Round) -> some View {
         let hole = model.selectedHole
-        let par = round.course.hole(hole)?.par ?? 4
+        let publishedPar = round.course.hole(hole)?.par
+        // Only the first tap's starting count; the header shows "Par —" when no source publishes the par.
+        let par = publishedPar ?? 4
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 iconButton("chevron.left", label: "Previous hole") { model.selectHole(hole - 1) }
                 Spacer(minLength: 0)
-                Text("Hole \(hole) · Par \(par)")
+                Text("Hole \(hole) · Par \(publishedPar.map(String.init) ?? "—")")
                     .font(YardageBook.heading())
                     .foregroundStyle(YardageBook.ink)
                 Spacer(minLength: 0)
@@ -78,7 +80,7 @@ struct NineteenthHoleView: View {
         }
     }
 
-    /// The first tap on an unscored hole records par; later taps move one stroke.
+    /// The first tap on an unscored hole records par (4 when no par is published); later taps move one stroke.
     private func adjust(player: Player, hole: Int, par: Int, current: Int?, delta: Int) {
         let next = current.map { $0 + delta } ?? par
         let clamped = min(max(next, ScoreRules.strokeRange.lowerBound), ScoreRules.strokeRange.upperBound)
