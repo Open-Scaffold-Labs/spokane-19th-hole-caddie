@@ -72,8 +72,8 @@ interface VoiceHost {
  */
 data class ScoreResult(val applied: Boolean, val previous: Int?, val reason: String? = null)
 
-/** One parsed phrase waiting in the confirmation chip. */
-data class VoiceDraft(val id: Int, val transcript: String, val outcome: ParseOutcome) {
+/** One parsed phrase waiting in the confirmation chip, stamped with the round it was said in. */
+data class VoiceDraft(val id: Int, val transcript: String, val outcome: ParseOutcome, val issuedIn: Long) {
     val command: ParsedVoiceCommand get() = outcome.command
     val autoCommits: Boolean get() = outcome.canAutoCommit
 
@@ -141,8 +141,7 @@ class VoiceCaddieController(
      * comes, it is dropped with the plain round-changed reply, before it looks at the journal. [work] gets the stamp so it
      * can check again after anything asynchronous.
      */
-    private fun enqueueJournalCommand(work: (issuedIn: Long, finish: () -> Unit) -> Unit) {
-        val issuedIn = host.roundGeneration
+    private fun enqueueJournalCommand(issuedIn: Long = host.roundGeneration, work: (issuedIn: Long, finish: () -> Unit) -> Unit) {
         enqueueScoreWork { finish ->
             if (host.roundGeneration != issuedIn) {
                 roundChanged()
@@ -266,7 +265,7 @@ class VoiceCaddieController(
     }
 
     private fun stage(outcome: ParseOutcome, transcript: String) {
-        val staged = VoiceDraft(nextDraftId++, transcript, outcome)
+        val staged = VoiceDraft(nextDraftId++, transcript, outcome, host.roundGeneration)
         draft = staged
         val question = outcome.needsQuestion
         if (question != null) {
@@ -296,6 +295,13 @@ class VoiceCaddieController(
     fun commitDraft() {
         val staged = draft ?: return
         if (staged.outcome.needsQuestion != null) return
+        if (staged.issuedIn != host.roundGeneration) {
+            // The round changed while the draft waited: it belongs to the old round and must not land in the new one.
+            draft = null
+            clearPending()
+            roundChanged()
+            return
+        }
         when (val command = staged.command) {
             is ParsedVoiceCommand.HoleResult -> {
                 val strokes = command.draft.strokes
@@ -322,7 +328,7 @@ class VoiceCaddieController(
         }
     }
 
-    private fun recordJournalLine(command: ParsedVoiceCommand, hole: Int, staged: VoiceDraft) = enqueueJournalCommand { _, finish ->
+    private fun recordJournalLine(command: ParsedVoiceCommand, hole: Int, staged: VoiceDraft) = enqueueJournalCommand(staged.issuedIn) { _, finish ->
         val journal = host.journal
         val change = when (command) {
             is ParsedVoiceCommand.Shot -> journal.appendShot(command.draft, now())
@@ -342,7 +348,7 @@ class VoiceCaddieController(
 
     /** The journal line and the reply come only after the app has committed the score, with the value it replaced. */
     private fun recordScore(hole: Int, strokes: Int, staged: VoiceDraft) {
-        enqueueJournalCommand { issuedIn, finish ->
+        enqueueJournalCommand(staged.issuedIn) { issuedIn, finish ->
         host.setScore(hole, strokes, issuedIn) { result ->
             if (result.applied && host.roundGeneration != issuedIn) {
                 // The write landed, then the round changed before this callback ran: the new round's journal stays untouched.
