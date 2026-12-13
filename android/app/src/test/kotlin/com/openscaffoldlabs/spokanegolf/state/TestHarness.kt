@@ -54,6 +54,7 @@ class Harness(val server: FakeServer = FakeServer { 404 to "{}" }, settings: Set
     val roundStore = MemoryValueStore(RoundState())
     val localStore = MemoryValueStore<LocalOuting?>(null)
     val sharedStore = HookedValueStore(MemoryValueStore<SharedOutingState?>(null))
+    val journalStore = MemoryValueStore(com.openscaffoldlabs.spokanegolf.core.journal.ShotJournal())
     var now = 1_000_000L
 
     fun controller() = AppController(
@@ -61,7 +62,7 @@ class Harness(val server: FakeServer = FakeServer { 404 to "{}" }, settings: Set
             settings = settingsStore, profile = profileStore, account = accountStore, round = roundStore,
             local = localStore, shared = sharedStore, tokens = tokens, outbox = outbox,
             clientFor = { base, t -> SpokaneApiClient(base, t, server) },
-            clock = { now },
+            clock = { now }, journal = journalStore,
         ),
     )
 }

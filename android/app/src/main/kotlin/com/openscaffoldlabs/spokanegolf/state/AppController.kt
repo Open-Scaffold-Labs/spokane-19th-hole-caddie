@@ -21,10 +21,16 @@ import com.openscaffoldlabs.spokanegolf.core.api.RegisterRequest
 import com.openscaffoldlabs.spokanegolf.core.api.SpokaneApiClient
 import com.openscaffoldlabs.spokanegolf.core.api.SyncCoordinator
 import com.openscaffoldlabs.spokanegolf.core.api.TokenStore
+import com.openscaffoldlabs.spokanegolf.core.journal.ShotJournal
+import com.openscaffoldlabs.spokanegolf.core.voice.OnboardingIntake
+import com.openscaffoldlabs.spokanegolf.voice.JournalCommit
+import com.openscaffoldlabs.spokanegolf.voice.ScoreResult
+import com.openscaffoldlabs.spokanegolf.voice.VoiceCaddieController
 import com.openscaffoldlabs.spokanegolf.data.Account
 import com.openscaffoldlabs.spokanegolf.data.LocalOuting
 import com.openscaffoldlabs.spokanegolf.data.LocalPlayer
 import com.openscaffoldlabs.spokanegolf.data.LocalProfile
+import com.openscaffoldlabs.spokanegolf.data.MemoryValueStore
 import com.openscaffoldlabs.spokanegolf.data.RoundState
 import com.openscaffoldlabs.spokanegolf.data.Settings
 import com.openscaffoldlabs.spokanegolf.data.SharedOutingState
@@ -43,6 +49,8 @@ data class AppState(
     val round: RoundState = RoundState(),
     val localOuting: LocalOuting? = null,
     val shared: SharedOutingState? = null,
+    /** Shots, notes and voice-logged scores for the round on the Play tab. Cleared when a new round starts. */
+    val journal: ShotJournal = ShotJournal(),
     /** A plain sentence about the last thing that went wrong or right, shown once. */
     val notice: String? = null,
     /** Scores waiting to send to the server this phone is set to use. */
@@ -88,6 +96,7 @@ class AppDependencies(
     val outbox: OutboxStore,
     val clientFor: (baseUrl: String, tokens: TokenStore) -> SpokaneApiClient,
     val clock: () -> Long = System::currentTimeMillis,
+    val journal: ValueStore<ShotJournal> = MemoryValueStore(ShotJournal()),
 )
 
 /**
@@ -117,6 +126,7 @@ class AppController(private val deps: AppDependencies) {
             round = deps.round.load().sanitized(),
             localOuting = deps.local.load(),
             shared = deps.shared.load(),
+            journal = deps.journal.load(),
         )
         rebuildClient()
         sync?.storageProblem?.let { notice(it) }
@@ -203,6 +213,10 @@ class AppController(private val deps: AppDependencies) {
 
     fun setCompetitionMode(on: Boolean) = update(settings = _state.value.settings.copy(competitionMode = on))
 
+    fun setHeySpokane(on: Boolean) = update(settings = _state.value.settings.copy(heySpokaneEnabled = on))
+
+    fun setSpeakOnPhoneSpeaker(on: Boolean) = update(settings = _state.value.settings.copy(speakOnPhoneSpeaker = on))
+
     fun setHomeCourse(slug: String?) {
         if (slug != null && !SpokaneCourseAllowlist.isAllowed(slug)) return
         update(settings = _state.value.settings.copy(homeCourse = slug))
@@ -225,11 +239,17 @@ class AppController(private val deps: AppDependencies) {
 
     // ---- Round (Play tab) ------------------------------------------------------------------------------------------
 
+    /** Bumped whenever the round is replaced (new round or another course), so a late voice write can tell it is stale. */
+    @Volatile var roundGeneration: Long = 0L
+        private set
+
     fun selectCourse(slug: String) {
         val course = SpokaneCourses.bySlug(slug) ?: return notice(SpokaneCourseAllowlist.NOT_ALLOWED_MESSAGE)
         val round = _state.value.round
         if (round.courseSlug == slug) return
+        roundGeneration += 1
         update(round = RoundState(courseSlug = slug, tee = course.teeNames.first()))
+        clearJournal()
     }
 
     fun selectTee(tee: String) {
@@ -241,7 +261,80 @@ class AppController(private val deps: AppDependencies) {
         if (hole in Scoring.HOLES) update(round = _state.value.round.copy(hole = hole))
     }
 
-    fun newRound() = update(round = _state.value.round.copy(hole = 1, scores = emptyMap()))
+    fun newRound() {
+        roundGeneration += 1
+        update(round = _state.value.round.copy(hole = 1, scores = emptyMap()))
+        clearJournal()
+    }
+
+    // ---- Shot journal (Voice Caddie) -------------------------------------------------------------------------------
+
+    /**
+     * Puts the new journal in the state at once, so the next voice command sees it, without touching the disk. The caller
+     * then runs [persistJournal] on the local lane.
+     */
+    fun stageJournal(journal: ShotJournal) = _state.update { it.copy(journal = journal) }
+
+    /**
+     * Applies [edit] to the journal and saves it, but only while the round is still [issuedIn]. Meant to run on the local
+     * lane, the same one that replaces the round, so the check, the edit and the save cannot be split by a round change.
+     */
+    fun commitJournalIn(issuedIn: Long, edit: (ShotJournal) -> ShotJournal?): JournalCommit {
+        if (roundGeneration != issuedIn) return JournalCommit.STALE
+        val next = edit(_state.value.journal) ?: return JournalCommit.NOTHING
+        stageJournal(next)
+        persistJournal()
+        return JournalCommit.SAVED
+    }
+
+    fun persistJournal() {
+        try {
+            deps.journal.save(_state.value.journal)
+        } catch (e: Exception) {
+            notice("Your shot log could not be saved on this phone.")
+        }
+    }
+
+    private fun clearJournal() {
+        stageJournal(ShotJournal())
+        persistJournal()
+    }
+
+    fun markVoiceIntroSeen() {
+        if (!_state.value.settings.voiceIntroSeen) update(settings = _state.value.settings.copy(voiceIntroSeen = true))
+    }
+
+    /**
+     * Applies what a spoken setup sentence told us. Only the parts that were heard change: handicap range, home course,
+     * typical miss, and the bag when a driver distance (or a new range) was heard. The bag keeps every club distance the
+     * golfer set themselves; only the driver (when heard) and estimated carries change. Returns a plain sentence saying
+     * what happened to the bag, or null when the bag was not touched.
+     */
+    fun applyVoiceIntake(intake: OnboardingIntake): String? {
+        val before = _state.value.profile
+        var profile = before
+        intake.handicapRange?.let { profile = profile.copy(handicapRange = it) }
+        intake.typicalMiss?.let { profile = profile.copy(typicalMiss = it) }
+        // A driver distance with no range yet builds the bag on the range the My Bag screen starts from.
+        val range = profile.handicapRange ?: DEFAULT_ASSUMED_RANGE.takeIf { intake.driverYards != null }
+        val assumedRange = profile.handicapRange == null && range != null
+        // A new range alone refreshes the estimates only around a driver distance the golfer typed or said before.
+        val enteredDriver = before.bag.firstOrNull { it.club == Club.DRIVER }?.takeIf { !it.isEstimate }?.carryYards
+        val driver = intake.driverYards ?: enteredDriver.takeIf { intake.handicapRange != null }
+        var bagNote: String? = null
+        if (range != null && driver != null) {
+            val merged = DefaultBag.merge(before.bag, range, driver.coerceIn(DefaultBag.DRIVER_RANGE), driverHeard = intake.driverYards != null)
+            profile = profile.copy(bag = merged.bag)
+            val own = merged.keptOwn
+            val kept = when (own) { 0 -> ""; 1 -> " Your own distance for 1 club was kept."; else -> " Your own distances for $own clubs were kept." }
+            bagNote = (if (intake.driverYards != null) "Driver set to ${driver.coerceIn(DefaultBag.DRIVER_RANGE)} yards, other estimates updated" +
+                (if (assumedRange) " for the ${range!!.displayName} range until you set your handicap." else ".") else "Estimated distances updated for your new range.") + kept
+        }
+        if (profile != before) update(profile = profile)
+        intake.course?.let { setHomeCourse(it.slug) }
+        if (profile != before) pushProfileQuietly()
+        return bagNote
+    }
 
     /**
      * Saves the golfer's own score on this phone, in the phone-only card too, and queues it when in a shared outing
@@ -251,14 +344,36 @@ class AppController(private val deps: AppDependencies) {
      * refused, so the card never shows a hole as cleared while the group has it.
      */
     fun setOwnScore(hole: Int, strokes: Int?) {
-        if (hole !in Scoring.HOLES || (strokes != null && strokes !in Scoring.STROKES)) return
+        changeOwnScore(hole, strokes)
+    }
+
+    /**
+     * A voice score write: applies only when the round is still the one the command was issued in. Otherwise nothing is
+     * written and the reply says so, so a late write never lands in a new round or on another course.
+     */
+    fun changeOwnScoreIn(issuedInGeneration: Long, hole: Int, strokes: Int?): ScoreResult {
+        if (issuedInGeneration != roundGeneration) return ScoreResult(false, null, VoiceCaddieController.ROUND_CHANGED)
+        return changeOwnScore(hole, strokes)
+    }
+
+    /** Same as [setOwnScore], and says whether the change applied and which committed score it replaced. */
+    fun changeOwnScore(hole: Int, strokes: Int?): ScoreResult {
+        if (hole !in Scoring.HOLES || (strokes != null && strokes !in Scoring.STROKES)) return ScoreResult(false, null, "That score looks off.")
         val before = _state.value
-        if (strokes == null && !before.sharedCourseMismatch && before.sharedScoreSent(hole)) return notice(SHARED_SCORE_STAYS_MESSAGE)
+        val previous = before.round.scores[hole]
+        if (strokes == null && !before.sharedCourseMismatch && before.sharedScoreSent(hole)) {
+            notice(SHARED_SCORE_STAYS_MESSAGE)
+            return ScoreResult(false, previous, SHARED_SCORE_STAYS_MESSAGE)
+        }
         // Cancel the waiting write first, so the card is only cleared once the score can no longer reach the server.
         if (strokes == null && before.shared != null && before.signedIn && !before.sharedCourseMismatch) {
             when (cancelQueuedScore(before.shared.code, hole)) {
-                SyncCoordinator.CancelResult.ALREADY_SENT -> return notice(SHARED_SCORE_STAYS_MESSAGE)
-                null -> return // the waiting write could not be cancelled, so the card is left as it is; the notice says why
+                SyncCoordinator.CancelResult.ALREADY_SENT -> {
+                    notice(SHARED_SCORE_STAYS_MESSAGE)
+                    return ScoreResult(false, previous, SHARED_SCORE_STAYS_MESSAGE)
+                }
+                // The waiting write could not be cancelled, so the card is left as it is; the notice says why.
+                null -> return ScoreResult(false, previous, _state.value.notice ?: CLEAR_NOT_POSSIBLE_NOW)
                 else -> Unit
             }
         }
@@ -275,6 +390,7 @@ class AppController(private val deps: AppDependencies) {
             val mine = local.scores[LocalOuting.YOU].orEmpty()
             saveLocal(local.copy(scores = local.scores + (LocalOuting.YOU to (if (strokes == null) mine - hole else mine + (hole to strokes)))))
         }
+        return ScoreResult(true, previous)
     }
 
     private fun courseMismatchMessage(shared: SharedOutingState): String {
@@ -557,6 +673,9 @@ class AppController(private val deps: AppDependencies) {
     fun gameKindsInOrder(): List<GameKind> = GameKind.entries
 
     companion object {
+        /** The range assumed for a spoken driver distance when no handicap range is known; the same one My Bag starts from. */
+        private val DEFAULT_ASSUMED_RANGE = HandicapRange.ELEVEN_TO_FIFTEEN
+        const val CLEAR_NOT_POSSIBLE_NOW = "That score could not be cleared right now, so it is left as it is. Try again in a moment."
         const val SAVE_FAILED_MESSAGE =
             "That change could not be saved on this phone. It shows on screen now, but it may be gone after you close the app. Try again in a moment."
         const val SHARED_SCORE_STAYS_MESSAGE =

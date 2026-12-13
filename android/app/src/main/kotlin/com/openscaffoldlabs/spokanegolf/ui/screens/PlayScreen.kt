@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
@@ -26,12 +27,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.openscaffoldlabs.spokanegolf.core.ClubRecommender
+import com.openscaffoldlabs.spokanegolf.core.CompetitionGate
 import com.openscaffoldlabs.spokanegolf.core.CompetitionMode
 import com.openscaffoldlabs.spokanegolf.core.GreenDistanceCalculator
 import com.openscaffoldlabs.spokanegolf.core.GreenDistances
 import com.openscaffoldlabs.spokanegolf.core.Scoring
 import com.openscaffoldlabs.spokanegolf.core.SpokaneCourse
 import com.openscaffoldlabs.spokanegolf.core.SpokaneCourses
+import com.openscaffoldlabs.spokanegolf.core.journal.ShotJournal
+import com.openscaffoldlabs.spokanegolf.core.voice.DistanceReading
+import com.openscaffoldlabs.spokanegolf.core.voice.OnboardingIntake
+import com.openscaffoldlabs.spokanegolf.core.voice.StandingsLines
+import kotlinx.coroutines.launch
+import com.openscaffoldlabs.spokanegolf.voice.JournalCommit
+import com.openscaffoldlabs.spokanegolf.voice.ScoreResult
+import com.openscaffoldlabs.spokanegolf.voice.VoiceHost
 import com.openscaffoldlabs.spokanegolf.location.Fix
 import com.openscaffoldlabs.spokanegolf.location.LocationPolicy
 import com.openscaffoldlabs.spokanegolf.location.LocationProvider
@@ -52,8 +62,79 @@ import com.openscaffoldlabs.spokanegolf.ui.components.YbOutlineButton
 import com.openscaffoldlabs.spokanegolf.ui.components.ConfirmDialog
 import com.openscaffoldlabs.spokanegolf.ui.theme.YardageColors
 
+/**
+ * The Play tab, as on the iPhone: the hole card (distances, score, Voice Caddie) or Swing Coach, chosen with the switch at
+ * the top. Swing Coach is locked while Competition Mode is on; the lock comes from core, not from this screen.
+ */
 @Composable
 fun PlayScreen(viewModel: AppViewModel, state: AppState) {
+    var swingChosen by rememberSaveable { mutableStateOf(false) }
+    val competition = state.settings.competitionMode
+    val locked = CompetitionGate.swingCoachLocked(competition)
+    // Turning Competition Mode on drops Swing Coach and any clip held in memory, as on the iPhone.
+    LaunchedEffect(locked) {
+        if (locked) {
+            swingChosen = false
+            viewModel.swingCoach.showSample()
+        }
+    }
+    val switcher: @Composable ColumnScope.() -> Unit = { CaddieModeSwitcher(swingChosen) { swingChosen = it } }
+    when {
+        swingChosen && locked -> SwingCoachLocked(
+            onBack = { swingChosen = false },
+            switcher = switcher,
+            badge = { CompetitionBadge(viewModel, state) },
+        )
+        swingChosen -> SwingCoachScreen(viewModel, switcher)
+        else -> HoleCardScreen(viewModel, state, switcher)
+    }
+}
+
+@Composable
+private fun CaddieModeSwitcher(swing: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        YbChip("Hole card", !swing, { onChange(false) }, Modifier.weight(1f))
+        YbChip("Swing Coach", swing, { onChange(true) }, Modifier.weight(1f))
+    }
+}
+
+/** Plays the part of the iPhone Voice Caddie's view of the round: flat state read from the app, writes sent to the app. */
+private class PlayVoiceHost : VoiceHost {
+    lateinit var viewModel: AppViewModel
+    lateinit var state: AppState
+    lateinit var course: SpokaneCourse
+    var distances: GreenDistances? = null
+    var weakGps: Boolean = false
+
+    override val competitionMode get() = state.settings.competitionMode
+    override val currentHole get() = state.round.hole
+    override val currentPar get() = course.hole(state.round.hole)?.par
+    override val bagClubs get() = state.profile.bag.map { it.club }
+    override fun distanceReading() = DistanceReading(distances, isWeakGps = weakGps)
+    override fun suggestedClub() = distances?.let { ClubRecommender.recommend(state.profile.bag, it.center, competitionMode) }
+    override fun standingsLines() = StandingsLines.lines(state.display?.leaderboard.orEmpty())
+    override fun scoreFor(hole: Int) = state.round.scores[hole]
+    override val roundGeneration get() = viewModel.controller.roundGeneration
+    override fun setScore(hole: Int, strokes: Int?, roundGeneration: Long, done: (ScoreResult) -> Unit) {
+        viewModel.scope.launch {
+            done(viewModel.ask { changeOwnScoreIn(roundGeneration, hole, strokes) })
+            viewModel.net { flushPending() }
+        }
+    }
+    override fun selectHole(hole: Int) = viewModel.local { selectHole(hole) }
+    override val journal get() = viewModel.state.value.journal
+    override fun commitJournal(issuedIn: Long, edit: (ShotJournal) -> ShotJournal?, done: (JournalCommit) -> Unit) {
+        viewModel.scope.launch { done(viewModel.ask { commitJournalIn(issuedIn, edit) }) }
+    }
+    override fun applyIntake(intake: OnboardingIntake, done: (String?) -> Unit) {
+        viewModel.scope.launch { done(viewModel.ask { applyVoiceIntake(intake) }) }
+    }
+    override fun needsConfirmToTurnCompetitionOff() = CompetitionMode.needsConfirmToTurnOff(competitionMode, state.roundInProgress)
+    override fun applyCompetitionMode(on: Boolean) = viewModel.local { setCompetitionMode(on) }
+}
+
+@Composable
+private fun HoleCardScreen(viewModel: AppViewModel, state: AppState, switcher: @Composable ColumnScope.() -> Unit) {
     val course = SpokaneCourses.bySlug(state.round.courseSlug) ?: SpokaneCourses.all.first()
     val hole = state.round.hole
     val info = course.hole(hole)
@@ -86,6 +167,8 @@ fun PlayScreen(viewModel: AppViewModel, state: AppState) {
     TwoPane(
         left = {
             ScreenTitle("Play", "${course.displayName}, hole $hole of 18")
+            switcher()
+            CompetitionBadge(viewModel, state)
             YbCard {
                 Label("Course")
                 CourseChips(course.slug) { viewModel.local { selectCourse(it) } }
@@ -121,7 +204,7 @@ fun PlayScreen(viewModel: AppViewModel, state: AppState) {
             }
             YbCard {
                 CompetitionToggle(viewModel, state)
-                if (CompetitionMode.clubAdviceAllowed(state.settings.competitionMode)) {
+                if (CompetitionGate.allows(CompetitionGate.Feature.CLUB_ADVICE, state.settings.competitionMode)) {
                     Rule()
                     val club = distances?.let { ClubRecommender.recommend(state.profile.bag, it.center, false) }
                     Label("Club suggestion from My Bag")
@@ -133,9 +216,17 @@ fun PlayScreen(viewModel: AppViewModel, state: AppState) {
                         Quiet("Add carry distances in My Bag to get a suggestion.")
                     }
                 } else {
-                    Quiet("Competition Mode is on, so the app shows distances only.")
+                    Quiet(CompetitionGate.ADVICE_HIDDEN_NOTE)
                 }
             }
+            val host = remember { PlayVoiceHost() }
+            host.viewModel = viewModel
+            host.state = state
+            host.course = course
+            host.distances = distances
+            host.weakGps = reading is LocationPolicy.Reading.Weak
+            VoiceCaddieBar(viewModel, state, host, roundActive = state.roundInProgress)
+            LoggedShotsCard(state.journal, hole)
             YbCard {
                 Heading("Your score, hole $hole")
                 val score = state.round.scores[hole]
@@ -176,6 +267,20 @@ fun PlayScreen(viewModel: AppViewModel, state: AppState) {
             onConfirm = { askNewRound = false; viewModel.local { newRound() } },
             onDismiss = { askNewRound = false },
         )
+    }
+}
+
+/** Shots and notes logged by voice for this hole, in the order they were said. Hidden until there is one. */
+@Composable
+private fun LoggedShotsCard(journal: ShotJournal, hole: Int) {
+    val shots = journal.activeShots(hole)
+    val notes = journal.activeNotes(hole)
+    if (shots.isEmpty() && notes.isEmpty()) return
+    YbCard {
+        Heading("Logged on hole $hole")
+        shots.forEachIndexed { i, shot -> Body("${i + 1}. ${shot.summary.ifEmpty { "Shot" }}") }
+        for (note in notes) Quiet("Note: $note")
+        Quiet("Say \"undo\" to take back the last one. Saved on this phone only.")
     }
 }
 

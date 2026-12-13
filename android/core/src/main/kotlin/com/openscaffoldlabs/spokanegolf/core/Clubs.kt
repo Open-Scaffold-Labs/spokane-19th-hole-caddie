@@ -108,6 +108,36 @@ object DefaultBag {
         return entries
     }
 
+    /** A bag with the new defaults filled in, plus how many of the golfer's own clubs were left exactly as they had them. */
+    data class Merged(val bag: List<BagEntry>, val keptOwn: Int)
+
+    /** True for a club the golfer set themselves: a distance typed in (not an estimate) or a brand and model entered. */
+    private fun isOwn(entry: BagEntry) = entry.brandModel != null || (entry.carryYards != null && !entry.isEstimate)
+
+    /**
+     * Fills defaults for [range] around [driverYards] without touching what the golfer set. Clubs they customized keep
+     * their entry (the driver takes [driverYards] when [driverHeard], keeping its brand); clubs that were only estimates
+     * get fresh estimates, and a customized club outside the new range's list is kept too.
+     */
+    fun merge(existing: List<BagEntry>, range: HandicapRange, driverYards: Int, driverHeard: Boolean): Merged {
+        val defaults = bag(range, driverYards, driverEntered = true)
+        val own = existing.filter(::isOwn).associateBy { it.club }
+        var kept = 0
+        val merged = defaults.map { default ->
+            val mine = own[default.club] ?: return@map default
+            if (default.club == Club.DRIVER) {
+                if (driverHeard) default.copy(brandModel = mine.brandModel) else mine.also { kept += 1 }
+            } else {
+                mine.also { kept += 1 }
+            }
+        }.toMutableList()
+        val listed = defaults.map { it.club }.toSet()
+        val extras = own.values.filter { it.club !in listed }
+        kept += extras.size
+        merged.addAll(merged.indexOfFirst { it.club.isPutter }.let { if (it < 0) merged.size else it }, extras)
+        return Merged(merged, kept)
+    }
+
     /** The bag a new golfer starts with: a 10 to 15 handicap bag with a 230 yard driver, all estimates. */
     val standard: List<BagEntry> get() = bag(HandicapRange.ELEVEN_TO_FIFTEEN, 230)
 }

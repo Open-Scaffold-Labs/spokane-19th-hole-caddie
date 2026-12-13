@@ -13,8 +13,8 @@ android {
         applicationId = "com.openscaffoldlabs.spokanegolf"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0-phase1"
+        versionCode = 2
+        versionName = "0.2.0-phase2"
     }
 
     buildTypes {
@@ -34,6 +34,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // The bundled pose model is memory-mapped, so it must be stored uncompressed in the APK.
+    androidResources {
+        noCompress += "tflite"
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
@@ -50,6 +55,7 @@ android {
             if (shots) {
                 it.systemProperty("roborazzi.test.record", "true")
                 it.systemProperty("screenshot.dir", rootProject.projectDir.parentFile.resolve("docs/screenshots/android-v0.1").absolutePath)
+                it.systemProperty("screenshot.dir.v02", rootProject.projectDir.parentFile.resolve("docs/screenshots/android-v0.2").absolutePath)
             }
             it.jvmArgs("-Xmx2g")
         }
@@ -82,6 +88,12 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.litert)
+    implementation(libs.camerax.core)
+    implementation(libs.camerax.camera2)
+    implementation(libs.camerax.lifecycle)
+    implementation(libs.camerax.video)
+    implementation(libs.camerax.view)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
