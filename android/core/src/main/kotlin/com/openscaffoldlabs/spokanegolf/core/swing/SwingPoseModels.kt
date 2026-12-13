@@ -133,29 +133,29 @@ object SwingMeasurementNotes {
     const val estimateLabel = "2D camera estimate"
 
     /** Short source note for the comparison bands shown next to each metric. */
-    const val benchmarkNote = "Comparison bands are coaching benchmarks, not a measured tour dataset: turn ranges follow commonly taught down-the-line targets, tempo uses the widely published 3:1 backswing-to-downswing ratio seen in tour players, and hip and head targets are coaching tolerances. Angles assume a 16 in shoulder width and are estimated from a single 2D camera view."
+    const val benchmarkNote = "Comparison bands are coaching benchmarks, not a measured dataset: turn ranges follow commonly taught down-the-line targets, tempo uses the widely published 3:1 backswing-to-downswing ratio, and hip and head targets are coaching tolerances. Angles assume a 16 in shoulder width and are estimated from a single 2D camera view."
 }
 
 /** A reference band a metric is compared against. */
 @Serializable
-data class TourReferenceRange(val lower: Double, val upper: Double, val label: String) {
+data class CoachingReferenceRange(val lower: Double, val upper: Double, val label: String) {
     fun contains(value: Double): Boolean = value >= lower && value <= upper
 
     companion object {
         /** Shoulder turn at the top of the backswing, degrees. */
-        val shoulderTurn = TourReferenceRange(85.0, 105.0, "Tour range")
+        val shoulderTurn = CoachingReferenceRange(85.0, 105.0, "Coaching range")
 
         /** Hip turn at the top of the backswing, degrees. */
-        val hipTurn = TourReferenceRange(40.0, 55.0, "Tour range")
+        val hipTurn = CoachingReferenceRange(40.0, 55.0, "Coaching range")
 
-        /** Backswing time divided by downswing time. Tour players cluster around 3.0 to 1. */
-        val tempo = TourReferenceRange(2.7, 3.3, "Tour range, about 3 to 1")
+        /** Backswing time divided by downswing time. The widely taught target is about 3.0 to 1. */
+        val tempo = CoachingReferenceRange(2.7, 3.3, "Coaching range")
 
         /** Hip movement toward the ball between Address and Impact, inches. More than this is early extension. */
-        val hipShiftTowardBall = TourReferenceRange(-2.0, 2.0, "Target")
+        val hipShiftTowardBall = CoachingReferenceRange(-2.0, 2.0, "Target")
 
         /** Head travel up or down between Address and Impact, inches. */
-        val headVerticalTravel = TourReferenceRange(0.0, 2.0, "Target")
+        val headVerticalTravel = CoachingReferenceRange(0.0, 2.0, "Target")
     }
 }
 
@@ -180,7 +180,7 @@ data class SwingMetric(
     val value: Double,
     val unit: SwingMetricUnit,
     val phase: SwingKeyframePhase,
-    val reference: TourReferenceRange,
+    val reference: CoachingReferenceRange,
 ) {
     val status: SwingMetricStatus
         get() = when {
@@ -192,7 +192,11 @@ data class SwingMetric(
     /** For example "72°", "4.5 in" or "2.4:1". */
     val formattedValue: String get() = format(value, unit)
     val formattedReference: String
-        get() = "${format(reference.lower, unit, suffix = false)}–${format(reference.upper, unit)}"
+        get() = if (unit == SwingMetricUnit.RATIO) {
+            "${format(reference.lower, unit, suffix = false)}–${format(reference.upper, unit, suffix = false)} to 1"
+        } else {
+            "${format(reference.lower, unit, suffix = false)}–${format(reference.upper, unit)}"
+        }
 
     internal companion object {
         fun format(value: Double, unit: SwingMetricUnit, suffix: Boolean = true): String = when (unit) {
@@ -367,7 +371,7 @@ enum class SwingCoachPrompt(val pillTitle: String) {
     OVERVIEW("How's my swing?"),
     BIGGEST_FAULT("Biggest fault?"),
     DRILL_CUE("Drill for it"),
-    TOUR_COMPARISON("Tour compare"),
+    COACHING_COMPARISON("Coaching compare"),
 }
 
 /** A coach answer plus where the screen should jump to show it. */

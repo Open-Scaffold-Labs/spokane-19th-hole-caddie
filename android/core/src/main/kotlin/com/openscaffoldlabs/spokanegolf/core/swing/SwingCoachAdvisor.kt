@@ -11,7 +11,7 @@ object SwingCoachAdvisor {
         SwingCoachPrompt.OVERVIEW -> overview(report)
         SwingCoachPrompt.BIGGEST_FAULT -> biggestFault(report)
         SwingCoachPrompt.DRILL_CUE -> drillCue(report)
-        SwingCoachPrompt.TOUR_COMPARISON -> tourComparison(report)
+        SwingCoachPrompt.COACHING_COMPARISON -> coachingComparison(report)
     }
 
     internal fun overview(report: SwingAnalysisReport): SwingCoachAnswer {
@@ -63,7 +63,7 @@ object SwingCoachAdvisor {
         )
     }
 
-    internal fun tourComparison(report: SwingAnalysisReport): SwingCoachAnswer {
+    internal fun coachingComparison(report: SwingAnalysisReport): SwingCoachAnswer {
         val body = report.metrics.map { metric ->
             val verdict = when (metric.status) {
                 SwingMetricStatus.IN_RANGE -> "in range"
@@ -72,10 +72,10 @@ object SwingCoachAdvisor {
             }
             "${metric.kind.title}: ${metric.formattedValue} (${metric.reference.label.lowercase()} ${metric.formattedReference}, $verdict)"
         }.toMutableList()
-        if (body.isEmpty()) body.add("Not enough of your body was tracked to compare with tour ranges.")
+        if (body.isEmpty()) body.add("Not enough of your body was tracked to compare with coaching ranges.")
         body.add("Turn angles come from one camera, so turns past 90° read as 90°.")
         return SwingCoachAnswer(
-            prompt = SwingCoachPrompt.TOUR_COMPARISON, headline = "You vs tour ranges", body = body,
+            prompt = SwingCoachPrompt.COACHING_COMPARISON, headline = "You vs coaching ranges", body = body,
             focusPhase = SwingKeyframePhase.TOP,
             overlays = listOf(SwingOverlayKind.SKELETON, SwingOverlayKind.TURN_ANGLES),
         )

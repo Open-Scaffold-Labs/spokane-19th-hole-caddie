@@ -103,19 +103,27 @@ class SwingCoachTest {
         assertTrue("ball is toward +x, so the wall is toward -x", wall < address)
     }
 
-    // Tour ranges
+    // Coaching ranges
 
     @Test
-    fun tourReferenceRanges() {
-        assertEquals(85.0, TourReferenceRange.shoulderTurn.lower, 0.0)
-        assertEquals(105.0, TourReferenceRange.shoulderTurn.upper, 0.0)
-        assertEquals(40.0, TourReferenceRange.hipTurn.lower, 0.0)
-        assertEquals(55.0, TourReferenceRange.hipTurn.upper, 0.0)
-        assertTrue(TourReferenceRange.tempo.contains(3.0))
+    fun coachingReferenceRanges() {
+        assertEquals(85.0, CoachingReferenceRange.shoulderTurn.lower, 0.0)
+        assertEquals(105.0, CoachingReferenceRange.shoulderTurn.upper, 0.0)
+        assertEquals(40.0, CoachingReferenceRange.hipTurn.lower, 0.0)
+        assertEquals(55.0, CoachingReferenceRange.hipTurn.upper, 0.0)
+        assertTrue(CoachingReferenceRange.tempo.contains(3.0))
     }
 
     @Test
-    fun shoulderAndHipTurnAreComparedWithTourRanges() {
+    fun s32_tempoReferenceReadsCleanlyAsACoachingRange() {
+        val metric = analyze(clean).metric(SwingMetricKind.TEMPO_RATIO)!!
+        assertEquals("Coaching range 2.7–3.3 to 1", "${metric.reference.label} ${metric.formattedReference}")
+        val shoulder = analyze(clean).metric(SwingMetricKind.SHOULDER_TURN_AT_TOP)!!
+        assertEquals("Coaching range 85–105°", "${shoulder.reference.label} ${shoulder.formattedReference}")
+    }
+
+    @Test
+    fun shoulderAndHipTurnAreComparedWithCoachingRanges() {
         val good = analyze(clean)
         assertEquals(90.0, good.value(SwingMetricKind.SHOULDER_TURN_AT_TOP), 3.0)
         assertEquals(47.0, good.value(SwingMetricKind.HIP_TURN_AT_TOP), 3.0)
@@ -201,11 +209,11 @@ class SwingCoachTest {
         assertTrue(drill.overlays.contains(SwingOverlayKind.WALL_LINE))
         assertTrue(drill.body.any { it.startsWith("Cue:") })
 
-        val tour = SwingCoachAdvisor.answer(SwingCoachPrompt.TOUR_COMPARISON, bad)
-        assertEquals(SwingKeyframePhase.TOP, tour.focusPhase)
-        assertTrue(tour.overlays.contains(SwingOverlayKind.TURN_ANGLES))
-        assertTrue(tour.body.any { it.contains("Shoulder turn at top") && it.contains("85–105°") })
-        assertTrue(tour.body.any { it.contains("Hip turn at top") && it.contains("40–55°") })
+        val coaching = SwingCoachAdvisor.answer(SwingCoachPrompt.COACHING_COMPARISON, bad)
+        assertEquals(SwingKeyframePhase.TOP, coaching.focusPhase)
+        assertTrue(coaching.overlays.contains(SwingOverlayKind.TURN_ANGLES))
+        assertTrue(coaching.body.any { it.contains("Shoulder turn at top") && it.contains("85–105°") })
+        assertTrue(coaching.body.any { it.contains("Hip turn at top") && it.contains("40–55°") })
 
         for (prompt in SwingCoachPrompt.entries) {
             val answer = SwingCoachAdvisor.answer(prompt, bad)
@@ -226,7 +234,7 @@ class SwingCoachTest {
     @Test
     fun pillTitles() {
         assertEquals(
-            listOf("How's my swing?", "Biggest fault?", "Drill for it", "Tour compare"),
+            listOf("How's my swing?", "Biggest fault?", "Drill for it", "Coaching compare"),
             SwingCoachPrompt.entries.map { it.pillTitle },
         )
     }
@@ -245,11 +253,11 @@ class SwingCoachTest {
         assertEquals(answer.focusPhase, session.selectedPhase)
         assertEquals(answer.overlays.toSet(), session.visibleOverlays)
 
-        session = session.ask(SwingCoachPrompt.TOUR_COMPARISON, bad).state
+        session = session.ask(SwingCoachPrompt.COACHING_COMPARISON, bad).state
         assertEquals(SwingKeyframePhase.TOP, session.selectedPhase)
         assertTrue(session.visibleOverlays.contains(SwingOverlayKind.TURN_ANGLES))
 
-        val again = session.ask(SwingCoachPrompt.TOUR_COMPARISON, bad)
+        val again = session.ask(SwingCoachPrompt.COACHING_COMPARISON, bad)
         assertNull("asking again clears the question", again.answer)
         session = again.state
         assertNull(session.activePrompt)

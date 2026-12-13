@@ -16,7 +16,7 @@ object SampleSwingSequence {
     const val label = "Sample swing — import a video clip to analyze your own swing"
 
     enum class Style {
-        /** Tour-like: full turn, quiet hips and head, 3:1 tempo. */
+        /** Ideal-form: full turn, quiet hips and head, 3:1 tempo. */
         CLEAN,
 
         /** Early extension (about 4.5 in), short turn, rising head, quick tempo. */

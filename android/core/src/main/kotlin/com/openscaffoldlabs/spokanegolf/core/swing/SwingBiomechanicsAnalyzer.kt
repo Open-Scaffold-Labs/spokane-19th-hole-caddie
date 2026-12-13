@@ -39,7 +39,7 @@ object SwingBiomechanicsAnalyzer {
     /** Head travel above this, in inches, is flagged. */
     const val headTravelThresholdInches = 2.5
 
-    /** Tempo outside this band is flagged (the tour band shown on screen is 2.7 to 3.3). */
+    /** Tempo outside this band is flagged (the coaching band shown on screen is 2.7 to 3.3). */
     val tempoFlagBand: ClosedFloatingPointRange<Double> = 2.5..3.5
 
     /** The wall cue sits this far behind the hip center at Address. */
@@ -109,20 +109,20 @@ object SwingBiomechanicsAnalyzer {
         )
         if (sTurn != null) {
             shoulderTurn = sTurn
-            val metric = SwingMetric(SwingMetricKind.SHOULDER_TURN_AT_TOP, sTurn, SwingMetricUnit.DEGREES, SwingKeyframePhase.TOP, TourReferenceRange.shoulderTurn)
+            val metric = SwingMetric(SwingMetricKind.SHOULDER_TURN_AT_TOP, sTurn, SwingMetricUnit.DEGREES, SwingKeyframePhase.TOP, CoachingReferenceRange.shoulderTurn)
             metrics.add(metric)
-            if (sTurn < TourReferenceRange.shoulderTurn.lower) {
+            if (sTurn < CoachingReferenceRange.shoulderTurn.lower) {
                 findings.add(SwingFinding(
                     fault = SwingFaultKind.SHORT_SHOULDER_TURN, title = "Short shoulder turn",
-                    detail = "Your shoulders turn about ${metric.formattedValue} at the top. Tour players turn ${metric.formattedReference}.",
-                    severity = min(20, roundedInt(TourReferenceRange.shoulderTurn.lower - sTurn)),
+                    detail = "Your shoulders turn about ${metric.formattedValue} at the top. The coaching range is ${metric.formattedReference}.",
+                    severity = min(20, roundedInt(CoachingReferenceRange.shoulderTurn.lower - sTurn)),
                     phase = SwingKeyframePhase.TOP, overlays = listOf(SwingOverlayKind.SKELETON, SwingOverlayKind.TURN_ANGLES),
                     drill = SwingDrill.of(SwingDrillKind.TURN_IN_A_BARREL)))
-            } else if (sTurn > TourReferenceRange.shoulderTurn.upper) {
+            } else if (sTurn > CoachingReferenceRange.shoulderTurn.upper) {
                 findings.add(SwingFinding(
                     fault = SwingFaultKind.OVER_ROTATED_SHOULDERS, title = "Shoulders over-turning",
-                    detail = "Your shoulders turn about ${metric.formattedValue} at the top, past the tour ${metric.formattedReference}.",
-                    severity = min(15, roundedInt(sTurn - TourReferenceRange.shoulderTurn.upper)),
+                    detail = "Your shoulders turn about ${metric.formattedValue} at the top, past the coaching range of ${metric.formattedReference}.",
+                    severity = min(15, roundedInt(sTurn - CoachingReferenceRange.shoulderTurn.upper)),
                     phase = SwingKeyframePhase.TOP, overlays = listOf(SwingOverlayKind.SKELETON, SwingOverlayKind.TURN_ANGLES),
                     drill = SwingDrill.of(SwingDrillKind.TURN_IN_A_BARREL)))
             }
@@ -139,20 +139,20 @@ object SwingBiomechanicsAnalyzer {
         )
         if (hTurn != null) {
             hipTurn = hTurn
-            val metric = SwingMetric(SwingMetricKind.HIP_TURN_AT_TOP, hTurn, SwingMetricUnit.DEGREES, SwingKeyframePhase.TOP, TourReferenceRange.hipTurn)
+            val metric = SwingMetric(SwingMetricKind.HIP_TURN_AT_TOP, hTurn, SwingMetricUnit.DEGREES, SwingKeyframePhase.TOP, CoachingReferenceRange.hipTurn)
             metrics.add(metric)
-            if (hTurn < TourReferenceRange.hipTurn.lower) {
+            if (hTurn < CoachingReferenceRange.hipTurn.lower) {
                 findings.add(SwingFinding(
                     fault = SwingFaultKind.SHORT_HIP_TURN, title = "Short hip turn",
-                    detail = "Your hips turn about ${metric.formattedValue} at the top. Tour players turn ${metric.formattedReference}.",
-                    severity = min(15, roundedInt(TourReferenceRange.hipTurn.lower - hTurn)),
+                    detail = "Your hips turn about ${metric.formattedValue} at the top. The coaching range is ${metric.formattedReference}.",
+                    severity = min(15, roundedInt(CoachingReferenceRange.hipTurn.lower - hTurn)),
                     phase = SwingKeyframePhase.TOP, overlays = listOf(SwingOverlayKind.SKELETON, SwingOverlayKind.TURN_ANGLES),
                     drill = SwingDrill.of(SwingDrillKind.TURN_IN_A_BARREL)))
-            } else if (hTurn > TourReferenceRange.hipTurn.upper) {
+            } else if (hTurn > CoachingReferenceRange.hipTurn.upper) {
                 findings.add(SwingFinding(
                     fault = SwingFaultKind.OVER_ROTATED_HIPS, title = "Hips over-turning",
-                    detail = "Your hips turn about ${metric.formattedValue} at the top, past the tour ${metric.formattedReference}. That makes it hard to lead the downswing with them.",
-                    severity = min(15, roundedInt(hTurn - TourReferenceRange.hipTurn.upper)),
+                    detail = "Your hips turn about ${metric.formattedValue} at the top, past the coaching range of ${metric.formattedReference}. That makes it hard to lead the downswing with them.",
+                    severity = min(15, roundedInt(hTurn - CoachingReferenceRange.hipTurn.upper)),
                     phase = SwingKeyframePhase.TOP, overlays = listOf(SwingOverlayKind.SKELETON, SwingOverlayKind.TURN_ANGLES),
                     drill = SwingDrill.of(SwingDrillKind.TURN_IN_A_BARREL)))
             }
@@ -163,7 +163,7 @@ object SwingBiomechanicsAnalyzer {
         // Early extension: hip center toward the ball at Impact.
         if (hipAtAddress != null && hipAtImpact != null) {
             val shift = (hipAtImpact.x - hipAtAddress.x) * aspect * ballDirection * inchesPerUnit
-            val metric = SwingMetric(SwingMetricKind.HIP_SHIFT_TOWARD_BALL, shift, SwingMetricUnit.INCHES, SwingKeyframePhase.IMPACT, TourReferenceRange.hipShiftTowardBall)
+            val metric = SwingMetric(SwingMetricKind.HIP_SHIFT_TOWARD_BALL, shift, SwingMetricUnit.INCHES, SwingKeyframePhase.IMPACT, CoachingReferenceRange.hipShiftTowardBall)
             metrics.add(metric)
             if (shift > earlyExtensionThresholdInches) {
                 findings.add(SwingFinding(
@@ -186,7 +186,7 @@ object SwingBiomechanicsAnalyzer {
         val endY = impactFrame.head?.y
         if (headYs.size >= 2 && lo != null && hi != null && startY != null && endY != null) {
             val travel = (hi - lo) * inchesPerUnit
-            val metric = SwingMetric(SwingMetricKind.HEAD_VERTICAL_TRAVEL, travel, SwingMetricUnit.INCHES, SwingKeyframePhase.IMPACT, TourReferenceRange.headVerticalTravel)
+            val metric = SwingMetric(SwingMetricKind.HEAD_VERTICAL_TRAVEL, travel, SwingMetricUnit.INCHES, SwingKeyframePhase.IMPACT, CoachingReferenceRange.headVerticalTravel)
             metrics.add(metric)
             if (travel > headTravelThresholdInches) {
                 val direction = if (endY < startY) "rises" else "drops"
@@ -206,19 +206,19 @@ object SwingBiomechanicsAnalyzer {
         val downswing = frames[keyframes.impact].timestamp - frames[keyframes.top].timestamp
         if (backswing > 0 && downswing > 0) {
             val ratio = backswing / downswing
-            val metric = SwingMetric(SwingMetricKind.TEMPO_RATIO, ratio, SwingMetricUnit.RATIO, SwingKeyframePhase.TOP, TourReferenceRange.tempo)
+            val metric = SwingMetric(SwingMetricKind.TEMPO_RATIO, ratio, SwingMetricUnit.RATIO, SwingKeyframePhase.TOP, CoachingReferenceRange.tempo)
             metrics.add(metric)
             if (ratio < tempoFlagBand.start) {
                 findings.add(SwingFinding(
                     fault = SwingFaultKind.QUICK_TEMPO, title = "Quick from the top",
-                    detail = "Your tempo is ${metric.formattedValue}. Tour players are close to 3:1; a quicker ratio usually means rushing the transition.",
+                    detail = "Your tempo is ${metric.formattedValue}. The coaching target is close to 3:1; a quicker ratio usually means rushing the transition.",
                     severity = min(15, roundedInt(10 * (3 - ratio))),
                     phase = SwingKeyframePhase.TOP, overlays = listOf(SwingOverlayKind.SKELETON, SwingOverlayKind.HAND_PATH),
                     drill = SwingDrill.of(SwingDrillKind.TEMPO_THREE_TO_ONE)))
             } else if (ratio > tempoFlagBand.endInclusive) {
                 findings.add(SwingFinding(
                     fault = SwingFaultKind.SLOW_TEMPO, title = "Slow, long backswing",
-                    detail = "Your tempo is ${metric.formattedValue}. Tour players are close to 3:1; a longer ratio often means a stall at the top.",
+                    detail = "Your tempo is ${metric.formattedValue}. The coaching target is close to 3:1; a longer ratio often means a stall at the top.",
                     severity = min(15, roundedInt(10 * (ratio - 3))),
                     phase = SwingKeyframePhase.TOP, overlays = listOf(SwingOverlayKind.SKELETON, SwingOverlayKind.HAND_PATH),
                     drill = SwingDrill.of(SwingDrillKind.TEMPO_THREE_TO_ONE)))
