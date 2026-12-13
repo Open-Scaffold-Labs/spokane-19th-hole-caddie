@@ -1,0 +1,204 @@
+package com.openscaffoldlabs.spokanegolf.core.api
+
+import com.openscaffoldlabs.spokanegolf.core.OutingCode
+import com.openscaffoldlabs.spokanegolf.core.TestPaths
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.File
+
+class SyncCoordinatorTest {
+    private val outingJson = TestPaths.repoFile("server/tests/fixtures/outing-view.json").readText()
+    private val tokens = InMemoryTokenStore()
+    private val store = InMemoryOutboxStore()
+    private var now = 1_000_000L
+
+    /** A scripted transport: each call pops the next reply; a null reply is a network failure. */
+    private class Script(val replies: MutableList<Pair<Int, String>?>) : HttpTransport {
+        val requests = mutableListOf<HttpRequest>()
+        override fun send(request: HttpRequest): HttpResponse {
+            requests += request
+            val reply = if (replies.isEmpty()) 200 to """{"schemaVersion":1,"data":{"signedOut":true}}""" else replies.removeAt(0)
+            if (reply == null) throw TransportFailure("down")
+            return HttpResponse(reply.first, reply.second.toByteArray())
+        }
+    }
+
+    private fun setup(script: Script, signedInAs: StoredSession? = StoredSession("tokA", "golferA", "tenant1")): SyncCoordinator {
+        signedInAs?.let { tokens.save(it) }
+        return SyncCoordinator(SpokaneApiClient("http://api.test", tokens, script), store) { now }
+    }
+
+    private val err403 = 403 to """{"schemaVersion":1,"error":{"code":"outing_final","message":"This outing is finished, so it can no longer change."}}"""
+
+    @Test fun nothingHappensWithoutAServerAddress() {
+        val sync = SyncCoordinator(null, store) { now }
+        assertEquals(SyncCoordinator.SkipReason.NOT_CONFIGURED, sync.queueScore("K7M2PQ", 1, 4).skipped)
+        assertEquals(0, sync.pendingCount)
+        val blank = SyncCoordinator(SpokaneApiClient("", tokens, Script(mutableListOf())), store) { now }
+        assertEquals(SyncCoordinator.SkipReason.NOT_CONFIGURED, blank.queueScore("K7M2PQ", 1, 4).skipped)
+        assertEquals(0, blank.pendingCount)
+    }
+
+    @Test fun signedOutQueuesNothing() {
+        val script = Script(mutableListOf())
+        val sync = setup(script, signedInAs = null)
+        assertEquals(SyncCoordinator.SkipReason.SIGNED_OUT, sync.queueScore("K7M2PQ", 1, 4).skipped)
+        assertEquals(0, sync.pendingCount)
+        assertTrue(script.requests.isEmpty())
+    }
+
+    @Test fun aScoreIsSentAndLeavesTheQueue() {
+        val script = Script(mutableListOf(200 to outingJson))
+        val report = setup(script).queueScore("k7m-2pq", 3, 5)
+        assertEquals(1, report.sent)
+        assertEquals(0, report.remaining)
+        assertEquals("""{"hole":3,"strokes":5}""", script.requests.single().body!!.toString(Charsets.UTF_8))
+        assertEquals("Bearer tokA", script.requests.single().headers["Authorization"])
+        assertEquals("K7M2PQ", report.latestView!!.outing.code)
+    }
+
+    @Test fun offlineKeepsTheScoreAndBacksOff() {
+        val script = Script(mutableListOf(null))
+        val sync = setup(script)
+        val first = sync.queueScore("K7M2PQ", 1, 4)
+        assertEquals(SyncCoordinator.SkipReason.OFFLINE, first.skipped)
+        assertEquals(1, first.remaining)
+        // Too soon: no request is made.
+        val soon = sync.flush()
+        assertEquals(SyncCoordinator.SkipReason.WAITING_TO_RETRY, soon.skipped)
+        assertEquals(1, script.requests.size)
+        // After the delay it goes through.
+        now += SyncBackoff.delayMillis(1) + 1
+        script.replies += (200 to outingJson)
+        val later = sync.flush()
+        assertEquals(1, later.sent)
+        assertEquals(0, later.remaining)
+    }
+
+    @Test fun backoffDoublesAndIsCapped() {
+        assertEquals(0, SyncBackoff.delayMillis(0))
+        assertEquals(2_000, SyncBackoff.delayMillis(1))
+        assertEquals(4_000, SyncBackoff.delayMillis(2))
+        assertEquals(8_000, SyncBackoff.delayMillis(3))
+        assertEquals(300_000, SyncBackoff.delayMillis(30))
+        assertEquals(300_000, SyncBackoff.delayMillis(1000))
+    }
+
+    @Test fun aNewScoreIsTriedEvenWhileBackingOff() {
+        val script = Script(mutableListOf(null, 200 to outingJson, 200 to outingJson))
+        val sync = setup(script)
+        sync.queueScore("K7M2PQ", 1, 4) // offline
+        val second = sync.queueScore("K7M2PQ", 2, 5)
+        assertEquals(2, second.sent)
+        assertEquals(0, second.remaining)
+    }
+
+    @Test fun clientErrorsAreDroppedWithTheReason() {
+        val script = Script(mutableListOf(err403))
+        val sync = setup(script)
+        val report = sync.queueScore("K7M2PQ", 1, 4)
+        assertEquals(0, report.sent)
+        assertEquals(0, report.remaining)
+        assertEquals("This outing is finished, so it can no longer change.", report.dropped.single().message)
+        assertEquals(0, sync.pendingCount)
+    }
+
+    @Test fun serverErrorsAndUnauthorizedStayQueued() {
+        val sync = setup(Script(mutableListOf(503 to """{"schemaVersion":1,"error":{"code":"x","message":"later"}}""")))
+        assertEquals(1, sync.queueScore("K7M2PQ", 1, 4).remaining)
+        tokens.clear()
+        val sync2 = setup(Script(mutableListOf(401 to """{"schemaVersion":1,"error":{"code":"unauthorized","message":"Sign in again."}}""")))
+        assertEquals(1, sync2.queueScore("K7M2PQ", 1, 4).remaining)
+        assertEquals(1, sync2.pendingCount)
+    }
+
+    @Test fun aNewerScoreForTheSameHoleReplacesTheWaitingOne() {
+        val sync = setup(Script(mutableListOf(null)))
+        sync.queueScore("K7M2PQ", 5, 4)
+        now += 10_000_000
+        val script2 = Script(mutableListOf(null))
+        val s2 = SyncCoordinator(SpokaneApiClient("http://api.test", tokens, script2), store) { now }
+        s2.queueScore("K7M2PQ", 5, 6)
+        assertEquals(1, s2.pendingCount)
+        assertEquals(6, store.load().pending.single().strokes)
+    }
+
+    @Test fun scoresAreSentOnlyByTheirAuthorWithTheirAuthorsToken() {
+        val offline = Script(mutableListOf(null))
+        val sync = setup(offline) // golferA queues, offline
+        sync.queueScore("K7M2PQ", 1, 4)
+        // golferA signs out (local only: pending scores are discarded for A), then B signs in.
+        // Instead, simulate a plain switch of the stored session without sign-out: A's score must stay put.
+        tokens.save(StoredSession("tokB", "golferB", "tenant1"))
+        val script = Script(mutableListOf(200 to outingJson))
+        val asB = SyncCoordinator(SpokaneApiClient("http://api.test", tokens, script), store) { now }
+        val report = asB.flush(force = true)
+        assertEquals(0, report.sent)
+        assertEquals(0, report.remaining)
+        assertEquals(1, asB.pendingCount) // A's score is still queued
+        assertTrue(script.requests.none { it.url.endsWith("/scores") })
+        // B's own score goes out under B's token only.
+        asB.queueScore("K7M2PQ", 2, 5)
+        assertEquals("Bearer tokB", script.requests.last().headers["Authorization"])
+        assertEquals(1, asB.pendingCount)
+    }
+
+    @Test fun differentTenantsDoNotMix() {
+        val sync = setup(Script(mutableListOf(null)))
+        sync.queueScore("K7M2PQ", 1, 4)
+        tokens.save(StoredSession("tokX", "golferA", "tenant2"))
+        val script = Script(mutableListOf())
+        val other = SyncCoordinator(SpokaneApiClient("http://api.test", tokens, script), store) { now }
+        assertEquals(0, other.flush(force = true).sent)
+        assertEquals(0, script.requests.count { it.url.endsWith("/scores") })
+    }
+
+    @Test fun signOutDiscardsOwnScoresAndRevokes() {
+        val sync = setup(Script(mutableListOf(null)))
+        sync.queueScore("K7M2PQ", 1, 4)
+        sync.queueScore("K7M2PQ", 2, 4)
+        val report = sync.signOut()
+        assertEquals(2, report.discardedScores)
+        assertTrue(report.serverRevoked)
+        assertEquals(0, sync.pendingCount)
+        assertNull(tokens.session())
+    }
+
+    @Test fun signOutWithoutAServerIsSimple() {
+        val report = SyncCoordinator(null, store) { now }.signOut()
+        assertTrue(report.serverRevoked)
+    }
+
+    @Test fun invalidInputIsRejectedNotClamped() {
+        val sync = setup(Script(mutableListOf()))
+        for ((code, hole, strokes) in listOf(Triple("SHORT", 1, 4), Triple("K7M2PQ", 0, 4), Triple("K7M2PQ", 19, 4), Triple("K7M2PQ", 1, 0), Triple("K7M2PQ", 1, 21))) {
+            try { sync.queueScore(code, hole, strokes); fail("$code $hole $strokes") } catch (e: ScoreOutboxException) { }
+        }
+        assertEquals(0, sync.pendingCount)
+    }
+
+    @Test fun theQueueSurvivesARestartThroughTheJsonFile() {
+        val file = File.createTempFile("outbox", ".json").apply { deleteOnExit() }
+        val fileStore = FileOutboxStore(file)
+        val sync = SyncCoordinator(SpokaneApiClient("http://api.test", tokens.also { it.save(StoredSession("tokA", "golferA", "tenant1")) }, Script(mutableListOf(null))), fileStore) { now }
+        sync.queueScore("K7M2PQ", 7, 5)
+        val reloaded = FileOutboxStore(file).load()
+        assertEquals(1, reloaded.count)
+        assertEquals(PendingScorePost("K7M2PQ", 7, 5, null, "golferA", "tenant1", now), reloaded.pending.single())
+        file.writeText("not json")
+        assertTrue(FileOutboxStore(file).load().isEmpty)
+    }
+
+    @Test fun outboxCapacityIsEnforced() {
+        val box = ScoreOutbox()
+        repeat(ScoreOutbox.CAPACITY) { i ->
+            box.enqueue("K7M2PQ", 1 + i % 18, 4, golferId = "g$i", authorGolferId = "a", tenantId = "t", nowMillis = 1)
+        }
+        try { box.enqueue("K7M2PQ", 1, 4, golferId = "extra", authorGolferId = "a", tenantId = "t", nowMillis = 1); fail() } catch (e: ScoreOutboxException) { }
+        assertEquals(OutingCode.parse("K7M2PQ")!!.value, box.pending.first().outingCode)
+    }
+}

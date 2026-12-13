@@ -1,0 +1,476 @@
+package com.openscaffoldlabs.spokanegolf.state
+
+import com.openscaffoldlabs.spokanegolf.core.BagEntry
+import com.openscaffoldlabs.spokanegolf.core.Club
+import com.openscaffoldlabs.spokanegolf.core.CompetitionMode
+import com.openscaffoldlabs.spokanegolf.core.DefaultBag
+import com.openscaffoldlabs.spokanegolf.core.GameConfig
+import com.openscaffoldlabs.spokanegolf.core.GameKind
+import com.openscaffoldlabs.spokanegolf.core.HandicapRange
+import com.openscaffoldlabs.spokanegolf.core.OutingCode
+import com.openscaffoldlabs.spokanegolf.core.Scoring
+import com.openscaffoldlabs.spokanegolf.core.SpokaneCourseAllowlist
+import com.openscaffoldlabs.spokanegolf.core.SpokaneCourses
+import com.openscaffoldlabs.spokanegolf.core.api.ApiBaseUrl
+import com.openscaffoldlabs.spokanegolf.core.api.ApiException
+import com.openscaffoldlabs.spokanegolf.core.api.LoginRequest
+import com.openscaffoldlabs.spokanegolf.core.api.OutboxStore
+import com.openscaffoldlabs.spokanegolf.core.api.OutingView
+import com.openscaffoldlabs.spokanegolf.core.api.Profile
+import com.openscaffoldlabs.spokanegolf.core.api.RegisterRequest
+import com.openscaffoldlabs.spokanegolf.core.api.SpokaneApiClient
+import com.openscaffoldlabs.spokanegolf.core.api.SyncCoordinator
+import com.openscaffoldlabs.spokanegolf.core.api.TokenStore
+import com.openscaffoldlabs.spokanegolf.data.Account
+import com.openscaffoldlabs.spokanegolf.data.LocalOuting
+import com.openscaffoldlabs.spokanegolf.data.LocalPlayer
+import com.openscaffoldlabs.spokanegolf.data.LocalProfile
+import com.openscaffoldlabs.spokanegolf.data.RoundState
+import com.openscaffoldlabs.spokanegolf.data.Settings
+import com.openscaffoldlabs.spokanegolf.data.SharedOutingState
+import com.openscaffoldlabs.spokanegolf.data.ValueStore
+import com.openscaffoldlabs.spokanegolf.data.WolfPick
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+/** Everything the screens read. Persisted pieces are saved by [AppController] whenever they change. */
+data class AppState(
+    val settings: Settings = Settings(),
+    val profile: LocalProfile = LocalProfile(),
+    val account: Account? = null,
+    val round: RoundState = RoundState(),
+    val localOuting: LocalOuting? = null,
+    val shared: SharedOutingState? = null,
+    /** A plain sentence about the last thing that went wrong or right, shown once. */
+    val notice: String? = null,
+    val pendingScores: Int = 0,
+    val busy: Boolean = false,
+) {
+    val isOnline: Boolean get() = ApiBaseUrl.normalized(settings.apiBaseUrl) != null
+    val signedIn: Boolean get() = account != null
+
+    /** The outing the 19th Hole tab shows: the shared one when joined, else the phone-only card. */
+    val display: OutingDisplay?
+        get() = shared?.view?.let { OutingDisplays.fromShared(it) } ?: localOuting?.let { OutingDisplays.fromLocal(it) }
+
+    val roundInProgress: Boolean get() = round.scores.isNotEmpty() || localOuting != null || shared != null
+}
+
+/** The stores and services the controller needs, so tests can use in-memory ones. */
+class AppDependencies(
+    val settings: ValueStore<Settings>,
+    val profile: ValueStore<LocalProfile>,
+    val account: ValueStore<Account?>,
+    val round: ValueStore<RoundState>,
+    val local: ValueStore<LocalOuting?>,
+    val shared: ValueStore<SharedOutingState?>,
+    val tokens: TokenStore,
+    val outbox: OutboxStore,
+    val clientFor: (baseUrl: String, tokens: TokenStore) -> SpokaneApiClient,
+    val clock: () -> Long = System::currentTimeMillis,
+)
+
+/**
+ * The app's logic with no Android types in it. Calls that touch the network block, so the view model runs them on a
+ * background dispatcher. Nothing here throws to the screen: failures become a plain [AppState.notice].
+ */
+class AppController(private val deps: AppDependencies) {
+    private val _state = MutableStateFlow(AppState())
+    val state: StateFlow<AppState> = _state.asStateFlow()
+
+    private var client: SpokaneApiClient? = null
+    private var sync: SyncCoordinator? = null
+    private var builtFor: String? = null
+
+    init {
+        val settings = deps.settings.load()
+        _state.value = AppState(
+            settings = settings,
+            profile = deps.profile.load(),
+            account = deps.account.load().takeIf { deps.tokens.session() != null },
+            round = deps.round.load().sanitized(),
+            localOuting = deps.local.load(),
+            shared = deps.shared.load(),
+        )
+        rebuildClient()
+    }
+
+    private fun RoundState.sanitized(): RoundState {
+        val course = SpokaneCourses.bySlug(courseSlug) ?: return RoundState()
+        return copy(
+            tee = if (tee in course.teeNames) tee else course.teeNames.first(),
+            hole = hole.coerceIn(Scoring.HOLES),
+            scores = scores.filter { it.key in Scoring.HOLES && it.value in Scoring.STROKES },
+        )
+    }
+
+    private fun rebuildClient() {
+        val base = ApiBaseUrl.normalized(_state.value.settings.apiBaseUrl)
+        if (base == builtFor && (client != null || base == null)) return
+        builtFor = base
+        client = base?.let { deps.clientFor(it, deps.tokens) }
+        sync = SyncCoordinator(client, deps.outbox, deps.clock)
+        _state.update { it.copy(pendingScores = sync?.pendingCount ?: 0) }
+    }
+
+    private fun notice(message: String?) = _state.update { it.copy(notice = message) }
+
+    fun dismissNotice() = notice(null)
+
+    private inline fun <T> guarded(block: () -> T): T? = try {
+        block()
+    } catch (e: ApiException) {
+        notice(e.message)
+        null
+    } catch (e: IllegalArgumentException) {
+        notice(e.message ?: "That did not work. Check it and try again.")
+        null
+    } catch (e: Exception) {
+        notice("Something went wrong. Try again in a moment.")
+        null
+    }
+
+    // ---- Settings --------------------------------------------------------------------------------------------------
+
+    /** Returns null when saved, otherwise the plain reason it was refused. */
+    fun setApiBaseUrl(raw: String): String? = when (val result = ApiBaseUrl.validate(raw)) {
+        is ApiBaseUrl.Result.Invalid -> result.message
+        ApiBaseUrl.Result.Offline -> { applyBaseUrl(""); null }
+        is ApiBaseUrl.Result.Valid -> { applyBaseUrl(result.url); null }
+    }
+
+    private fun applyBaseUrl(url: String) {
+        val changed = _state.value.settings.apiBaseUrl != url
+        update(settings = _state.value.settings.copy(apiBaseUrl = url))
+        if (changed) {
+            // A session belongs to one server. Moving to another address (or offline) forgets it on this phone.
+            deps.tokens.clear()
+            deps.account.save(null)
+            deps.shared.save(null)
+            _state.update { it.copy(account = null, shared = null) }
+        }
+        rebuildClient()
+    }
+
+    fun requestCompetitionMode(on: Boolean): Boolean {
+        val current = _state.value
+        if (!on && CompetitionMode.needsConfirmToTurnOff(current.settings.competitionMode, current.roundInProgress)) return false
+        setCompetitionMode(on)
+        return true
+    }
+
+    fun setCompetitionMode(on: Boolean) = update(settings = _state.value.settings.copy(competitionMode = on))
+
+    fun setHomeCourse(slug: String?) {
+        if (slug != null && !SpokaneCourseAllowlist.isAllowed(slug)) return
+        update(settings = _state.value.settings.copy(homeCourse = slug))
+        pushProfileQuietly()
+    }
+
+    private fun update(
+        settings: Settings? = null,
+        profile: LocalProfile? = null,
+        round: RoundState? = null,
+    ) {
+        _state.update { it.copy(settings = settings ?: it.settings, profile = profile ?: it.profile, round = round ?: it.round) }
+        settings?.let { deps.settings.save(it) }
+        profile?.let { deps.profile.save(it) }
+        round?.let { deps.round.save(it) }
+    }
+
+    // ---- Round (Play tab) ------------------------------------------------------------------------------------------
+
+    fun selectCourse(slug: String) {
+        val course = SpokaneCourses.bySlug(slug) ?: return notice(SpokaneCourseAllowlist.NOT_ALLOWED_MESSAGE)
+        val round = _state.value.round
+        if (round.courseSlug == slug) return
+        update(round = RoundState(courseSlug = slug, tee = course.teeNames.first()))
+    }
+
+    fun selectTee(tee: String) {
+        val course = SpokaneCourses.require(_state.value.round.courseSlug)
+        if (tee in course.teeNames) update(round = _state.value.round.copy(tee = tee))
+    }
+
+    fun selectHole(hole: Int) {
+        if (hole in Scoring.HOLES) update(round = _state.value.round.copy(hole = hole))
+    }
+
+    fun newRound() = update(round = _state.value.round.copy(hole = 1, scores = emptyMap()))
+
+    /** Saves the golfer's own score on this phone, in the phone-only card too, and queues it when in a shared outing. */
+    fun setOwnScore(hole: Int, strokes: Int?) {
+        if (hole !in Scoring.HOLES || (strokes != null && strokes !in Scoring.STROKES)) return
+        val round = _state.value.round
+        update(round = round.copy(scores = if (strokes == null) round.scores - hole else round.scores + (hole to strokes)))
+        _state.value.localOuting?.let { local ->
+            val mine = local.scores[LocalOuting.YOU].orEmpty()
+            saveLocal(local.copy(scores = local.scores + (LocalOuting.YOU to (if (strokes == null) mine - hole else mine + (hole to strokes)))))
+        }
+        val shared = _state.value.shared
+        if (strokes != null && shared != null && _state.value.signedIn) queueScore(shared.code, hole, strokes)
+    }
+
+    /** Saves the score in the outbox only. The caller then runs [flushPending] off the main thread. */
+    private fun queueScore(code: String, hole: Int, strokes: Int) {
+        val coordinator = sync ?: return
+        guarded {
+            coordinator.enqueue(code, hole, strokes)
+            _state.update { it.copy(pendingScores = coordinator.pendingCount) }
+        }
+    }
+
+    private fun afterSync(report: SyncCoordinator.Report) {
+        report.latestView?.let { view -> saveShared(SharedOutingState(view.outing.code, view)) }
+        _state.update {
+            it.copy(
+                pendingScores = sync?.pendingCount ?: 0,
+                notice = report.dropped.firstOrNull()?.message ?: it.notice,
+            )
+        }
+    }
+
+    /** Sends anything waiting. Safe to call often; it backs off by itself while offline. */
+    fun flushPending() {
+        val coordinator = sync ?: return
+        guarded { afterSync(coordinator.flush()) }
+    }
+
+    // ---- Account ---------------------------------------------------------------------------------------------------
+
+    fun signIn(email: String, password: String): Boolean = guarded {
+        val api = requireClient()
+        api.login(LoginRequest(email.trim(), password))
+        finishSignIn(api)
+        true
+    } ?: false
+
+    fun createAccount(email: String, password: String, name: String, coursePassId: String): Boolean = guarded {
+        val api = requireClient()
+        api.register(RegisterRequest(email.trim(), password, name.trim(), coursePassId.trim().ifEmpty { null }))
+        finishSignIn(api)
+        true
+    } ?: false
+
+    private fun finishSignIn(api: SpokaneApiClient) {
+        val me = api.me()
+        val account = Account(me.golferId, me.tenantId, me.email, me.name)
+        deps.account.save(account)
+        _state.update { it.copy(account = account, notice = "Signed in as ${me.name}.") }
+        // The server profile (bag, home course) wins on a fresh sign in; fall back to what is on the phone.
+        runCatching { api.profile() }.getOrNull()?.let { remote ->
+            val local = _state.value.profile
+            update(
+                profile = local.copy(
+                    name = remote.name,
+                    coursePassID = remote.coursePassID,
+                    handicapRange = remote.handicapRange ?: local.handicapRange,
+                    bag = remote.bag.ifEmpty { local.bag },
+                ),
+                settings = _state.value.settings.copy(homeCourse = remote.homeCourse ?: _state.value.settings.homeCourse),
+            )
+            if (remote.bag.isEmpty()) pushProfileQuietly()
+        }
+        flushPending()
+    }
+
+    fun signOut() {
+        val report = sync?.signOut()
+        deps.account.save(null)
+        deps.shared.save(null)
+        _state.update { it.copy(account = null, shared = null, pendingScores = sync?.pendingCount ?: 0) }
+        notice(
+            when {
+                report == null -> "Signed out."
+                report.discardedScores > 0 -> "Signed out. ${report.discardedScores} unsent scores from this account were discarded."
+                !report.serverRevoked -> "Signed out on this phone. The server will be told when you are back online."
+                else -> "Signed out."
+            },
+        )
+    }
+
+    private fun requireClient(): SpokaneApiClient = client ?: throw ApiException.NotConfigured()
+
+    // ---- Profile and bag -------------------------------------------------------------------------------------------
+
+    fun saveProfileDetails(name: String, coursePassId: String, handicap: HandicapRange?) {
+        val cleanName = name.trim().take(40)
+        update(
+            profile = _state.value.profile.copy(
+                name = cleanName,
+                coursePassID = coursePassId.trim().take(24).ifEmpty { null },
+                handicapRange = handicap,
+            ),
+        )
+        pushProfileQuietly()
+    }
+
+    /** Returns the plain reason when the carry is refused, otherwise null. A putter has no carry. */
+    fun setCarry(club: Club, typed: String): String? {
+        if (club.isPutter) return "A putter has no carry distance."
+        val yards = typed.trim().toIntOrNull()
+        if (typed.isNotBlank() && (yards == null || yards !in BagEntry.CARRY_RANGE)) return "A carry distance must be from 1 to 400 yards."
+        val bag = _state.value.profile.bag.map {
+            if (it.club == club) it.copy(carryYards = yards, isEstimate = false) else it
+        }
+        update(profile = _state.value.profile.copy(bag = bag))
+        return null
+    }
+
+    fun addClub(club: Club) {
+        val bag = _state.value.profile.bag
+        if (bag.any { it.club == club }) return
+        update(profile = _state.value.profile.copy(bag = (bag + BagEntry(club)).sortedBy { it.club.bagOrder }))
+    }
+
+    fun removeClub(club: Club) = update(profile = _state.value.profile.copy(bag = _state.value.profile.bag.filter { it.club != club }))
+
+    fun resetBag(range: HandicapRange, driverYards: Int) =
+        update(profile = _state.value.profile.copy(handicapRange = range, bag = DefaultBag.bag(range, driverYards, driverEntered = true)))
+
+    /** Saves the bag to the server when signed in. Always saved on the phone first. */
+    fun syncBag(): Boolean {
+        if (!_state.value.signedIn) { notice("Your bag is saved on this phone. Sign in to keep it on your account."); return false }
+        return pushProfile(announce = true)
+    }
+
+    private fun pushProfileQuietly() {
+        if (_state.value.signedIn && client != null) pushProfile(announce = false)
+    }
+
+    private fun pushProfile(announce: Boolean): Boolean = guarded {
+        val api = requireClient()
+        val s = _state.value
+        val name = s.profile.name.ifBlank { s.account?.name ?: "Golfer" }
+        api.saveProfile(Profile(name, s.profile.coursePassID, s.profile.handicapRange, s.settings.homeCourse, s.profile.bag))
+        if (announce) notice("Bag saved to your account.")
+        true
+    } ?: false
+
+    // ---- Shared outings --------------------------------------------------------------------------------------------
+
+    fun createSharedOuting(courseSlug: String) {
+        if (!SpokaneCourseAllowlist.isAllowed(courseSlug)) return notice(SpokaneCourseAllowlist.NOT_ALLOWED_MESSAGE)
+        guarded {
+            val view = requireSignedInClient().createOuting(courseSlug)
+            saveShared(SharedOutingState(view.outing.code, view))
+            notice("Outing ${OutingCode.parse(view.outing.code)?.display} is open. Share the code with your group.")
+        }
+    }
+
+    fun joinSharedOuting(typed: String) {
+        val code = OutingCode.normalizeForServer(typed) ?: return notice("Outing codes are 6 letters and numbers, like ABC-234.")
+        guarded {
+            val view = requireSignedInClient().join(OutingCode.parse(code)!!)
+            saveShared(SharedOutingState(view.outing.code, view))
+            // Bring the golfer's own scores over so the group sees the round so far.
+            if (view.outing.courseSlug == _state.value.round.courseSlug) {
+                _state.value.round.scores.forEach { (hole, strokes) -> queueScore(view.outing.code, hole, strokes) }
+                flushPending()
+            }
+        }
+    }
+
+    fun refreshShared() {
+        val shared = _state.value.shared ?: return
+        if (!_state.value.signedIn) return
+        flushPending()
+        guarded {
+            val view = requireClient().outing(OutingCode.parse(shared.code)!!)
+            saveShared(SharedOutingState(view.outing.code, view))
+        }
+    }
+
+    /** Saves games for the shared outing. [games] must already be validated (see [com.openscaffoldlabs.spokanegolf.core.Money]). */
+    fun saveSharedGames(games: List<GameConfig>) {
+        val shared = _state.value.shared ?: return
+        guarded {
+            val view = requireSignedInClient().putGames(OutingCode.parse(shared.code)!!, games)
+            saveShared(SharedOutingState(view.outing.code, view))
+        }
+    }
+
+    fun finishSharedOuting(voidUnfinished: Boolean) {
+        val shared = _state.value.shared ?: return
+        guarded {
+            val code = OutingCode.parse(shared.code)!!
+            val voidKinds = if (voidUnfinished) {
+                shared.view?.settlement?.games?.filter { it.status.name != "SETTLED" }?.map { it.gameKind }.orEmpty()
+            } else {
+                emptyList()
+            }
+            val view = requireSignedInClient().finalize(code, voidKinds)
+            saveShared(SharedOutingState(view.outing.code, view))
+            notice("The outing is finished. The tab below is final.")
+        }
+    }
+
+    /** Stops showing the shared outing on this phone. Nothing is deleted on the server. */
+    fun leaveSharedOuting() = saveShared(null)
+
+    private fun requireSignedInClient(): SpokaneApiClient {
+        val api = requireClient()
+        if (!api.isSignedIn) throw ApiException.NotSignedIn()
+        return api
+    }
+
+    private fun saveShared(value: SharedOutingState?) {
+        deps.shared.save(value)
+        _state.update { it.copy(shared = value) }
+    }
+
+    // ---- Phone-only scorecard --------------------------------------------------------------------------------------
+
+    fun startLocalOuting(courseSlug: String, otherNames: List<String>) {
+        if (!SpokaneCourseAllowlist.isAllowed(courseSlug)) return notice(SpokaneCourseAllowlist.NOT_ALLOWED_MESSAGE)
+        val me = _state.value.profile.name.ifBlank { _state.value.account?.name ?: "You" }
+        val others = otherNames.map { it.trim().take(40) }.filter { it.isNotEmpty() }.take(LocalOuting.MAX_PLAYERS - 1)
+        val players = listOf(LocalPlayer(LocalOuting.YOU, me)) + others.mapIndexed { i, n -> LocalPlayer("p${i + 2}", n) }
+        val mine = _state.value.round.takeIf { it.courseSlug == courseSlug }?.scores.orEmpty()
+        saveLocal(LocalOuting(courseSlug, players, scores = mapOf(LocalOuting.YOU to mine)))
+    }
+
+    fun addLocalPlayer(name: String) {
+        val local = _state.value.localOuting ?: return
+        val clean = name.trim().take(40)
+        if (clean.isEmpty() || local.players.size >= LocalOuting.MAX_PLAYERS) return
+        val nextId = "p${(local.players.mapNotNull { it.id.removePrefix("p").toIntOrNull() }.maxOrNull() ?: 1) + 1}"
+        saveLocal(local.copy(players = local.players + LocalPlayer(nextId, clean)))
+    }
+
+    fun removeLocalPlayer(id: String) {
+        val local = _state.value.localOuting ?: return
+        if (id == LocalOuting.YOU) return
+        saveLocal(local.copy(players = local.players.filter { it.id != id }, scores = local.scores - id))
+    }
+
+    fun setLocalScore(playerId: String, hole: Int, strokes: Int?) {
+        val local = _state.value.localOuting ?: return
+        if (playerId == LocalOuting.YOU) return setOwnScore(hole, strokes)
+        if (local.players.none { it.id == playerId } || hole !in Scoring.HOLES || (strokes != null && strokes !in Scoring.STROKES)) return
+        val mine = local.scores[playerId].orEmpty()
+        saveLocal(local.copy(scores = local.scores + (playerId to (if (strokes == null) mine - hole else mine + (hole to strokes)))))
+    }
+
+    fun saveLocalGames(games: List<GameConfig>) {
+        val local = _state.value.localOuting ?: return
+        saveLocal(local.copy(games = games))
+    }
+
+    fun setWolfPick(hole: Int, pick: WolfPick?) {
+        val local = _state.value.localOuting ?: return
+        if (hole !in Scoring.HOLES) return
+        saveLocal(local.copy(wolfPicks = if (pick == null) local.wolfPicks - hole else local.wolfPicks + (hole to pick)))
+    }
+
+    fun endLocalOuting() = saveLocal(null)
+
+    private fun saveLocal(value: LocalOuting?) {
+        deps.local.save(value)
+        _state.update { it.copy(localOuting = value) }
+    }
+
+    fun gameKindsInOrder(): List<GameKind> = GameKind.entries
+}
