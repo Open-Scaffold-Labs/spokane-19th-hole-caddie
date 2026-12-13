@@ -76,7 +76,7 @@ class SyncCoordinator(
         val lock = Any()
         /** Scores the server accepted. It cannot delete them, so they can no longer be cancelled. */
         val delivered = mutableSetOf<ScoreKey>()
-        /** Scores being sent, or that failed in a way that may have committed them. They cannot be cancelled either. */
+        /** Scores whose request is on the wire right now. After it ends, the saved possibly-sent flag on the queued score takes over. */
         val inFlight = mutableSetOf<ScoreKey>()
         var outbox: ScoreOutbox = store.load()
     }
@@ -149,6 +149,7 @@ class SyncCoordinator(
         synchronized(lock) {
             val key = ScoreKey(code, hole, golferId, session.golferId, session.tenantId, server)
             if (key in delivered || key in inFlight) return CancelResult.ALREADY_SENT
+            if (outbox.isPossiblySent(outingCode, hole, golferId, session.golferId, session.tenantId, server)) return CancelResult.ALREADY_SENT
             val before = outbox.pending
             if (!outbox.cancel(outingCode, hole, golferId, session.golferId, session.tenantId, server)) return CancelResult.NOTHING_WAITING
             try {
@@ -202,25 +203,51 @@ class SyncCoordinator(
                     finish(post)
                     continue
                 }
-                // Claim the score for sending. A clear that won the lock first removed it from the queue; skip it.
+                // Claim the score for sending. A clear that won the lock first removed it from the queue; skip it. The
+                // possibly-sent flag is saved before the request leaves, so a restart mid-send still remembers it.
+                var claimError = false
                 val claimed = synchronized(lock) {
-                    (post in outbox.pending).also { if (it) inFlight += post.key(server) }
+                    if (post !in outbox.pending) return@synchronized null
+                    val flagged = if (post.possiblySent == true) post else post.copy(possiblySent = true)
+                    if (flagged !== post) {
+                        val before = outbox.pending
+                        outbox.replace(post, flagged)
+                        try {
+                            store.save(outbox)
+                        } catch (e: Exception) {
+                            outbox = ScoreOutbox(before.toMutableList())
+                            claimError = true
+                            return@synchronized null
+                        }
+                    }
+                    inFlight += post.key(server)
+                    flagged
                 }
-                if (!claimed) continue
+                if (claimError) {
+                    skipped = SkipReason.OFFLINE // the doubt could not be written down, so nothing is sent
+                    break
+                }
+                if (claimed == null) continue
                 try {
                     latest = client.putScore(code, ScoreRequest(post.hole, post.strokes, post.golferId), using = session)
                     sent += 1
                     synchronized(lock) { inFlight -= post.key(server); delivered += post.key(server) }
-                    finish(post)
+                    finish(claimed)
                     failures = 0
                     nextAttemptAtMillis = 0
                 } catch (e: ApiException) {
-                    // Only a certain non-commit makes it a waiting score again that may be cancelled. After a timeout or a
-                    // lost answer the server may have it, so it stays claimed until a later send confirms what happened.
-                    if (!e.mayHaveReachedServer || e.isPermanentRejection) synchronized(lock) { inFlight -= post.key(server) }
+                    synchronized(lock) { inFlight -= post.key(server) }
+                    // Possibly-sent is sticky: only a confirmed send settles it. A certain non-commit puts back the doubt the
+                    // score had before this attempt (none for a first try), and never clears an earlier attempt's doubt.
+                    if (!e.mayHaveReachedServer && post.possiblySent == false) settleBack(claimed, post)
                     if (e.isPermanentRejection) {
-                        dropped += Dropped(post, e.message)
-                        finish(post)
+                        // The server refused this attempt, which says nothing about an earlier timed-out one. If that one may
+                        // have committed, keep the score queued and uncancellable rather than silently dropping it.
+                        if (!post.maybeOnServer) {
+                            dropped += Dropped(post, e.message)
+                            finish(post)
+                            finish(claimed)
+                        }
                         continue
                     }
                     if (e is ApiException.Offline) {
@@ -259,6 +286,19 @@ class SyncCoordinator(
         }
         val outcome = client.logout()
         return SignOutReport(discarded, outcome.serverRevoked, outcome.revocationSaved)
+    }
+
+    /** Puts a score back to how it was before its claim (never sent). If that cannot be saved the doubt stays, which is safe. */
+    private fun settleBack(claimed: PendingScorePost, original: PendingScorePost) {
+        synchronized(lock) {
+            val before = outbox.pending
+            if (!outbox.replace(claimed, original)) return
+            try {
+                store.save(outbox)
+            } catch (e: Exception) {
+                outbox = ScoreOutbox(before.toMutableList())
+            }
+        }
     }
 
     private fun finish(post: PendingScorePost) {

@@ -23,7 +23,18 @@ data class PendingScorePost(
      * by an older version: its server is unknown, so it is kept but never sent anywhere.
      */
     val serverUrl: String? = null,
+    /**
+     * Whether an attempt to send this score may have reached the server (it was claimed for sending, or failed in a way
+     * that may have committed it). Saved before the request leaves, so it survives a restart, and sticky: only a confirmed
+     * send settles it. Null on a score saved by an older version that did not record it; that is read as possibly sent,
+     * because the file cannot say whether an attempt was ever made and wrongly allowing a clear would leave a hidden score
+     * on the server. See [maybeOnServer].
+     */
+    val possiblySent: Boolean? = null,
 ) {
+    /** True unless the score is known never to have left the phone. */
+    val maybeOnServer: Boolean get() = possiblySent != false
+
     fun isAuthoredBy(golferId: String, tenantId: String): Boolean = authorGolferId == golferId && this.tenantId == tenantId
     fun isBoundTo(serverUrl: String): Boolean = this.serverUrl == serverUrl
 }
@@ -56,7 +67,10 @@ class ScoreOutbox(private val items: MutableList<PendingScorePost> = mutableList
         if (hole !in Scoring.HOLES) throw ScoreOutboxException("Pick a hole from 1 to 18.")
         if (strokes !in Scoring.STROKES) throw ScoreOutboxException("Enter strokes from 1 to 20.")
         if (serverUrl.isEmpty()) throw ScoreOutboxException("Add a server address to share scores.")
-        val post = PendingScorePost(code, hole, strokes, golferId, authorGolferId, tenantId, nowMillis, serverUrl)
+        // A newer number for a hole whose older number may be on the server inherits that doubt: clearing it would still
+        // leave the older number there.
+        val replaced = items.filter { it.outingCode == code && it.hole == hole && it.golferId == golferId && it.isAuthoredBy(authorGolferId, tenantId) && it.isBoundTo(serverUrl) }
+        val post = PendingScorePost(code, hole, strokes, golferId, authorGolferId, tenantId, nowMillis, serverUrl, possiblySent = replaced.any { it.maybeOnServer })
         items.removeAll { it.outingCode == code && it.hole == hole && it.golferId == golferId && it.isAuthoredBy(authorGolferId, tenantId) && it.isBoundTo(serverUrl) }
         if (items.size >= CAPACITY) throw ScoreOutboxException("Too many scores are waiting to send. Connect to the internet to send them.")
         items += post
@@ -86,6 +100,22 @@ class ScoreOutbox(private val items: MutableList<PendingScorePost> = mutableList
         return items.removeAll {
             it.outingCode == code && it.hole == hole && it.golferId == golferId && it.isAuthoredBy(authorGolferId, tenantId) && it.isBoundTo(serverUrl)
         }
+    }
+
+    /** True when a waiting score for this hole may already be on the server. */
+    fun isPossiblySent(outingCode: String, hole: Int, golferId: String?, authorGolferId: String, tenantId: String, serverUrl: String): Boolean {
+        val code = OutingCode.normalizeForServer(outingCode) ?: return false
+        return items.any {
+            it.outingCode == code && it.hole == hole && it.golferId == golferId && it.isAuthoredBy(authorGolferId, tenantId) && it.isBoundTo(serverUrl) && it.maybeOnServer
+        }
+    }
+
+    /** Swaps one exact entry for another, keeping its place in the queue. False when it is no longer queued. */
+    fun replace(old: PendingScorePost, new: PendingScorePost): Boolean {
+        val at = items.indexOf(old)
+        if (at < 0) return false
+        items[at] = new
+        return true
     }
 
     /** Removes a score once the server has accepted it (or refused it for good). Only an exact match is removed. */

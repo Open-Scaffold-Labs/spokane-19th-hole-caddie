@@ -193,7 +193,7 @@ class SyncCoordinatorTest {
         sync.queueScore("K7M2PQ", 7, 5)
         val reloaded = FileOutboxStore(file).load()
         assertEquals(1, reloaded.count)
-        assertEquals(PendingScorePost("K7M2PQ", 7, 5, null, "golferA", "tenant1", now, "http://api.test"), reloaded.pending.single())
+        assertEquals(PendingScorePost("K7M2PQ", 7, 5, null, "golferA", "tenant1", now, "http://api.test", possiblySent = true), reloaded.pending.single())
         file.writeText("not json")
         assertTrue(FileOutboxStore(file).load().isEmpty)
     }
@@ -280,14 +280,17 @@ class SyncCoordinatorTest {
         }
     }
 
-    @Test fun p2_aLaterRejectionOfTheRetryMakesItNotSentAgain() {
+    @Test fun p2_aLaterRejectionOfTheRetryDoesNotErasePossiblySent() {
         val script = Script(mutableListOf(null, err403))
         val sync = setup(script)
         sync.queueScore("K7M2PQ", 3, 5)
         assertEquals(SyncCoordinator.CancelResult.ALREADY_SENT, sync.cancelQueued("K7M2PQ", 3))
         now += SyncBackoff.delayMillis(1) + 1
-        assertEquals(1, sync.flush().dropped.size) // the server says it never took it
-        assertEquals(SyncCoordinator.CancelResult.NOTHING_WAITING, sync.cancelQueued("K7M2PQ", 3))
+        val report = sync.flush()
+        assertTrue(report.dropped.isEmpty()) // never silently dropped: the first attempt may have committed
+        assertEquals(1, sync.pendingCount)
+        assertEquals(SyncCoordinator.CancelResult.ALREADY_SENT, sync.cancelQueued("K7M2PQ", 3))
+        assertEquals(1, sync.pendingCount)
     }
 
     @Test fun p2_aLaterSuccessfulRetryKeepsTheClearRefused() {
@@ -323,5 +326,102 @@ class SyncCoordinatorTest {
             gate.release.countDown()
             sending.shutdownNow()
         }
+    }
+
+    /** Replies in order; a null entry fails before anything was written, otherwise a (status, body) reply. */
+    private class Steps(val steps: MutableList<Any>) : HttpTransport {
+        override fun send(request: HttpRequest): HttpResponse {
+            @Suppress("UNCHECKED_CAST")
+            return when (val step = steps.removeAt(0)) {
+                "timeout" -> throw TransportFailure("timeout", beforeSend = false)
+                "refused" -> throw TransportFailure("refused", beforeSend = true)
+                else -> (step as Pair<Int, String>).let { HttpResponse(it.first, it.second.toByteArray()) }
+            }
+        }
+    }
+
+    private fun fileCoordinator(file: File, transport: HttpTransport) =
+        SyncCoordinator(SpokaneApiClient("http://api.test", tokens.also { it.save(StoredSession("tokA", "golferA", "tenant1")) }, transport), FileOutboxStore(file)) { now }
+
+    @Test fun t1_possiblySentSurvivesARestartSoTheClearIsStillRefused() {
+        val file = File.createTempFile("outbox", ".json").apply { deleteOnExit() }
+        fileCoordinator(file, Steps(mutableListOf("timeout"))).queueScore("K7M2PQ", 3, 5)
+        // A new process: a fresh store and coordinator read only what is on disk.
+        val restarted = fileCoordinator(file, Steps(mutableListOf()))
+        assertEquals(1, restarted.pendingCount)
+        assertEquals(SyncCoordinator.CancelResult.ALREADY_SENT, restarted.cancelQueued("K7M2PQ", 3))
+        assertEquals(1, restarted.pendingCount)
+    }
+
+    @Test fun t1_aScoreThatNeverLeftThePhoneIsStillCancellableAfterARestart() {
+        val file = File.createTempFile("outbox", ".json").apply { deleteOnExit() }
+        fileCoordinator(file, Steps(mutableListOf("refused"))).queueScore("K7M2PQ", 3, 5)
+        assertEquals(false, FileOutboxStore(file).load().pending.single().possiblySent)
+        val restarted = fileCoordinator(file, Steps(mutableListOf()))
+        assertEquals(SyncCoordinator.CancelResult.CANCELLED, restarted.cancelQueued("K7M2PQ", 3))
+    }
+
+    @Test fun t1_theClaimIsOnDiskBeforeTheRequestLeavesThePhone() {
+        val file = File.createTempFile("outbox", ".json").apply { deleteOnExit() }
+        val gate = Gated(200 to outingJson)
+        val sync = fileCoordinator(file, gate)
+        sync.enqueue("K7M2PQ", 3, 5)
+        assertEquals(false, FileOutboxStore(file).load().pending.single().possiblySent)
+        val sending = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            val report = sending.submit<SyncCoordinator.Report> { sync.flush(force = true) }
+            assertTrue(gate.started.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            // The process could die here; what a restart would read already says the score may be on the server.
+            assertEquals(true, FileOutboxStore(file).load().pending.single().possiblySent)
+            gate.release.countDown()
+            assertEquals(1, report.get(10, java.util.concurrent.TimeUnit.SECONDS).sent)
+        } finally {
+            gate.release.countDown()
+            sending.shutdownNow()
+        }
+        assertTrue(FileOutboxStore(file).load().isEmpty)
+    }
+
+    @Test fun t1_anOldQueueFileWithoutTheFlagIsReadAsPossiblySent() {
+        val file = File.createTempFile("outbox", ".json").apply { deleteOnExit() }
+        file.writeText("""{"items":[{"outingCode":"K7M2PQ","hole":3,"strokes":5,"authorGolferId":"golferA","tenantId":"tenant1","queuedAtMillis":1,"serverUrl":"http://api.test"}]}""")
+        val post = FileOutboxStore(file).load().pending.single()
+        assertNull(post.possiblySent)
+        assertTrue(post.maybeOnServer)
+        assertEquals(SyncCoordinator.CancelResult.ALREADY_SENT, fileCoordinator(file, Steps(mutableListOf())).cancelQueued("K7M2PQ", 3))
+    }
+
+    @Test fun t2_aLaterPreSendFailureKeepsTheEarlierTimeoutsDoubt() {
+        val file = File.createTempFile("outbox", ".json").apply { deleteOnExit() }
+        val sync = fileCoordinator(file, Steps(mutableListOf("timeout", "refused")))
+        sync.queueScore("K7M2PQ", 3, 5)
+        now += SyncBackoff.delayMillis(1) + 1
+        assertEquals(0, sync.flush().sent)
+        assertEquals(SyncCoordinator.CancelResult.ALREADY_SENT, sync.cancelQueued("K7M2PQ", 3))
+        assertEquals(true, FileOutboxStore(file).load().pending.single().possiblySent)
+    }
+
+    @Test fun t2_aLaterRejectionKeepsTheLocalScoreAndRefusesTheClearAfterARestart() {
+        val file = File.createTempFile("outbox", ".json").apply { deleteOnExit() }
+        val sync = fileCoordinator(file, Steps(mutableListOf("timeout", err403)))
+        sync.queueScore("K7M2PQ", 3, 5)
+        now += SyncBackoff.delayMillis(1) + 1
+        assertTrue(sync.flush().dropped.isEmpty())
+        val restarted = fileCoordinator(file, Steps(mutableListOf()))
+        assertEquals(1, restarted.pendingCount)
+        assertEquals(SyncCoordinator.CancelResult.ALREADY_SENT, restarted.cancelQueued("K7M2PQ", 3))
+    }
+
+    @Test fun t2_aRejectionOfAFirstAttemptStillDropsTheScore() {
+        val sync = fileCoordinator(File.createTempFile("outbox", ".json").apply { deleteOnExit() }, Steps(mutableListOf(err403)))
+        assertEquals(1, sync.queueScore("K7M2PQ", 3, 5).dropped.size)
+        assertEquals(0, sync.pendingCount)
+    }
+
+    @Test fun t2_aNewerScoreForTheSameHoleInheritsTheDoubt() {
+        val sync = fileCoordinator(File.createTempFile("outbox", ".json").apply { deleteOnExit() }, Steps(mutableListOf("timeout", "refused")))
+        sync.queueScore("K7M2PQ", 3, 5)
+        sync.queueScore("K7M2PQ", 3, 4) // replaces the waiting 5; the 5 may be on the server
+        assertEquals(SyncCoordinator.CancelResult.ALREADY_SENT, sync.cancelQueued("K7M2PQ", 3))
     }
 }
