@@ -253,23 +253,31 @@ export function createApp(config: Config, pool: Pool): Server {
     return new ApiError(429, "rate_limited", "Too many tries with outing codes. Wait a few minutes and try again.");
   }
 
-  /** Counts the failed lookup against the golfer and the client address, then answers 404. */
-  function codeNotFound(s: Session, ip: string): never {
-    codeByGolfer.record(s.golferId);
-    codeByAddress.record(ip);
-    throw notFound(NO_OUTING);
-  }
-
   interface Found {
     code: string;
     id: string;
     member: boolean;
   }
 
-  /** Turns what a golfer typed into an outing. Blocked first if this golfer or address has failed too often. A code
-   * that is malformed, unknown, or not visible to the caller is the same 404 and counts as a failed try. */
-  async function findOuting(c: Conn, s: Session, ip: string, rawCode: string): Promise<Found> {
-    if (codeByGolfer.isBlocked(s.golferId) || codeByAddress.isBlocked(ip)) throw tooManyCodeTries();
+  /** Reserves one attempt for this golfer and this address, synchronously, so a burst of concurrent requests cannot all
+   * pass a check before any of them is counted. Returns a function that refunds the attempt. */
+  function reserveCodeAttempt(s: Session, ip: string): () => void {
+    if (!codeByGolfer.allow(s.golferId)) throw tooManyCodeTries();
+    if (!codeByAddress.allow(ip)) {
+      codeByGolfer.release(s.golferId);
+      throw tooManyCodeTries();
+    }
+    return () => {
+      codeByGolfer.release(s.golferId);
+      codeByAddress.release(ip);
+    };
+  }
+
+  /** Turns what a golfer typed into an outing. The attempt is counted BEFORE the lookup is awaited and refunded only
+   * when the lookup succeeds (`accept` says the golfer may use this outing). A code that is malformed, unknown, or not
+   * usable by the caller is the same 404 and stays counted. */
+  async function findOuting(c: Conn, s: Session, ip: string, rawCode: string, accept: (f: Found) => Promise<boolean>): Promise<Found> {
+    const refund = reserveCodeAttempt(s, ip);
     let decoded = rawCode;
     try {
       decoded = decodeURIComponent(rawCode);
@@ -277,17 +285,18 @@ export function createApp(config: Config, pool: Pool): Server {
       /* keep the raw text; it fails normalization */
     }
     const code = normalizeOutingCode(decoded);
-    if (!code) return codeNotFound(s, ip);
+    if (!code) throw notFound(NO_OUTING);
     const id = await repo.outingIdForCode(c, code);
-    if (!id) return codeNotFound(s, ip);
-    return { code, id, member: await repo.isPlayer(c, s.golferId, id) };
+    if (!id) throw notFound(NO_OUTING);
+    const found: Found = { code, id, member: await repo.isPlayer(c, s.golferId, id) };
+    if (!(await accept(found))) throw notFound(NO_OUTING);
+    refund();
+    return found;
   }
 
   /** A signed-in player of the outing (the creator is always one), or the same 404. */
-  async function findMemberOuting(c: Conn, s: Session, ip: string, rawCode: string): Promise<Found> {
-    const found = await findOuting(c, s, ip, rawCode);
-    if (!found.member) return codeNotFound(s, ip);
-    return found;
+  function findMemberOuting(c: Conn, s: Session, ip: string, rawCode: string): Promise<Found> {
+    return findOuting(c, s, ip, rawCode, async (f) => f.member);
   }
 
   async function viewOf(c: Conn, found: Found) {
@@ -335,10 +344,9 @@ export function createApp(config: Config, pool: Pool): Server {
 
   async function join(s: Session, ip: string, rawCode: string) {
     return withTx(pool, T, s.golferId, async (c) => {
-      const found = await findOuting(c, s, ip, rawCode);
+      // Already in, or an open outing: usable. A finished outing looks exactly like a missing one to an outsider.
+      const found = await findOuting(c, s, ip, rawCode, async (f) => f.member || (await repo.isOutingOpen(c, T, f.id)));
       if (!found.member) {
-        // A finished outing looks exactly like a missing one to someone who is not in it.
-        if (!(await repo.isOutingOpen(c, T, found.id))) return codeNotFound(s, ip);
         try {
           await repo.joinOuting(c, T, s.golferId, found.id);
         } catch (err) {

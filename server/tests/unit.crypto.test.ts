@@ -69,18 +69,24 @@ describe("rate limiter", () => {
   });
 });
 
-describe("rate limiter, failure counting", () => {
-  it("blocks only after the recorded failures reach the limit, without counting the check itself", () => {
+describe("rate limiter, reserve and refund", () => {
+  it("counts a reservation immediately and gives it back on release", () => {
     let now = 0;
     const limiter = new RateLimiter(2, 1000, () => now);
-    assert.equal(limiter.isBlocked("k"), false);
-    assert.equal(limiter.isBlocked("k"), false);
-    limiter.record("k");
-    assert.equal(limiter.isBlocked("k"), false);
-    limiter.record("k");
-    assert.equal(limiter.isBlocked("k"), true);
+    assert.equal(limiter.allow("k"), true);
+    assert.equal(limiter.allow("k"), true);
+    assert.equal(limiter.allow("k"), false);
+    limiter.release("k");
+    assert.equal(limiter.allow("k"), true);
+    assert.equal(limiter.allow("k"), false);
     now += 1001;
-    assert.equal(limiter.isBlocked("k"), false);
+    assert.equal(limiter.allow("k"), true);
+  });
+
+  it("reserving synchronously means a burst never exceeds the limit", async () => {
+    const limiter = new RateLimiter(5, 1000);
+    const results = await Promise.all(Array.from({ length: 30 }, async () => limiter.allow("k")));
+    assert.equal(results.filter(Boolean).length, 5);
   });
 });
 

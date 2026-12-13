@@ -406,14 +406,21 @@ expect "tenant B: cannot change A's scores, games or outing -> 0 rows" "$APP" "$
 expect "tenant B: A's outing and scores are intact" owner UNSET UNSET "SELECT (SELECT status FROM $S.outings WHERE id='$O1')||':'||(SELECT count(*) FROM $S.outing_hole_scores WHERE outing_id='$O1')||':'||(SELECT count(*) FROM $S.golfer_bag_clubs WHERE golfer_id='$GA')" "open:3:3"
 expect_error "tenant B: cannot create an account row in tenant A" "$APP" "$OTHER" "$GF" "INSERT INTO $S.golfer_accounts (tenant_id, golfer_id, email, password_hash) VALUES ('$CITY','$GF','f@example.org','$HASH_OK')" "42501" "new row violates row-level security policy for table \"golfer_accounts\""
 setup "$APP" "$CITY" "$GE" "INSERT INTO $S.golfer_sessions (tenant_id, golfer_id, token_hash, expires_at) VALUES ('$CITY','$GE',$SX, now() + interval '30 days')"
-expect "tenant B: a tenant B context cannot resolve a live tenant A token (asking for tenant A)" "$APP" "$OTHER" "$GF" "SELECT count(*) FROM $S.auth_resolve_session('$CITY', $SX)" "0"
-expect "tenant B: a tenant B context cannot resolve a live tenant A token (asking for tenant B)" "$APP" "$OTHER" "$GF" "SELECT count(*) FROM $S.auth_resolve_session('$OTHER', $SX)" "0"
+expect "fixed tenant B context: does not resolve a live tenant A token (asking for tenant A)" "$APP" "$OTHER" "$GF" "SELECT count(*) FROM $S.auth_resolve_session('$CITY', $SX)" "0"
+expect "fixed tenant B context: does not resolve a live tenant A token (asking for tenant B)" "$APP" "$OTHER" "$GF" "SELECT count(*) FROM $S.auth_resolve_session('$OTHER', $SX)" "0"
 expect "tenant A control: the same token resolves in tenant A's own context" "$APP" "$CITY" "" "SELECT tenant_id||':'||golfer_id FROM $S.auth_resolve_session('$CITY', $SX)" "$CITY:$GE"
 expect "session: no tenant context resolves nothing" "$APP" UNSET UNSET "SELECT count(*) FROM $S.auth_resolve_session('$CITY', $SX)" "0"
 expect "session: a tenant A context asking for tenant B's id resolves nothing" "$APP" "$CITY" "" "SELECT count(*) FROM $S.auth_resolve_session('$OTHER', $SX)" "0"
-expect "login lookup: tenant B context cannot read tenant A's password hash with the right email (asking for A)" "$APP" "$OTHER" "$GF" "SELECT count(*) FROM $S.auth_account_for_login('$CITY', 'a@example.org')" "0"
-expect "login lookup: tenant B context cannot read tenant A's password hash with the right email (asking for B)" "$APP" "$OTHER" "$GF" "SELECT count(*) FROM $S.auth_account_for_login('$OTHER', 'a@example.org')" "0"
+expect "login lookup: fixed tenant B context does not read tenant A's hash with the right email (asking for A)" "$APP" "$OTHER" "$GF" "SELECT count(*) FROM $S.auth_account_for_login('$CITY', 'a@example.org')" "0"
+expect "login lookup: fixed tenant B context does not read tenant A's hash with the right email (asking for B)" "$APP" "$OTHER" "$GF" "SELECT count(*) FROM $S.auth_account_for_login('$OTHER', 'a@example.org')" "0"
 expect "login lookup: tenant A context asking for tenant B's id reads nothing" "$APP" "$CITY" "" "SELECT count(*) FROM $S.auth_account_for_login('$OTHER', 'a@example.org')" "0"
+# Honest limit (CTO decision item, server/README.md): the app role sets app.tenant_id itself, so a holder of that credential
+# can switch the context to tenant A and the pre-auth functions then answer. The functions keep an honest process inside
+# the tenant it set; they are not a defense against a compromised app credential.
+expect "KNOWN LIMIT: an app credential that sets its own context to tenant A CAN resolve a tenant A token (no defense against a compromised app role)" "$APP" "$OTHER" "$GF" "SELECT set_config('app.tenant_id','$CITY',true) \\g /dev/null
+SELECT tenant_id||':'||golfer_id FROM $S.auth_resolve_session('$CITY', $SX)" "$CITY:$GE"
+expect "KNOWN LIMIT: an app credential that sets its own context to tenant A CAN read tenant A's password hash lookup" "$APP" "$OTHER" "$GF" "SELECT set_config('app.tenant_id','$CITY',true) \\g /dev/null
+SELECT count(*) FROM $S.auth_account_for_login('$CITY', 'a@example.org')" "1"
 expect "tenant B: the golfer-less context in B resolves no A accounts" "$APP" "$OTHER" "" "SELECT count(*) FROM $S.auth_account_for_login('$OTHER', 'a@example.org')" "0"
 for ctx in "UNSET|$GA|tenant unset" "|$GA|tenant empty" "$CITY|UNSET|golfer unset" "$CITY||golfer empty"; do
   IFS='|' read -r ct cg label <<<"$ctx"

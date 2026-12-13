@@ -581,6 +581,35 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
       }
     });
 
+    it("a concurrent burst of wrong codes can never exceed the limit", async () => {
+      const limited = await startApi(cluster.apiUrl, CITY_TENANT, { codeRateLimitMax: 5 });
+      try {
+        const g = await registerGolfer(limited, "Burst");
+        const codes = Array.from({ length: 30 }, (_, i) => `ZZZZ${"23456789"[i % 8]}${"23456789"[(i >> 3) % 8]}`);
+        const replies = await Promise.all(codes.map((c) => call(limited, "GET", `/api/v1/outings/${c}`, { token: g.token })));
+        const statuses = replies.map((r) => r.status);
+        assert.equal(statuses.filter((s) => s === 404).length, 5, "exactly the limit get through to a lookup");
+        assert.equal(statuses.filter((s) => s === 429).length, 25);
+        assert.equal(statuses.filter((s) => s !== 404 && s !== 429).length, 0);
+      } finally {
+        await limited.close();
+      }
+    });
+
+    it("a burst of concurrent valid lookups is refunded, so a legitimate burst is not throttled", async () => {
+      const limited = await startApi(cluster.apiUrl, CITY_TENANT, { codeRateLimitMax: 3 });
+      try {
+        const g = await registerGolfer(limited, "Legit Burst");
+        const own = await call(limited, "POST", "/api/v1/outings", { token: g.token, body: { courseSlug: "downriver" } });
+        const replies = await Promise.all(Array.from({ length: 3 }, () => call(limited, "GET", `/api/v1/outings/${own.body.outingCode}`, { token: g.token })));
+        assert.deepEqual(replies.map((r) => r.status), [200, 200, 200]);
+        const more = await Promise.all(Array.from({ length: 3 }, () => call(limited, "GET", `/api/v1/outings/${own.body.outingCode}`, { token: g.token })));
+        assert.deepEqual(more.map((r) => r.status), [200, 200, 200]);
+      } finally {
+        await limited.close();
+      }
+    });
+
     it("the client address is limited too: fresh accounts from one address share the budget", async () => {
       const limited = await startApi(cluster.apiUrl, CITY_TENANT, { codeRateLimitMax: 3 });
       try {
@@ -644,8 +673,8 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
   });
 
   // ---- pre-auth functions are tenant scoped on their own -----------------------------------------------------------
-  describe("auth functions are tenant scoped independently of the server", () => {
-    it("the app role in tenant B's context cannot resolve a tenant A token or read a tenant A password hash", async () => {
+  describe("auth functions keep an honest process inside the tenant it set (not a defense against a compromised app credential)", () => {
+    it("with a fixed tenant B context the functions do not return tenant A's token or password hash", async () => {
       const g = await registerGolfer(api, "Scoped");
       const hash = createHash("sha256").update(g.token).digest("hex");
       const resolve = (ctxTenant: string, asked: string) =>

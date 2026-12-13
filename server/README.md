@@ -65,7 +65,7 @@ The 6-character code is both an identifier and the way in, so every code route (
 code that is malformed, unknown, in another tenant, finished (to a non-member), or simply not yours with the identical
 404 `We couldn't find an open outing with that code.` Each such failed try counts against the golfer account and, separately,
 the client address; past the limit every code route answers 429 `Too many tries with outing codes. Wait a few minutes and try again.`
-Successful lookups are never counted, so scoring 18 holes is never throttled. Creating an outing is not a code attempt.
+An attempt is reserved (counted) before the lookup is awaited and refunded only when the lookup succeeds, so a burst of concurrent wrong codes can never exceed the limit; a legitimate burst is throttled only if more lookups are in flight at the same instant than the limit. Scoring 18 holes one request at a time is never throttled. Creating an outing is not a code attempt.
 
 Codes are matched like the phone does (`OutingCode.swift`): case, spaces and dashes are ignored, and the code must use the
 alphabet `23456789ABCDEFGHJKMNPQRSTUVWXYZ`.
@@ -104,21 +104,38 @@ skipped only with `SPOKANE_SKIP_INTEGRATION=1`; with no Postgres and no flag the
 server tests check that the server emits exactly (or, for live responses, structurally) the same JSON.
 `UPDATE_FIXTURES=1 npm test` rewrites `outing-view.json` from the deterministic scenario in `tests/unit.view.test.ts`.
 
-## Pre-auth database functions: CTO decision item
+## CTO decision items
 
-`auth_account_for_login(p_tenant, p_email)` and `auth_resolve_session(p_tenant, p_token_hash)` are SECURITY DEFINER functions the
-app role (`spokane_golf_app`) can call before a golfer is known. Each one is tenant scoped on its own: `p_tenant` must equal
-`app.tenant_id` and match the row, so a compromised API process running in tenant B's context cannot resolve a tenant A token or
-read a tenant A password hash even with the right token hash or email. What remains: the API process can still read hashes in
-its own tenant. **Decision for the CTO:** later, move these two functions behind a separate least-privilege auth role (a
-second LOGIN role that owns only the pre-auth path and has no access to outing data), so the process that handles outing
-traffic never holds the ability to look up credentials. Not done in Phase 0.
+### Session context is set by the app role itself (0001 model, unchanged)
+
+Every row level security policy and both pre-auth functions key on `app.tenant_id` and `app.golfer_id`, which the API sets with
+`set_config(..., true)` inside each transaction as `spokane_golf_app`. That is the CTO-approved 0001 model and Phase 0 does not
+change it. What it does and does not protect:
+
+- **It protects** against bugs and against a request that is not authenticated: with the context unset or set to another golfer or
+  tenant, policies return no rows, and the API only sets the context from a verified session.
+- **It does not protect** against someone who holds the app role's database credential. That role can set `app.tenant_id` to any
+  tenant (and `app.golfer_id` to any golfer in it) before calling anything, so row level security and the checks inside
+  `auth_account_for_login(p_tenant, p_email)` and `auth_resolve_session(p_tenant, p_token_hash)` do not stop it. Those two
+  functions check that `p_tenant` equals the context and the row, which keeps an honest process inside the tenant it set; they
+  are not a defense against a compromised app credential. `scripts/verify-migrations.sh` records this behavior in a check
+  rather than hiding it.
+
+**Decision for the CTO, options for a later phase** (neither is done in Phase 0):
+
+1. Move `auth_account_for_login` and `auth_resolve_session` to a separate NOLOGIN `spokane_golf_auth` role that the API assumes
+   (`SET LOCAL ROLE`) only for the pre-auth step, so outing traffic never runs as a role that can look up credentials. This
+   narrows what the app role can read; it does not by itself stop the app credential from choosing its tenant.
+2. Per-tenant database credentials (one login role per tenant, with the tenant fixed by the role rather than by a setting the
+   caller chooses), so a credential for tenant B cannot act as tenant A. This is what actually closes the gap, at the cost of
+   one connection pool per tenant.
 
 ## Known limits
 - **Registration reveals whether an email already has an account** (`email_taken`, 409). Login is generic, but registration is an
   account-enumeration endpoint until email verification exists. The per-address rate limit only slows it. Known gap, not fixed.
-- The rate limiter is in memory and per client address as the socket sees it. Behind a proxy every request shares one
-  address until a trusted-proxy setting is added.
+- The rate limiters (auth and outing-code) are in memory and per process. With more than one server instance each instance
+  counts on its own, so a shared store (for example a Postgres table or Redis) is needed before running several. The
+  address is the socket's; behind a proxy every request shares one address until a trusted-proxy setting is added.
 - One process serves one tenant (`SPOKANE_TENANT_ID`). A token from another tenant is refused.
 - There is no password reset, email verification, token refresh or account deletion yet.
 - A score cannot be deleted through the API; the app role has no DELETE on outing tables.

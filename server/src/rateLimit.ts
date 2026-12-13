@@ -27,18 +27,9 @@ export class RateLimiter {
     return true;
   }
 
-  /** True when the key already has `max` recorded attempts in the window (does not record one). */
-  isBlocked(key: string): boolean {
-    const t = this.now();
-    return (this.hits.get(key) ?? []).filter((x) => t - x < this.windowMs).length >= this.max;
-  }
-
-  /** Records one attempt without checking the limit. */
-  record(key: string): void {
-    const t = this.now();
-    const recent = (this.hits.get(key) ?? []).filter((x) => t - x < this.windowMs);
-    recent.push(t);
-    this.hits.set(key, recent);
+  /** Gives back the most recent attempt of a key (a lookup that turned out to be legitimate). */
+  release(key: string): void {
+    this.hits.get(key)?.pop();
   }
 
   private prune(t: number): void {

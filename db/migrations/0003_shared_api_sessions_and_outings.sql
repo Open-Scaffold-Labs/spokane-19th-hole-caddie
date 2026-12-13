@@ -307,7 +307,11 @@ CREATE FUNCTION spokane_golf.is_snapshot_author(p_tenant_id uuid, p_snapshot_id 
   $fn$;
 
 -- Pre-auth lookups. Both run before a golfer is known.
--- Login: the stored scrypt hash for an email, only inside the caller's tenant (app.tenant_id must equal p_tenant).
+-- Login: the stored scrypt hash for an email in tenant p_tenant. p_tenant must equal app.tenant_id, which keeps an honest
+-- API process from asking about a tenant other than the one it set for the request. It is NOT a defense against a
+-- compromised app credential: the app role sets app.tenant_id itself (the 0001 session-context model), so whoever holds
+-- that credential can set it to any tenant. Closing that needs a separate auth role or per-tenant credentials
+-- (CTO decision item in server/README.md).
 CREATE FUNCTION spokane_golf.auth_account_for_login(p_tenant uuid, p_email text)
   RETURNS TABLE (golfer_id uuid, password_hash text)
   LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
@@ -317,9 +321,10 @@ CREATE FUNCTION spokane_golf.auth_account_for_login(p_tenant uuid, p_email text)
       AND a.email = lower(btrim(p_email))
   $fn$;
 
--- Bearer token: only an unexpired, unrevoked session of the caller's own tenant resolves. Tenant-scoped on its own:
--- p_tenant must equal app.tenant_id AND match the session row, so a session context for tenant B cannot resolve a
--- tenant A token even with the right hash. The token itself is never stored, only its SHA-256.
+-- Bearer token: only an unexpired, unrevoked session of tenant p_tenant resolves; p_tenant must equal app.tenant_id and
+-- match the session row. Same limit as above: this keeps an honest process inside the tenant it set, and does not stop a
+-- holder of the app credential from setting app.tenant_id to another tenant first. The token itself is never stored,
+-- only its SHA-256.
 CREATE FUNCTION spokane_golf.auth_resolve_session(p_tenant uuid, p_token_hash bytea)
   RETURNS TABLE (session_id uuid, tenant_id uuid, golfer_id uuid)
   LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
