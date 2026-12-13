@@ -80,7 +80,9 @@ data class ScoreResult(val applied: Boolean, val previous: Int?, val reason: Str
 enum class JournalCommit { SAVED, STALE, NOTHING }
 
 /** One parsed phrase waiting in the confirmation chip, stamped with the round it was said in. */
-data class VoiceDraft(val id: Int, val transcript: String, val outcome: ParseOutcome, val issuedIn: Long) {
+data class VoiceDraft(val id: Int, val transcript: String, val outcome: ParseOutcome, val issuedIn: Long, val typed: Boolean = false) {
+    /** "Heard" for speech, "Typed" for text the golfer typed. */
+    val sourceLabel: String get() = if (typed) "Typed" else "Heard"
     val command: ParsedVoiceCommand get() = outcome.command
     val autoCommits: Boolean get() = outcome.canAutoCommit
 
@@ -121,6 +123,10 @@ class VoiceCaddieController(
     var statusLine: String by mutableStateOf(IDLE_STATUS)
         private set
     var typedText: String by mutableStateOf("")
+
+    /** "Heard" or "Typed", for the input that produced the current status line. */
+    private var sourceWord = "Heard"
+    private var submittedTyped = false
 
     /** Counts up whenever a reply wants a haptic tap; the screen watches it. */
     var hapticTick: Int by mutableIntStateOf(0)
@@ -179,21 +185,23 @@ class VoiceCaddieController(
         val text = typedText.trim()
         if (text.isEmpty()) return
         typedText = ""
-        submit(text)
+        submit(text, typed = true)
     }
 
-    fun submit(transcript: String) {
+    fun submit(transcript: String, typed: Boolean = false) {
+        sourceWord = if (typed) "Typed" else "Heard"
+        submittedTyped = typed
         val outcome = parser.parse(transcript, context)
         if (outcome.isLowConfidence && outcome.command is ParsedVoiceCommand.Unknown) {
             present(VoiceReply(VoiceCaddieReplyBuilder.DID_NOT_CATCH, ReplyHaptic.SHORT_TAP))
-            statusLine = "Heard: \"$transcript\""
+            statusLine = "$sourceWord: \"$transcript\""
             return
         }
         // The one Competition Mode gate for voice lives in :core. Refused commands never reach the code below.
         val decision = VoiceCommandGate.decide(outcome.command, host.competitionMode)
         if (decision is GateDecision.Refused) {
             present(VoiceReply(decision.plainReply, ReplyHaptic.SHORT_TAP))
-            statusLine = "Heard: \"$transcript\""
+            statusLine = "$sourceWord: \"$transcript\""
             return
         }
         when (val c = outcome.command) {
@@ -265,14 +273,14 @@ class VoiceCaddieController(
             intake.typicalMiss?.let { "miss ${it.displayName.lowercase()}" },
         )
         host.applyIntake(intake) { bagNote ->
-            statusLine = "Heard: ${parts.joinToString(", ")}. Filled in for you.${bagNote?.let { " $it" }.orEmpty()}"
+            statusLine = "$sourceWord: ${parts.joinToString(", ")}. Filled in for you.${bagNote?.let { " $it" }.orEmpty()}"
             val reply = VoiceCaddieReplyBuilder.loggedReply(ParsedVoiceCommand.Onboarding(intake))
             present(if (bagNote == null) reply else reply.copy(text = "$bagNote ${reply.text}"))
         }
     }
 
     private fun stage(outcome: ParseOutcome, transcript: String) {
-        val staged = VoiceDraft(nextDraftId++, transcript, outcome, host.roundGeneration)
+        val staged = VoiceDraft(nextDraftId++, transcript, outcome, host.roundGeneration, typed = submittedTyped)
         draft = staged
         val question = outcome.needsQuestion
         if (question != null) {

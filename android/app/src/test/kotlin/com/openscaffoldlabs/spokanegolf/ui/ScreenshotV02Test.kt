@@ -161,6 +161,9 @@ class ScreenshotV02Test {
     /** The Voice Caddie card inside the real Play tab (tab bar, bars, and the hole card pane), driven through the real text box. */
     private fun voice(widthDp: Int, name: String, competition: Boolean, phrase: String? = null) {
         size(widthDp)
+        // S3-D: the microphone is allowed in these states, so no "Allow microphone" button sits beside a draft.
+        org.robolectric.Shadows.shadowOf(ApplicationProvider.getApplicationContext() as android.app.Application)
+            .grantPermissions(android.Manifest.permission.RECORD_AUDIO)
         if (competition) viewModel.controller.setCompetitionMode(true)
         showApp(widthDp)
         if (phrase != null) {

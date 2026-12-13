@@ -384,6 +384,25 @@ class VoiceCaddieControllerTest {
         assertEquals("hole 3 I made a five", c.typedText)
         assertNull(c.draft)
     }
+
+    @Test fun s3d_typedInputIsLabeledTypedAndSpeechIsLabeledHeard() {
+        val host = FakeVoiceHost()
+        val c = controller(host)
+        c.typedText = "hole 3 I made a five"
+        c.submitTyped()
+        assertEquals("Typed", c.draft!!.sourceLabel)
+        c.submit("hole 3 I made a five")
+        assertEquals("Heard", c.draft!!.sourceLabel)
+    }
+
+    @Test fun s3d_aTypedPhraseTheCaddieDidNotCatchSaysTypedNotHeard() {
+        val c = controller(FakeVoiceHost())
+        c.typedText = "zzz qqq"
+        c.submitTyped()
+        assertTrue(c.statusLine.startsWith("Typed:"))
+        c.submit("zzz qqq")
+        assertTrue(c.statusLine.startsWith("Heard:"))
+    }
 }
 
 class VoiceSetupConfirmationTest {

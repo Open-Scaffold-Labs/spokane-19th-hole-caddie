@@ -300,7 +300,7 @@ private fun Chip(draft: VoiceDraft, controller: VoiceCaddieController) {
         Spacer(Modifier.width(10.dp))
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(draft.summary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Quiet("Heard: \"${draft.transcript}\"")
+            Quiet("${draft.sourceLabel}: \"${draft.transcript}\"")
             draft.outcome.needsQuestion?.let { Text(it.text, style = MaterialTheme.typography.bodyMedium, color = YardageColors.Now, fontWeight = FontWeight.SemiBold) }
             for (w in draft.outcome.warnings) Text(w, style = MaterialTheme.typography.bodySmall, color = YardageColors.Now)
             Quiet(controller.statusLine)
