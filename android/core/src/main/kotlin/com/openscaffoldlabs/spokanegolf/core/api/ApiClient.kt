@@ -14,7 +14,7 @@ sealed class ApiException(override val message: String) : Exception(message) {
     /** No server address is set: this build is local only. */
     class NotConfigured : ApiException("Sharing is not turned on. Add a server address in Profile to share scores.")
     class NotSignedIn : ApiException("Sign in to share scores.")
-    class Offline : ApiException("No connection right now. Your scores are saved and will go up when you are back online.")
+    class Offline(val beforeSend: Boolean = false) : ApiException("No connection right now. Your scores are saved and will go up when you are back online.")
     class Server(val status: Int, val code: String, message: String) : ApiException(message)
     class InvalidResponse : ApiException("The server sent something the app could not read. Try again in a moment.")
     class UnsupportedSchema(val version: Int) :
@@ -28,6 +28,19 @@ sealed class ApiException(override val message: String) : Exception(message) {
         get() = this is Server && status in 400..499 && status !in listOf(401, 408, 429)
 
     val isUnauthorized: Boolean get() = this is Server && status == 401
+
+    /**
+     * True when a write that failed this way may still have been committed: the request went out and the answer was lost
+     * or unreadable, or the server failed after receiving it. False only for certain non-commits (nothing was written, or
+     * the server refused it with a 4xx).
+     */
+    val mayHaveReachedServer: Boolean
+        get() = when (this) {
+            is Offline -> !beforeSend
+            is Server -> status >= 500
+            is InvalidResponse, is UnsupportedSchema -> true
+            else -> false
+        }
 }
 
 /** A signed-in session as the phone keeps it. */
@@ -201,7 +214,7 @@ class SpokaneApiClient(
         val reply = try {
             transport.send(HttpRequest(method, root + path, headers, jsonBody?.toByteArray(Charsets.UTF_8)))
         } catch (e: TransportFailure) {
-            throw ApiException.Offline()
+            throw ApiException.Offline(e.beforeSend)
         }
         val text = reply.body.toString(Charsets.UTF_8)
         if (reply.status in 200..299) {
