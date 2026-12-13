@@ -137,6 +137,9 @@ private fun ServerCard(viewModel: AppViewModel, state: AppState) {
                 saved = error == null
             }
         })
+        if (state.heldScores > 0) Quiet("${state.heldScores} unsent scores are kept for a different server. They are not sent here, and they go up if you use that server address again.")
+        if (state.heldSignOuts > 0) Quiet("${state.heldSignOuts} sign-outs are waiting for a different server. They are only ever sent to that server.")
+        state.storageProblem?.let { Quiet(it) }
         if (saved) Quiet(if (url.isBlank()) "Offline. Nothing leaves this phone." else "Saved. Sign in above to share scores.")
         Rule()
         Quiet("To test against a server on your computer from the Android emulator, use http://10.0.2.2:8080 in a debug build. Real servers must use https.")

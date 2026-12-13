@@ -45,7 +45,14 @@ data class AppState(
     val shared: SharedOutingState? = null,
     /** A plain sentence about the last thing that went wrong or right, shown once. */
     val notice: String? = null,
+    /** Scores waiting to send to the server this phone is set to use. */
     val pendingScores: Int = 0,
+    /** Scores waiting for a different server (or of unknown origin): kept, never sent to the current one. */
+    val heldScores: Int = 0,
+    /** Sign-outs waiting for a different server to be reachable: kept, never sent to the current one. */
+    val heldSignOuts: Int = 0,
+    /** Set when the saved score queue could not be read; says plainly what was kept. */
+    val storageProblem: String? = null,
     val busy: Boolean = false,
 ) {
     val isOnline: Boolean get() = ApiBaseUrl.normalized(settings.apiBaseUrl) != null
@@ -56,6 +63,17 @@ data class AppState(
         get() = shared?.view?.let { OutingDisplays.fromShared(it) } ?: localOuting?.let { OutingDisplays.fromLocal(it) }
 
     val roundInProgress: Boolean get() = round.scores.isNotEmpty() || localOuting != null || shared != null
+
+    private val sharedActive: Boolean get() = shared != null && signedIn
+
+    /** True when the Play card is for a different course than the shared outing, so its scores are never sent to the outing. */
+    val sharedCourseMismatch: Boolean get() = sharedActive && shared?.view?.outing?.courseSlug != round.courseSlug
+
+    /** True when the server already holds this golfer's score for the hole. The API cannot remove it. */
+    fun sharedScoreSent(hole: Int): Boolean {
+        val me = account?.golferId ?: return false
+        return sharedActive && shared?.view?.scores.orEmpty().any { it.golferId == me && it.hole == hole }
+    }
 }
 
 /** The stores and services the controller needs, so tests can use in-memory ones. */
@@ -95,6 +113,7 @@ class AppController(private val deps: AppDependencies) {
             shared = deps.shared.load(),
         )
         rebuildClient()
+        sync?.storageProblem?.let { notice(it) }
     }
 
     private fun RoundState.sanitized(): RoundState {
@@ -112,7 +131,19 @@ class AppController(private val deps: AppDependencies) {
         builtFor = base
         client = base?.let { deps.clientFor(it, deps.tokens) }
         sync = SyncCoordinator(client, deps.outbox, deps.clock)
-        _state.update { it.copy(pendingScores = sync?.pendingCount ?: 0) }
+        refreshCounts()
+    }
+
+    private fun refreshCounts() {
+        val coordinator = sync
+        _state.update {
+            it.copy(
+                pendingScores = coordinator?.pendingHere ?: 0,
+                heldScores = coordinator?.heldElsewhere ?: 0,
+                heldSignOuts = client?.heldRevocationCount() ?: deps.tokens.pendingRevocations().size,
+                storageProblem = coordinator?.storageProblem,
+            )
+        }
     }
 
     private fun notice(message: String?) = _state.update { it.copy(notice = message) }
@@ -145,8 +176,9 @@ class AppController(private val deps: AppDependencies) {
         val changed = _state.value.settings.apiBaseUrl != url
         update(settings = _state.value.settings.copy(apiBaseUrl = url))
         if (changed) {
-            // A session belongs to one server. Moving to another address (or offline) forgets it on this phone.
-            deps.tokens.clear()
+            // A session belongs to one server. Moving to another address (or offline) forgets it on this phone. The old
+            // server's sign-out is kept for that server only (no network call) and is never sent to the new address.
+            client?.forgetSession() ?: deps.tokens.clear()
             deps.account.save(null)
             deps.shared.save(null)
             _state.update { it.copy(account = null, shared = null) }
@@ -200,17 +232,43 @@ class AppController(private val deps: AppDependencies) {
 
     fun newRound() = update(round = _state.value.round.copy(hole = 1, scores = emptyMap()))
 
-    /** Saves the golfer's own score on this phone, in the phone-only card too, and queues it when in a shared outing. */
+    /**
+     * Saves the golfer's own score on this phone, in the phone-only card too, and queues it when in a shared outing
+     * played on the same course as this card. A card for another course is kept on the phone only. A score the group
+     * already has cannot be removed (the server has no delete), so clearing it is refused; a clear of a score that is
+     * still waiting to send also cancels that waiting write.
+     */
     fun setOwnScore(hole: Int, strokes: Int?) {
         if (hole !in Scoring.HOLES || (strokes != null && strokes !in Scoring.STROKES)) return
-        val round = _state.value.round
+        val before = _state.value
+        if (strokes == null && !before.sharedCourseMismatch && before.sharedScoreSent(hole)) return notice(SHARED_SCORE_STAYS_MESSAGE)
+        val round = before.round
         update(round = round.copy(scores = if (strokes == null) round.scores - hole else round.scores + (hole to strokes)))
         _state.value.localOuting?.let { local ->
             val mine = local.scores[LocalOuting.YOU].orEmpty()
             saveLocal(local.copy(scores = local.scores + (LocalOuting.YOU to (if (strokes == null) mine - hole else mine + (hole to strokes)))))
         }
         val shared = _state.value.shared
-        if (strokes != null && shared != null && _state.value.signedIn) queueScore(shared.code, hole, strokes)
+        if (shared == null || !_state.value.signedIn) return
+        if (_state.value.sharedCourseMismatch) {
+            if (strokes != null) notice(courseMismatchMessage(shared))
+            return
+        }
+        if (strokes != null) queueScore(shared.code, hole, strokes) else cancelQueuedScore(shared.code, hole)
+    }
+
+    private fun courseMismatchMessage(shared: SharedOutingState): String {
+        val outingCourse = shared.view?.outing?.courseName ?: "another course"
+        val cardCourse = SpokaneCourses.bySlug(_state.value.round.courseSlug)?.displayName ?: "this course"
+        return "Your shared outing is at $outingCourse, but this card is for $cardCourse. Scores on this card stay on this phone and are not sent to the outing."
+    }
+
+    private fun cancelQueuedScore(code: String, hole: Int) {
+        val coordinator = sync ?: return
+        guarded {
+            coordinator.cancelQueued(code, hole)
+            refreshCounts()
+        }
     }
 
     /** Saves the score in the outbox only. The caller then runs [flushPending] off the main thread. */
@@ -218,18 +276,14 @@ class AppController(private val deps: AppDependencies) {
         val coordinator = sync ?: return
         guarded {
             coordinator.enqueue(code, hole, strokes)
-            _state.update { it.copy(pendingScores = coordinator.pendingCount) }
+            refreshCounts()
         }
     }
 
     private fun afterSync(report: SyncCoordinator.Report) {
         report.latestView?.let { view -> saveShared(SharedOutingState(view.outing.code, view)) }
-        _state.update {
-            it.copy(
-                pendingScores = sync?.pendingCount ?: 0,
-                notice = report.dropped.firstOrNull()?.message ?: it.notice,
-            )
-        }
+        _state.update { it.copy(notice = report.dropped.firstOrNull()?.message ?: it.notice) }
+        refreshCounts()
     }
 
     /** Sends anything waiting. Safe to call often; it backs off by itself while offline. */
@@ -280,7 +334,8 @@ class AppController(private val deps: AppDependencies) {
         val report = sync?.signOut()
         deps.account.save(null)
         deps.shared.save(null)
-        _state.update { it.copy(account = null, shared = null, pendingScores = sync?.pendingCount ?: 0) }
+        _state.update { it.copy(account = null, shared = null) }
+        refreshCounts()
         notice(
             when {
                 report == null -> "Signed out."
@@ -473,4 +528,9 @@ class AppController(private val deps: AppDependencies) {
     }
 
     fun gameKindsInOrder(): List<GameKind> = GameKind.entries
+
+    companion object {
+        const val SHARED_SCORE_STAYS_MESSAGE =
+            "This score is already shared with your group and cannot be removed once it is sent. Change it with the stepper instead."
+    }
 }
