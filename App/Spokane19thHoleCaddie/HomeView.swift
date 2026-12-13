@@ -7,11 +7,27 @@ struct HomeView: View {
     @Environment(GolferSession.self) private var session
 
     var body: some View {
+        if let flow = session.inlineFlow {
+            ScrollView {
+                InlineFlowView(flow: flow)
+                    .padding(16)
+            }
+            .scrollIndicators(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .floatingTabBarClearance()
+            .screenRoot("home.root")
+        } else {
+            homeContent
+        }
+    }
+
+    private var homeContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 YardageHeader(title: greeting, subtitle: "Spokane municipal golf")
                 checklist
                 roundCard
+                HomeGolferExtras()
                 recentRound
                 shortcuts
                 if let warning = session.storageWarning {

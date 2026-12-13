@@ -16,6 +16,7 @@ struct ProfileView: View {
                 competitionCard
                 voiceCard
                 intentsCard
+                feedbackCard
                 setupCard
                 Text("Version 0.2.0 (2). Your profile, shot log and rounds stay on this phone.")
                     .font(YardageBook.caption)
@@ -162,6 +163,30 @@ struct ProfileView: View {
                 .font(YardageBook.caption)
                 .foregroundStyle(YardageBook.quietInk)
         }
+    }
+
+    // MARK: Tee times and feedback
+
+    private var feedbackCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            CardTitle(text: "Tee times and feedback")
+            Text("Your saved tee times and what you tell us about booking, check-in and pace stay on this phone. Nothing is sent anywhere.")
+                .font(YardageBook.caption)
+                .foregroundStyle(YardageBook.quietInk)
+            Button("Tell us how booking went") {
+                session.inlineFlow = .bookingAttempt
+                session.selectedTab = .home
+            }
+            .buttonStyle(.yardage(.secondary, fillsWidth: true))
+            .accessibilityIdentifier("profile.bookingFeedback")
+            Button("Save your tee time") {
+                session.inlineFlow = .teeTimeEditor(id: nil)
+                session.selectedTab = .home
+            }
+            .buttonStyle(.yardage(.secondary, fillsWidth: true))
+            .accessibilityIdentifier("profile.saveTeeTime")
+        }
+        .sheetCard()
     }
 
     // MARK: Setup
