@@ -299,6 +299,11 @@ public struct TeeTimeBook: Equatable, Codable, Sendable {
         reservations.filter { $0.status == .cancelled || $0.start < now }.sorted { $0.start > $1.start }
     }
 
+    /// A saved, not-cancelled tee time at this course on the same Spokane calendar day. Used to link feedback to a booking.
+    public func reservation(course: SpokaneCourse, playedOn day: Date) -> TeeTimeReservation? {
+        reservations.first { $0.course == course && $0.status != .cancelled && SpokaneTime.isSameDay($0.start, day) }
+    }
+
     public func next(now: Date) -> TeeTimeReservation? { upcoming(now: now).first }
 }
 

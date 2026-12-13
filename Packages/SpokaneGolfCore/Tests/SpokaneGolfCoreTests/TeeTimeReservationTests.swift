@@ -150,6 +150,14 @@ final class TeeTimeReservationTests: XCTestCase {
         XCTAssertFalse(try book.update(id: "nope") { _ in })
     }
 
+    func testBookFindsTheReservationForARoundDay() throws {
+        var book = TeeTimeBook()
+        book.add(try make(start: la(2027, 1, 9, 8), created: la(2027, 1, 2, 9)))
+        XCTAssertEqual(book.reservation(course: .downriver, playedOn: la(2027, 1, 9, 17))?.id, "r1")
+        XCTAssertNil(book.reservation(course: .esmeralda, playedOn: la(2027, 1, 9, 8)))
+        XCTAssertNil(book.reservation(course: .downriver, playedOn: la(2027, 1, 10, 8)))
+    }
+
     func testStoreRoundTripAtomicClearAndCorruptFile() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("teetime-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
