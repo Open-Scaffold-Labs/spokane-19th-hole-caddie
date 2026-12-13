@@ -55,6 +55,7 @@ android {
             if (shots) {
                 it.systemProperty("roborazzi.test.record", "true")
                 it.systemProperty("screenshot.dir", rootProject.projectDir.parentFile.resolve("docs/screenshots/android-v0.1").absolutePath)
+                it.systemProperty("screenshot.dir.v02", rootProject.projectDir.parentFile.resolve("docs/screenshots/android-v0.2").absolutePath)
             }
             it.jvmArgs("-Xmx2g")
         }

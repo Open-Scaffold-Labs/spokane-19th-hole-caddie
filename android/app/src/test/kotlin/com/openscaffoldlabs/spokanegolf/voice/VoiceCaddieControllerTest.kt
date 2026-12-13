@@ -12,33 +12,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-private class FakeHost(override var competitionMode: Boolean = false, override var currentPar: Int? = 4) : VoiceHost {
-    override var currentHole = 3
-    override val bagClubs = listOf(Club.DRIVER, Club.IRON7, Club.PUTTER)
-    var distances: GreenDistances? = GreenDistances(142, 150, 158, GreenDistances.Source.GPS)
-    var weak = false
-    var club: Club? = Club.IRON7
-    var clubLookups = 0
-    var standings = emptyList<String>()
-    val scores = mutableMapOf<Int, Int>()
-    var confirmNeeded = false
-
-    override fun distanceReading() = DistanceReading(distances, isWeakGps = weak)
-    override fun suggestedClub(): Club? { clubLookups += 1; return club }
-    override fun standingsLines() = standings
-    override fun scoreFor(hole: Int) = scores[hole]
-    override fun setScore(hole: Int, strokes: Int?) { if (strokes == null) scores.remove(hole) else scores[hole] = strokes }
-    override fun selectHole(hole: Int) { currentHole = hole }
-    override fun needsConfirmToTurnCompetitionOff() = confirmNeeded
-    override fun applyCompetitionMode(on: Boolean) { competitionMode = on }
-}
-
 class VoiceCaddieControllerTest {
     private val spoken = mutableListOf<String>()
     private fun controller(host: VoiceHost, canSpeak: Boolean = true) = VoiceCaddieController(host) { text -> spoken += text; canSpeak }
 
     @Test fun holeScoreWaitsForALogTapThenSavesAndConfirms() {
-        val host = FakeHost()
+        val host = FakeVoiceHost()
         val c = controller(host)
         c.submit("hole 3 I made a five")
         val draft = c.draft!!
@@ -51,7 +30,7 @@ class VoiceCaddieControllerTest {
     }
 
     @Test fun aConfidentScoreSavesByItselfOnlyForTheDraftThatIsStillShowing() {
-        val host = FakeHost()
+        val host = FakeVoiceHost()
         val c = controller(host)
         c.submit("hole 3 I made a four")
         val first = c.draft!!
@@ -63,7 +42,7 @@ class VoiceCaddieControllerTest {
     }
 
     @Test fun relativeScoreWithNoParAsksInsteadOfGuessing() {
-        val host = FakeHost(currentPar = null)
+        val host = FakeVoiceHost(currentPar = null)
         val c = controller(host)
         c.submit("double bogey")
         assertNotNull(c.draft?.outcome?.needsQuestion)
@@ -75,7 +54,7 @@ class VoiceCaddieControllerTest {
     }
 
     @Test fun undoTakesBackTheLastScoreAndRedoRestoresIt() {
-        val host = FakeHost()
+        val host = FakeVoiceHost()
         host.scores[3] = 7
         val c = controller(host)
         c.submit("hole 3 I made a five")
@@ -88,7 +67,7 @@ class VoiceCaddieControllerTest {
     }
 
     @Test fun nextHoleSetHoleAndWhichHole() {
-        val host = FakeHost()
+        val host = FakeVoiceHost()
         val c = controller(host)
         c.submit("next hole")
         assertEquals(4, host.currentHole)
@@ -100,7 +79,7 @@ class VoiceCaddieControllerTest {
 
     @Test fun standingsComeFromTheHostInBothModes() {
         for (competition in listOf(false, true)) {
-            val host = FakeHost(competitionMode = competition)
+            val host = FakeVoiceHost(competitionMode = competition)
             host.standings = listOf("First, Dale, even, through 3")
             val c = controller(host)
             c.submit("how am I doing")
@@ -109,7 +88,7 @@ class VoiceCaddieControllerTest {
     }
 
     @Test fun distanceInCompetitionModeIsFlatAndNeverLooksUpAClub() {
-        val host = FakeHost(competitionMode = true)
+        val host = FakeVoiceHost(competitionMode = true)
         val c = controller(host)
         c.submit("how far to the pin")
         assertEquals("Front 142, center 150, back 158.", c.lastReply?.text)
@@ -118,14 +97,14 @@ class VoiceCaddieControllerTest {
     }
 
     @Test fun distanceOutsideCompetitionAddsTheBagClub() {
-        val host = FakeHost()
+        val host = FakeVoiceHost()
         val c = controller(host)
         c.submit("how far to the pin")
         assertTrue(c.lastReply!!.text.contains("Smooth 7 iron"))
     }
 
     @Test fun frontAndBackQueriesGiveOneNumber() {
-        val host = FakeHost(competitionMode = true)
+        val host = FakeVoiceHost(competitionMode = true)
         val c = controller(host)
         c.submit("how far to the front")
         assertEquals("Front 142.", c.lastReply?.text)
@@ -134,7 +113,7 @@ class VoiceCaddieControllerTest {
     }
 
     @Test fun clubQuestionIsRefusedInCompetitionAndNeverReachesTheBag() {
-        val host = FakeHost(competitionMode = true)
+        val host = FakeVoiceHost(competitionMode = true)
         val c = controller(host)
         c.submit("what club should I hit")
         assertEquals(VoiceCaddieReplyBuilder.COMPETITION_CLUB_REFUSAL, c.lastReply?.text)
@@ -143,7 +122,7 @@ class VoiceCaddieControllerTest {
     }
 
     @Test fun clubQuestionOutsideCompetitionUsesTheBag() {
-        val host = FakeHost()
+        val host = FakeVoiceHost()
         val c = controller(host)
         c.submit("what club should I hit")
         assertEquals("Smooth 7 iron.", c.lastReply?.text)
@@ -151,7 +130,7 @@ class VoiceCaddieControllerTest {
     }
 
     @Test fun scoreLoggingStillWorksInCompetitionMode() {
-        val host = FakeHost(competitionMode = true)
+        val host = FakeVoiceHost(competitionMode = true)
         val c = controller(host)
         c.submit("hole 3 I made a five")
         c.commitDraft()
@@ -159,7 +138,7 @@ class VoiceCaddieControllerTest {
     }
 
     @Test fun turningCompetitionOnIsImmediateAndOffMidRoundNeedsATap() {
-        val host = FakeHost()
+        val host = FakeVoiceHost()
         val c = controller(host)
         c.submit("competition mode on")
         assertTrue(host.competitionMode)
@@ -173,7 +152,7 @@ class VoiceCaddieControllerTest {
     }
 
     @Test fun shotLoggingIsNotInThisAppSoNothingIsSaved() {
-        val host = FakeHost()
+        val host = FakeVoiceHost()
         val c = controller(host)
         c.submit("seven iron one fifty out short right")
         assertEquals(VoiceCaddieController.SHOT_LOG_NOT_HERE, c.lastReply?.text)
@@ -182,7 +161,7 @@ class VoiceCaddieControllerTest {
     }
 
     @Test fun repliesStayOnScreenWithAHapticWhenTheSpeakerIsNotAllowed() {
-        val host = FakeHost()
+        val host = FakeVoiceHost()
         val c = controller(host, canSpeak = false)
         val before = c.hapticTick
         c.submit("what hole am I on")
@@ -194,7 +173,7 @@ class VoiceCaddieControllerTest {
     }
 
     @Test fun garbageIsNotLogged() {
-        val host = FakeHost()
+        val host = FakeVoiceHost()
         val c = controller(host)
         c.submit("blah blah")
         assertEquals(VoiceCaddieReplyBuilder.DID_NOT_CATCH, c.lastReply?.text)
@@ -202,7 +181,7 @@ class VoiceCaddieControllerTest {
     }
 
     @Test fun editMovesThePhraseBackToTheTextBoxAndDropsTheDraft() {
-        val c = controller(FakeHost())
+        val c = controller(FakeVoiceHost())
         c.submit("hole 3 I made a five")
         c.editDraft()
         assertEquals("hole 3 I made a five", c.typedText)

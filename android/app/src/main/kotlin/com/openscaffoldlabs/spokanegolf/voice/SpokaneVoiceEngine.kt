@@ -205,7 +205,8 @@ class SpokaneVoiceEngine(
     }
 
     private fun createRecognizer(): SpeechRecognizer? = when {
-        isOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context) ->
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         SpeechRecognizer.isRecognitionAvailable(context) -> SpeechRecognizer.createSpeechRecognizer(context)
         else -> null
     }
