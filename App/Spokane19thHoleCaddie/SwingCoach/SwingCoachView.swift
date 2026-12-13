@@ -285,6 +285,15 @@ struct SwingCoachView: View {
         }
     }
 
+    /// Green in range, red out of range, grey when the reading is informational (never judged).
+    private static func color(for state: SwingMetricDisplayState) -> Color {
+        switch state {
+        case .inRange: return YardageBook.arrived
+        case .outOfRange: return YardageBook.now
+        case .informational: return YardageBook.quietInk
+        }
+    }
+
     @ViewBuilder private var scoreCard: some View {
         if let report = coach.report {
             VStack(alignment: .leading, spacing: 10) {
@@ -315,12 +324,18 @@ struct SwingCoachView: View {
                             Text("\(metric.reference.label) \(metric.formattedReference)")
                                 .font(YardageBook.caption)
                                 .foregroundStyle(YardageBook.quietInk)
+                            if let reason = metric.informationalReason {
+                                Text("Not scored: \(reason)")
+                                    .font(YardageBook.caption)
+                                    .foregroundStyle(YardageBook.quietInk)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                         Spacer(minLength: 8)
                         Text("~\(metric.formattedValue)")
                             .font(.system(.body, weight: .semibold))
                             .monospacedDigit()
-                            .foregroundStyle(metric.status == .inRange ? YardageBook.arrived : YardageBook.now)
+                            .foregroundStyle(Self.color(for: metric.displayState))
                     }
                 }
                 Text(SwingMeasurementNotes.benchmarkNote)

@@ -96,6 +96,14 @@ func extractPoses(from url: URL) async throws -> SwingCapture {
 func value(_ report: SwingAnalysisReport, _ kind: SwingMetricKind) -> String {
     guard let metric = report.metric(kind) else { return "-" }
     return String(format: "%.1f", metric.value) + (metric.isLowerBound == true ? "+" : "")
+        + (metric.displayState == .informational ? "*" : "")
+}
+
+/// "scored shoulderTurnAtTop,tempoRatio | not scored hipTurnAtTop" (the * on a number above marks the same readings).
+func scoredSummary(_ report: SwingAnalysisReport) -> String {
+    let scored = report.metrics.filter { $0.displayState != .informational }.map(\.kind.rawValue)
+    let info = report.metrics.filter { $0.displayState == .informational }.map(\.kind.rawValue)
+    return "scored [\(scored.joined(separator: ","))] | not scored [\(info.joined(separator: ","))]"
 }
 
 func summary(_ name: String, _ capture: SwingCapture, _ report: SwingAnalysisReport) -> String {
@@ -107,7 +115,7 @@ func summary(_ name: String, _ capture: SwingCapture, _ report: SwingAnalysisRep
         : "hip shift \(value(report, .hipShiftTowardBall)) in"
     return "\(name) | \(view) | frames \(capture.frames.count) | A/T/I/F \(k.address)/\(k.top)/\(k.impact)/\(k.finish)"
         + " | shoulder \(value(report, .shoulderTurnAtTop)) | hip \(value(report, .hipTurnAtTop)) | \(move)"
-        + " | head \(value(report, .headVerticalTravel)) in | tempo \(value(report, .tempoRatio)) | score \(report.swingScore)"
+        + " | head \(value(report, .headVerticalTravel)) in | tempo \(value(report, .tempoRatio)) | score \(report.swingScore) | \(scoredSummary(report))"
 }
 
 // MARK: Main
@@ -155,6 +163,9 @@ for path in paths {
         let report = try SwingBiomechanicsAnalyzer.analyze(capture, cameraView: forcedView)
         print(summary(name, capture, report))
         if detail {
+            for metric in report.metrics {
+                print("  metric: \(metric.kind.rawValue) \(metric.formattedValue) [\(metric.displayState.rawValue)]\(metric.informationalReason.map { " - \($0)" } ?? "")")
+            }
             for finding in report.findings { print("  finding: \(finding.title) (-\(finding.severity)) \(finding.detail)") }
             for note in report.notes { print("  note: \(note)") }
             for prompt in SwingCoachPrompt.allCases {
