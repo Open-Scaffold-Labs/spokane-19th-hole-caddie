@@ -103,27 +103,69 @@ final class SpokaneAPIClient: Sendable {
         self.transport = transport
     }
 
-    var isSignedIn: Bool { tokens.token() != nil }
+    var isSignedIn: Bool { tokens.session() != nil }
+
+    /// The golfer and tenant the stored session belongs to.
+    var identity: (golferId: String, tenantId: String)? {
+        tokens.session().map { ($0.golferId, $0.tenantId) }
+    }
+
+    private func store(_ session: SyncAuthSession) {
+        tokens.save(SpokaneStoredSession(token: session.token, golferId: session.golferId, tenantId: session.tenantId))
+    }
 
     // MARK: Accounts
 
     func register(_ request: SyncRegisterRequest) async throws -> SyncAuthSession {
         let session: SyncAuthSession = try await send("POST", "/api/v1/auth/register", body: request, authorized: false).data
-        tokens.save(session.token)
+        store(session)
         return session
     }
 
     func login(_ request: SyncLoginRequest) async throws -> SyncAuthSession {
         let session: SyncAuthSession = try await send("POST", "/api/v1/auth/login", body: request, authorized: false).data
-        tokens.save(session.token)
+        store(session)
         return session
     }
 
-    /// Signs out on the server when it can, and always forgets the token on this phone.
-    func logout() async {
-        defer { tokens.clear() }
-        guard tokens.token() != nil else { return }
-        let _: SpokaneSyncEnvelope<SyncSignOutResult>? = try? await send("POST", "/api/v1/auth/logout", body: Optional<SyncSignOutResult>.none, authorized: true)
+    /// Signs out. The phone forgets the session immediately, no matter what. If the server cannot be told (offline), the
+    /// token is kept in the secure store as a pending revocation and `retryPendingRevocations()` tells the server later.
+    /// Returns true when the server confirmed the revocation.
+    @discardableResult
+    func logout() async -> Bool {
+        guard let token = tokens.token() else { return true }
+        tokens.clear()
+        tokens.addPendingRevocation(token)
+        return await revoke(token)
+    }
+
+    /// Tries again to revoke every token the server has not confirmed. Returns how many are still waiting.
+    @discardableResult
+    func retryPendingRevocations() async -> Int {
+        for token in tokens.pendingRevocations() {
+            let confirmed = await revoke(token)
+            if !confirmed { break }
+        }
+        return tokens.pendingRevocations().count
+    }
+
+    var pendingRevocationCount: Int { tokens.pendingRevocations().count }
+
+    /// Revokes one token with its own Authorization header. Success, or a 401 (already dead), clears the pending record.
+    private func revoke(_ token: String) async -> Bool {
+        do {
+            let _: SpokaneSyncEnvelope<SyncSignOutResult> = try await send("POST", "/api/v1/auth/logout", body: Optional<SyncSignOutResult>.none, authorized: true, bearer: token)
+            tokens.removePendingRevocation(token)
+            return true
+        } catch let error as SpokaneAPIError {
+            if case .server(401, _, _) = error {
+                tokens.removePendingRevocation(token)
+                return true
+            }
+            return false
+        } catch {
+            return false
+        }
     }
 
     func me() async throws -> SyncMe {
@@ -167,8 +209,8 @@ final class SpokaneAPIClient: Sendable {
         try await send("PUT", try outingPath(code, "/games"), body: games, authorized: true).data
     }
 
-    func finalize(code: OutingCode) async throws -> SyncOutingView {
-        try await send("POST", try outingPath(code, "/finalize"), body: Optional<SyncScoreRequest>.none, authorized: true).data
+    func finalize(code: OutingCode, voidGames: [GameKind]? = nil) async throws -> SyncOutingView {
+        try await send("POST", try outingPath(code, "/finalize"), body: voidGames.map { SyncFinalizeRequest(voidGames: $0) }, authorized: true).data
     }
 
     // MARK: Plumbing
@@ -180,12 +222,12 @@ final class SpokaneAPIClient: Sendable {
     }
 
     private func send<Body: Encodable, Out: Codable & Equatable & Sendable>(
-        _ method: String, _ path: String, body: Body?, authorized: Bool
+        _ method: String, _ path: String, body: Body?, authorized: Bool, bearer: String? = nil
     ) async throws -> SpokaneSyncEnvelope<Out> {
         guard let url = configuration.url(for: path) else { throw SpokaneAPIError.notConfigured }
         var headers = ["Accept": "application/json"]
         if authorized {
-            guard let token = tokens.token() else { throw SpokaneAPIError.notSignedIn }
+            guard let token = bearer ?? tokens.token() else { throw SpokaneAPIError.notSignedIn }
             headers["Authorization"] = "Bearer \(token)"
         }
         var payload: Data?
@@ -210,7 +252,7 @@ final class SpokaneAPIClient: Sendable {
 
         guard (200..<300).contains(response.status) else {
             // A rejected token is dead (sessions only end by expiring or signing out), so forget it.
-            if response.status == 401 && authorized { tokens.clear() }
+            if response.status == 401 && authorized && bearer == nil { tokens.clear() }
             if let failure = try? SpokaneSync.decoder().decode(SpokaneSyncErrorEnvelope.self, from: data) {
                 throw SpokaneAPIError.server(status: response.status, code: failure.error.code, message: failure.error.message)
             }

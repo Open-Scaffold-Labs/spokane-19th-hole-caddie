@@ -39,9 +39,18 @@ final class InMemoryOutboxStore: SpokaneOutboxStore, @unchecked Sendable {
     func save(_ outbox: SpokaneScoreOutbox) throws { lock.withLock { self.outbox = outbox } }
 }
 
-/// Offline-first score sync. Scores go into a local queue first and are sent when there is a signed-in golfer and a
-/// connection. It does nothing at all when the build has no server address or the golfer is signed out, so the shipped
-/// app stays local. Nothing here changes what the golfer sees: the phone's own scorecard is always the source on screen.
+/// What an explicit sign-out did.
+struct SpokaneSignOutReport: Equatable, Sendable {
+    /// Unsent scores of the golfer who signed out, thrown away. They are never sent under anyone else's account.
+    let discardedScores: Int
+    /// False when the server could not be told (offline); it will be told on the next successful sync.
+    let serverRevoked: Bool
+}
+
+/// Offline-first score sync. Scores go into a local queue first, each stamped with the golfer and tenant who entered it,
+/// and are sent when that same golfer is signed in and there is a connection. It does nothing at all when the build has
+/// no server address or the golfer is signed out, so the shipped app stays local. Nothing here changes what the golfer
+/// sees: the phone's own scorecard is always the source on screen.
 actor SpokaneSyncCoordinator {
     enum SkipReason: Equatable, Sendable {
         case notConfigured
@@ -59,6 +68,7 @@ actor SpokaneSyncCoordinator {
         var sent = 0
         /// Scores the server refused for good (for example the outing is finished); they are removed so they cannot jam the queue.
         var dropped: [Dropped] = []
+        /// Scores still queued for the signed-in golfer.
         var remaining = 0
         var skipped: SkipReason?
     }
@@ -77,29 +87,43 @@ actor SpokaneSyncCoordinator {
         self.outbox = store.load()
     }
 
+    /// Every unsent score on the phone, whoever entered it.
     var pendingCount: Int { outbox.count }
 
-    /// Records a score and tries to send the queue. A no-op (nothing is queued) when sharing is off or nobody is signed in.
+    private func remainingForSignedInGolfer() -> Int {
+        guard let identity = client?.identity else { return 0 }
+        return outbox.pending(forAuthor: identity.golferId, tenantId: identity.tenantId).count
+    }
+
+    /// Records a score as the signed-in golfer and tries to send. A no-op (nothing is queued) when sharing is off or nobody is signed in.
     @discardableResult
     func queueScore(outingCode: String, hole: Int, strokes: Int, golferId: String? = nil) async throws -> Report {
-        guard let client else { return Report(remaining: outbox.count, skipped: .notConfigured) }
-        guard client.isSignedIn else { return Report(remaining: outbox.count, skipped: .signedOut) }
-        try outbox.enqueue(outingCode: outingCode, hole: hole, strokes: strokes, golferId: golferId, at: now())
+        guard let client else { return Report(skipped: .notConfigured) }
+        guard let identity = client.identity else { return Report(skipped: .signedOut) }
+        try outbox.enqueue(outingCode: outingCode, hole: hole, strokes: strokes, golferId: golferId,
+                           authorGolferId: identity.golferId, tenantId: identity.tenantId, at: now())
         try store.save(outbox)
         return await flush()
     }
 
-    /// Sends queued scores oldest first. Stops at the first sign the network is down or the golfer must sign in again.
+    /// Sends the signed-in golfer's queued scores oldest first. Other golfers' scores are never touched. Stops at the first
+    /// sign the network is down or the golfer must sign in again. Also retries any sign-out the server has not confirmed.
     @discardableResult
     func flush() async -> Report {
-        guard let client else { return Report(remaining: outbox.count, skipped: .notConfigured) }
-        guard client.isSignedIn else { return Report(remaining: outbox.count, skipped: .signedOut) }
-        guard !isFlushing else { return Report(remaining: outbox.count, skipped: .alreadySyncing) }
+        guard let client else { return Report(skipped: .notConfigured) }
+        await client.retryPendingRevocations()
+        guard let identity = client.identity else { return Report(remaining: 0, skipped: .signedOut) }
+        guard !isFlushing else { return Report(remaining: remainingForSignedInGolfer(), skipped: .alreadySyncing) }
         isFlushing = true
         defer { isFlushing = false }
 
         var report = Report()
-        for post in outbox.pending {
+        for post in outbox.pending(forAuthor: identity.golferId, tenantId: identity.tenantId) {
+            // The session may have changed while a send was in flight; never send one golfer's score under another's token.
+            guard client.identity?.golferId == identity.golferId, client.identity?.tenantId == identity.tenantId else {
+                report.skipped = .signedOut
+                break
+            }
             guard let code = OutingCode(post.outingCode) else {
                 finish(post)
                 continue
@@ -121,8 +145,21 @@ actor SpokaneSyncCoordinator {
                 break
             }
         }
-        report.remaining = outbox.count
+        report.remaining = remainingForSignedInGolfer()
         return report
+    }
+
+    /// Explicit sign-out: throws away this golfer's unsent scores (and says how many), forgets the session at once, and
+    /// tells the server. If the server cannot be reached the revocation is kept and retried on the next sync.
+    func signOut() async -> SpokaneSignOutReport {
+        guard let client else { return SpokaneSignOutReport(discardedScores: 0, serverRevoked: true) }
+        var discarded = 0
+        if let identity = client.identity {
+            discarded = outbox.discard(forAuthor: identity.golferId, tenantId: identity.tenantId)
+            try? store.save(outbox)
+        }
+        let revoked = await client.logout()
+        return SpokaneSignOutReport(discardedScores: discarded, serverRevoked: revoked)
     }
 
     private func finish(_ post: PendingScorePost) {

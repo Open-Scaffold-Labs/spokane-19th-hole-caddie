@@ -122,6 +122,19 @@ final class SyncModelsTests: XCTestCase {
                        ["games": [["gameKind": "matchPlay", "stakeCents": 500], ["gameKind": "skins", "stakeCents": 200, "skinsCarryover": false]]])
     }
 
+    func testFinalizeRequestAndVoidedStatus() throws {
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: SpokaneSync.encoder().encode(SyncFinalizeRequest(voidGames: [.wolf, .matchPlay]))) as? NSDictionary)
+        XCTAssertEqual(json, ["voidGames": ["wolf", "matchPlay"]])
+        XCTAssertEqual(try SpokaneSync.decoder().decode(SyncGameStatus.self, from: Data(#""voided""#.utf8)), .voided)
+        let plain = try XCTUnwrap(JSONSerialization.jsonObject(with: SpokaneSync.encoder().encode(SyncFinalizeRequest())) as? NSDictionary)
+        XCTAssertEqual(plain.count, 0)
+    }
+
+    func testSessionAndMeCarryTheTenant() throws {
+        XCTAssertEqual(try roundTrip(SpokaneSyncEnvelope<SyncAuthSession>.self, "auth-session.json").data.tenantId, "829bfee1-c64a-53c9-89b4-8a7d8513adef")
+        XCTAssertEqual(try roundTrip(SpokaneSyncEnvelope<SyncMe>.self, "me.json").data.tenantId, "829bfee1-c64a-53c9-89b4-8a7d8513adef")
+    }
+
     func testEveryGameKindRawValueIsAKindTheDatabaseAccepts() {
         XCTAssertEqual(GameKind.allCases.map(\.rawValue), ["nassau", "skins", "matchPlay", "stableford", "bestBall", "wolf"])
     }

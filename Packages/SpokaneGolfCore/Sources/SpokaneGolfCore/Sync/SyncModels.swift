@@ -96,11 +96,13 @@ public struct SyncAuthSession: Codable, Equatable, Sendable {
     public let token: String
     public let expiresAt: Date
     public let golferId: String
+    public let tenantId: String
 
-    public init(token: String, expiresAt: Date, golferId: String) {
+    public init(token: String, expiresAt: Date, golferId: String, tenantId: String) {
         self.token = token
         self.expiresAt = expiresAt
         self.golferId = golferId
+        self.tenantId = tenantId
     }
 }
 
@@ -114,12 +116,14 @@ public struct SyncSignOutResult: Codable, Equatable, Sendable {
 
 public struct SyncMe: Codable, Equatable, Sendable {
     public let golferId: String
+    public let tenantId: String
     public let email: String
     public let name: String
     public let coursePassID: String?
 
-    public init(golferId: String, email: String, name: String, coursePassID: String? = nil) {
+    public init(golferId: String, tenantId: String, email: String, name: String, coursePassID: String? = nil) {
         self.golferId = golferId
+        self.tenantId = tenantId
         self.email = email
         self.name = name
         self.coursePassID = coursePassID
@@ -245,6 +249,15 @@ public struct SyncGamesRequest: Codable, Equatable, Sendable {
     }
 }
 
+/// Finishing an outing. Every enabled game must be settled, or its kind listed in `voidGames` (a voided game pays nothing).
+public struct SyncFinalizeRequest: Codable, Equatable, Sendable {
+    public var voidGames: [GameKind]?
+
+    public init(voidGames: [GameKind]? = nil) {
+        self.voidGames = voidGames
+    }
+}
+
 public enum SyncOutingStatus: String, Codable, Equatable, Sendable {
     case open
     case final
@@ -308,6 +321,8 @@ public enum SyncGameStatus: String, Codable, Equatable, Sendable {
     case inProgress
     /// The shared data cannot run this game yet (for example Wolf, or the wrong number of players). It pays nothing.
     case needsSetup
+    /// The creator finished the outing without this game and voided it. It pays nothing.
+    case voided
 }
 
 public struct SyncNetLine: Codable, Equatable, Sendable {

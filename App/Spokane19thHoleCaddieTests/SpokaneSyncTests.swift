@@ -34,6 +34,7 @@ final class SpokaneSyncTests: XCTestCase {
 
     private let config = SpokaneAPIConfiguration(baseURLString: "https://api.example.org/")!
     private let token = String(repeating: "T", count: 43)
+    private var mySession: SpokaneStoredSession { SpokaneStoredSession(token: token, golferId: "golfer-a", tenantId: "tenant-1") }
 
     private func envelope(_ data: String, code: String? = "K7M2PQ") -> String {
         #"{"schemaVersion":1,\#(code.map { #""outingCode":"\#($0)","# } ?? "")"data":\#(data)}"#
@@ -45,7 +46,7 @@ final class SpokaneSyncTests: XCTestCase {
 
     private func makeClient(_ steps: [ScriptedTransport.Step], signedIn: Bool = true) -> (SpokaneAPIClient, ScriptedTransport, InMemoryTokenStore) {
         let transport = ScriptedTransport(steps)
-        let tokens = InMemoryTokenStore(token: signedIn ? token : nil)
+        let tokens = InMemoryTokenStore(session: signedIn ? mySession : nil)
         return (SpokaneAPIClient(configuration: config, tokens: tokens, transport: transport), transport, tokens)
     }
 
@@ -81,10 +82,13 @@ final class SpokaneSyncTests: XCTestCase {
     // MARK: Client
 
     func testRegisterStoresTheTokenAndSendsJSON() async throws {
-        let (client, transport, tokens) = makeClient([.reply(status: 201, body: envelope(#"{"token":"\#(token)","expiresAt":"2027-01-12T18:00:00Z","golferId":"g1"}"#, code: nil))], signedIn: false)
+        let (client, transport, tokens) = makeClient([.reply(status: 201, body: envelope(#"{"token":"\#(token)","expiresAt":"2027-01-12T18:00:00Z","golferId":"g1","tenantId":"t1"}"#, code: nil))], signedIn: false)
         let session = try await client.register(SyncRegisterRequest(email: "a@example.org", password: "long enough password", name: "Dale"))
         XCTAssertEqual(session.golferId, "g1")
         XCTAssertEqual(tokens.token(), token)
+        XCTAssertEqual(tokens.session()?.golferId, "g1")
+        XCTAssertEqual(tokens.session()?.tenantId, "t1")
+        XCTAssertEqual(client.identity?.tenantId, "t1")
         XCTAssertTrue(client.isSignedIn)
         let request = try XCTUnwrap(transport.requests.first)
         XCTAssertEqual(request.url.absoluteString, "https://api.example.org/api/v1/auth/register")
@@ -140,7 +144,7 @@ final class SpokaneSyncTests: XCTestCase {
 
     func testAWrongPasswordDoesNotTouchAStoredToken() async throws {
         let (client, _, tokens) = makeClient([.reply(status: 401, body: error("unauthorized", "That email or password is incorrect."))])
-        tokens.save("kept")
+        tokens.save(SpokaneStoredSession(token: "kept", golferId: "g", tenantId: "t"))
         do {
             _ = try await client.login(SyncLoginRequest(email: "a@example.org", password: "nope"))
             XCTFail("expected 401")
@@ -169,11 +173,51 @@ final class SpokaneSyncTests: XCTestCase {
         }
     }
 
-    func testLogoutForgetsTheTokenEvenWhenOffline() async throws {
+    func testLogoutForgetsTheSessionAtOnceAndKeepsAPendingRevocationWhenOffline() async throws {
         let (client, transport, tokens) = makeClient([.fail])
-        await client.logout()
-        XCTAssertNil(tokens.token())
+        let confirmed = await client.logout()
+        XCTAssertFalse(confirmed)
+        XCTAssertNil(tokens.session(), "local sign-out happens immediately")
+        XCTAssertFalse(client.isSignedIn)
+        XCTAssertEqual(tokens.pendingRevocations(), [token], "the token waits in the secure store to be revoked")
         XCTAssertEqual(transport.requests.count, 1)
+        XCTAssertEqual(transport.requests.first?.headers["Authorization"], "Bearer \(token)")
+    }
+
+    func testPendingRevocationIsRetriedAndClearedOnceTheServerConfirms() async throws {
+        let (client, transport, tokens) = makeClient([.fail, .fail, .reply(status: 200, body: envelope(#"{"signedOut":true}"#, code: nil))])
+        await client.logout()
+        let stillWaiting = await client.retryPendingRevocations()
+        XCTAssertEqual(stillWaiting, 1, "still offline: kept")
+        XCTAssertEqual(tokens.pendingRevocations(), [token])
+        let left = await client.retryPendingRevocations()
+        XCTAssertEqual(left, 0)
+        XCTAssertTrue(tokens.pendingRevocations().isEmpty)
+        XCTAssertEqual(transport.requests.last?.headers["Authorization"], "Bearer \(token)", "revokes the OLD token, not whoever is signed in now")
+    }
+
+    func testAnAlreadyDeadTokenCountsAsRevoked() async throws {
+        let (client, _, tokens) = makeClient([.fail, .reply(status: 401, body: error("unauthorized", "Please sign in again."))])
+        await client.logout()
+        let left = await client.retryPendingRevocations()
+        XCTAssertEqual(left, 0)
+        XCTAssertTrue(tokens.pendingRevocations().isEmpty)
+    }
+
+    func testRevokingAnOldTokenNeverSignsOutTheNewSession() async throws {
+        let (client, _, tokens) = makeClient([.fail, .reply(status: 401, body: error("unauthorized", "Please sign in again."))])
+        await client.logout()
+        tokens.save(SpokaneStoredSession(token: "new-token", golferId: "golfer-b", tenantId: "tenant-1"))
+        await client.retryPendingRevocations()
+        XCTAssertEqual(tokens.token(), "new-token")
+    }
+
+    func testAConfirmedLogoutLeavesNothingPending() async throws {
+        let (client, _, tokens) = makeClient([.reply(status: 200, body: envelope(#"{"signedOut":true}"#, code: nil))])
+        let confirmed = await client.logout()
+        XCTAssertTrue(confirmed)
+        XCTAssertTrue(tokens.pendingRevocations().isEmpty)
+        XCTAssertNil(tokens.session())
     }
 
     // MARK: Coordinator
@@ -292,10 +336,113 @@ final class SpokaneSyncTests: XCTestCase {
         let store = FileOutboxStore(url: url)
         XCTAssertTrue(store.load().isEmpty, "no file yet means an empty queue")
         var outbox = SpokaneScoreOutbox()
-        try outbox.enqueue(outingCode: "K7M2PQ", hole: 5, strokes: 4)
+        try outbox.enqueue(outingCode: "K7M2PQ", hole: 5, strokes: 4, authorGolferId: "golfer-a", tenantId: "tenant-1")
         try store.save(outbox)
         XCTAssertEqual(FileOutboxStore(url: url).load().pending.map(\.hole), [5])
         try Data("not json".utf8).write(to: url)
         XCTAssertTrue(FileOutboxStore(url: url).load().isEmpty, "a damaged file never crashes the app")
+    }
+
+    // MARK: Account switching
+
+    private func makeSharedCoordinator(_ steps: [ScriptedTransport.Step]) -> (SpokaneSyncCoordinator, ScriptedTransport, InMemoryOutboxStore, InMemoryTokenStore) {
+        let transport = ScriptedTransport(steps)
+        let tokens = InMemoryTokenStore(session: mySession)
+        let store = InMemoryOutboxStore()
+        let client = SpokaneAPIClient(configuration: config, tokens: tokens, transport: transport)
+        return (SpokaneSyncCoordinator(client: client, store: store), transport, store, tokens)
+    }
+
+    private func golferB(tenant: String = "tenant-1") -> SpokaneStoredSession {
+        SpokaneStoredSession(token: String(repeating: "B", count: 43), golferId: "golfer-b", tenantId: tenant)
+    }
+
+    func testAQueuedScoreIsStampedWithItsAuthorAndTenant() async throws {
+        let (coordinator, _, store, _) = makeSharedCoordinator([.fail])
+        _ = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 1, strokes: 4)
+        let post = try XCTUnwrap(store.load().pending.first)
+        XCTAssertEqual(post.authorGolferId, "golfer-a")
+        XCTAssertEqual(post.tenantId, "tenant-1")
+    }
+
+    func testAnotherGolferSigningInNeverSendsTheFirstGolfersScores() async throws {
+        let (coordinator, transport, store, tokens) = makeSharedCoordinator([.fail])
+        _ = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 1, strokes: 4) // A, offline
+        tokens.save(golferB()) // B signs in on the same phone without A signing out
+        let report = await coordinator.flush()
+        XCTAssertEqual(report.sent, 0)
+        XCTAssertEqual(report.remaining, 0, "B has nothing queued")
+        XCTAssertEqual(transport.requests.count, 1, "nothing was sent for B")
+        XCTAssertEqual(store.load().count, 1, "A's score is still safely queued")
+    }
+
+    func testTheFirstGolfersScoresGoUpWhenTheyReturn() async throws {
+        let (coordinator, transport, store, tokens) = makeSharedCoordinator([.fail, .reply(status: 200, body: outingBody)])
+        _ = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 1, strokes: 4)
+        tokens.save(golferB())
+        _ = await coordinator.flush()
+        tokens.save(mySession)
+        let report = await coordinator.flush()
+        XCTAssertEqual(report.sent, 1)
+        XCTAssertEqual(transport.requests.last?.headers["Authorization"], "Bearer \(token)")
+        XCTAssertTrue(store.load().isEmpty)
+    }
+
+    func testTheSameGolferIdOnAnotherTenantIsADifferentAccount() async throws {
+        let (coordinator, transport, store, tokens) = makeSharedCoordinator([.fail])
+        _ = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 1, strokes: 4)
+        tokens.save(SpokaneStoredSession(token: String(repeating: "C", count: 43), golferId: "golfer-a", tenantId: "tenant-2"))
+        let report = await coordinator.flush()
+        XCTAssertEqual(report.sent, 0)
+        XCTAssertEqual(transport.requests.count, 1)
+        XCTAssertEqual(store.load().count, 1)
+    }
+
+    func testTwoGolfersQueueSideBySideAndEachSendsOnlyTheirOwn() async throws {
+        let (coordinator, transport, store, tokens) = makeSharedCoordinator([.fail, .fail, .reply(status: 200, body: outingBody)])
+        _ = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 1, strokes: 4) // A
+        tokens.save(golferB())
+        _ = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 1, strokes: 6) // B, same hole, offline
+        XCTAssertEqual(store.load().count, 2, "B's score did not replace A's")
+        let report = await coordinator.flush()
+        XCTAssertEqual(report.sent, 1)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(transport.requests.last?.body)) as? NSDictionary)
+        XCTAssertEqual(body["strokes"] as? Int, 6)
+        XCTAssertEqual(transport.requests.last?.headers["Authorization"], "Bearer \(String(repeating: "B", count: 43))")
+        XCTAssertEqual(store.load().pending.map(\.authorGolferId), ["golfer-a"])
+    }
+
+    func testExplicitSignOutDiscardsOnlyThatGolfersScoresAndSaysHowMany() async throws {
+        let (coordinator, _, store, tokens) = makeSharedCoordinator([.fail, .fail, .fail, .fail, .reply(status: 200, body: envelope(#"{"signedOut":true}"#, code: nil))])
+        _ = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 1, strokes: 4)
+        _ = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 2, strokes: 5)
+        tokens.save(golferB())
+        _ = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 1, strokes: 6)
+        tokens.save(mySession)
+        let report = await coordinator.signOut()
+        XCTAssertEqual(report.discardedScores, 2)
+        XCTAssertNil(tokens.session())
+        XCTAssertEqual(store.load().pending.map(\.authorGolferId), ["golfer-b"], "B's queue is untouched")
+    }
+
+    func testSignOutWhileOfflineStillSignsOutAndRevokesLater() async throws {
+        let (coordinator, transport, _, tokens) = makeSharedCoordinator([.fail, .fail, .reply(status: 200, body: envelope(#"{"signedOut":true}"#, code: nil))])
+        _ = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 1, strokes: 4)
+        let report = await coordinator.signOut()
+        XCTAssertEqual(report.discardedScores, 1)
+        XCTAssertFalse(report.serverRevoked)
+        XCTAssertNil(tokens.session())
+        XCTAssertEqual(tokens.pendingRevocations(), [token])
+        let flushed = await coordinator.flush() // back online: signed out, but the revocation still goes out
+        XCTAssertEqual(flushed.skipped, .signedOut)
+        XCTAssertTrue(tokens.pendingRevocations().isEmpty)
+        XCTAssertEqual(transport.requests.last?.url.path, "/api/v1/auth/logout")
+    }
+
+    func testSignOutWithNothingQueuedReportsZero() async throws {
+        let (coordinator, _, _, _) = makeSharedCoordinator([.reply(status: 200, body: envelope(#"{"signedOut":true}"#, code: nil))])
+        let report = await coordinator.signOut()
+        XCTAssertEqual(report.discardedScores, 0)
+        XCTAssertTrue(report.serverRevoked)
     }
 }
