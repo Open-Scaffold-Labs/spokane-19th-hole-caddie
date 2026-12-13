@@ -92,11 +92,12 @@ struct OnDeviceSwingPoseExtractor: Sendable {
         try handler.perform([request])
         guard let observation = request.results?.max(by: { $0.confidence < $1.confidence }) else { return nil }
         let points = try observation.recognizedPoints(.all)
-        var joints: [SwingJoint: NormalizedPoint] = [:]
+        // Vision (iOS 18+) also exports a NormalizedPoint type, so name the Swing Coach engine's point explicitly.
+        var joints: [SwingJoint: SpokaneGolfCore.NormalizedPoint] = [:]
         for (joint, name) in jointNames {
             guard let point = points[name], point.confidence >= minimumJointConfidence else { continue }
             // Vision's origin is bottom-left; the Swing Coach engine uses top-left with y down.
-            joints[joint] = NormalizedPoint(x: Double(point.location.x), y: 1 - Double(point.location.y))
+            joints[joint] = SpokaneGolfCore.NormalizedPoint(x: Double(point.location.x), y: 1 - Double(point.location.y))
         }
         return joints.isEmpty ? nil : SwingPoseFrame(timestamp: timestamp, joints: joints)
     }
