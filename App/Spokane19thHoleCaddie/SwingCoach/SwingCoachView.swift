@@ -69,7 +69,7 @@ struct SwingCoachView: View {
         .onChange(of: pickerItem) { _, item in
             guard let item else { return }
             pickerItem = nil
-            Task { await coach.importVideo(item) }
+            coach.startImport(item)
         }
     }
 

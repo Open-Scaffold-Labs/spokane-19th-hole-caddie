@@ -110,7 +110,7 @@ struct ProfileView: View {
             }
             SwitchRow(
                 title: "Hey Spokane during a round",
-                subtitle: "Listens only while a round is in progress.",
+                subtitle: "Listens only while a round is in progress and the app is open on screen.",
                 isOn: session.profile.voice.heySpokaneEnabled,
                 identifier: "profile.heySpokane"
             ) {
@@ -141,12 +141,12 @@ struct ProfileView: View {
     private var intentsCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             CardTitle(text: "Siri and Shortcuts")
-            Text("Three shortcuts work from the lock screen, the Action Button or Siri:")
+            Text("Ask Siri for any of these, or run them from the Shortcuts app. To use one from the Action Button, assign it in Settings. Start a round and Ask distance to pin open the app.")
                 .font(YardageBook.caption)
                 .foregroundStyle(YardageBook.quietInk)
-            intentLine("StartSpokaneRoundIntent", "Start a round on your home course")
-            intentLine("LogShotIntent", "Say what you hit and it is logged")
-            intentLine("AskDistanceToPinIntent", "Hear your yards to the green")
+            intentLine("Start a round", "Start a round on your home course")
+            intentLine("Log a shot", "Say what you hit and it is logged")
+            intentLine("Ask distance to pin", "Hear your yards to the green")
         }
         .sheetCard()
         .accessibilityElement(children: .contain)
@@ -189,7 +189,7 @@ struct ProfileView: View {
                 }
             } else {
                 Button("Erase everything on this phone") { isConfirmingErase = true }
-                    .buttonStyle(.yardage(.quiet))
+                    .buttonStyle(.yardage(.destructive, fillsWidth: true))
                     .accessibilityIdentifier("profile.erase")
             }
         }
