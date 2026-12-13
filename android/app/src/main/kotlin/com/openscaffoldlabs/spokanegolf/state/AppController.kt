@@ -257,19 +257,19 @@ class AppController(private val deps: AppDependencies) {
                 else -> Unit
             }
         }
+        // Crash safety: a score meant for the group is written to the outbox BEFORE the card is saved. If the process dies
+        // between the two, the score is still queued and goes out on the next flush; the card merely lacks it, which the
+        // golfer can see and re-enter. The other order would leave a score on the phone that nothing would ever send.
+        val sharing = before.shared != null && before.signedIn
+        if (strokes != null && sharing) {
+            if (before.sharedCourseMismatch) notice(courseMismatchMessage(before.shared!!)) else queueScore(before.shared!!.code, hole, strokes)
+        }
         val round = before.round
         update(round = round.copy(scores = if (strokes == null) round.scores - hole else round.scores + (hole to strokes)))
         _state.value.localOuting?.let { local ->
             val mine = local.scores[LocalOuting.YOU].orEmpty()
             saveLocal(local.copy(scores = local.scores + (LocalOuting.YOU to (if (strokes == null) mine - hole else mine + (hole to strokes)))))
         }
-        val shared = _state.value.shared
-        if (shared == null || !_state.value.signedIn) return
-        if (_state.value.sharedCourseMismatch) {
-            if (strokes != null) notice(courseMismatchMessage(shared))
-            return
-        }
-        if (strokes != null) queueScore(shared.code, hole, strokes)
     }
 
     private fun courseMismatchMessage(shared: SharedOutingState): String {
