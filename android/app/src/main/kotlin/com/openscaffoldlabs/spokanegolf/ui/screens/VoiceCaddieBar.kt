@@ -87,6 +87,13 @@ internal fun voicePrivacyLine(mic: MicUi): String = when {
     else -> "This phone has no on-device recognizer, so it uses the phone's own speech service. That service may send your voice to its maker's servers. This app never saves your voice or sends it anywhere itself."
 }
 
+/** The short line at the right of the bar header: where the voice is turned into text, for what this phone can do right now. */
+internal fun voiceHeaderLabel(mic: MicUi): String = when {
+    !mic.available -> "Typing only"
+    mic.onDevice -> "On your phone"
+    else -> "Phone's speech service"
+}
+
 /** Hold to talk, "Hey Spokane" for an active round, a text box, and the confirmation chip. Wires the engine to the screen. */
 @Composable
 fun VoiceCaddieBar(viewModel: AppViewModel, state: AppState, host: VoiceHost, roundActive: Boolean, modifier: Modifier = Modifier) {
@@ -159,7 +166,6 @@ fun VoiceCaddieBar(viewModel: AppViewModel, state: AppState, host: VoiceHost, ro
         onSpeakerChange = { viewModel.local { setSpeakOnPhoneSpeaker(it) } },
         introSeen = state.settings.voiceIntroSeen,
         onIntroDone = { viewModel.local { markVoiceIntroSeen() } },
-        badge = { CompetitionBadge(viewModel, state, compact = true) },
         modifier = modifier,
     )
 }
@@ -178,7 +184,6 @@ fun VoiceCaddieBarContent(
     onOpenSettings: () -> Unit,
     onHeyChange: (Boolean) -> Unit,
     onSpeakerChange: (Boolean) -> Unit,
-    badge: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     introSeen: Boolean = true,
     onIntroDone: () -> Unit = {},
@@ -186,9 +191,9 @@ fun VoiceCaddieBarContent(
     YbCard(modifier) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Heading("Voice Caddie")
-            Quiet(if (competitionMode) "Flat distances only" else "On your phone")
+            Quiet(voiceHeaderLabel(mic))
         }
-        badge()
+        // The Competition Mode badge shows once, in the Play header, and never inside a card.
         if (!introSeen) FirstRunIntro(mic, onIntroDone)
         MicNotice(mic, onAllowMic, onOpenSettings)
         TalkButton(mic, onTalkStart, onTalkEnd)
