@@ -24,7 +24,7 @@ export interface GameConfig {
   nassauAutoPress: boolean;
 }
 
-export type GameStatus = "settled" | "inProgress" | "needsSetup";
+export type GameStatus = "settled" | "inProgress" | "needsSetup" | "voided";
 
 export interface GameSettlement {
   gameKind: GameKind;

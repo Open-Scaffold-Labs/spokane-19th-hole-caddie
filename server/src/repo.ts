@@ -48,8 +48,8 @@ export async function accountForLogin(c: Conn, tenantId: string, email: string):
   return r ? { golferId: r.golfer_id as string, passwordHash: r.password_hash as string } : null;
 }
 
-export async function resolveSession(c: Conn, tokenHash: Buffer): Promise<{ sessionId: string; tenantId: string; golferId: string } | null> {
-  const { rows } = await c.query(`SELECT session_id, tenant_id, golfer_id FROM ${S}.auth_resolve_session($1)`, [tokenHash]);
+export async function resolveSession(c: Conn, tenantId: string, tokenHash: Buffer): Promise<{ sessionId: string; tenantId: string; golferId: string } | null> {
+  const { rows } = await c.query(`SELECT session_id, tenant_id, golfer_id FROM ${S}.auth_resolve_session($1, $2)`, [tenantId, tokenHash]);
   const r = rows[0];
   return r ? { sessionId: r.session_id as string, tenantId: r.tenant_id as string, golferId: r.golfer_id as string } : null;
 }
@@ -132,6 +132,11 @@ export async function outingIdForCode(c: Conn, code: string): Promise<string | n
   return (rows[0]?.id as string | null) ?? null;
 }
 
+export async function isOutingOpen(c: Conn, tenantId: string, outingId: string): Promise<boolean> {
+  const { rows } = await c.query(`SELECT ${S}.is_outing_open($1, $2) AS open`, [tenantId, outingId]);
+  return rows[0]?.open === true;
+}
+
 export async function isPlayer(c: Conn, golferId: string, outingId: string): Promise<boolean> {
   const { rows } = await c.query(`SELECT 1 FROM ${S}.outing_players WHERE outing_id = $1 AND golfer_id = $2`, [outingId, golferId]);
   return rows.length > 0;
@@ -195,10 +200,10 @@ export async function loadOutingData(c: Conn, outingId: string): Promise<OutingD
   if (row.status === "final") {
     const s = await c.query(`SELECT id, computed_at FROM ${S}.outing_settlement_snapshots WHERE outing_id = $1`, [outingId]);
     if (s.rows[0]) {
-      const lines = await c.query(`SELECT golfer_id, game_kind, net_cents FROM ${S}.outing_settlement_lines WHERE snapshot_id = $1`, [s.rows[0].id]);
+      const lines = await c.query(`SELECT golfer_id, game_kind, net_cents, voided FROM ${S}.outing_settlement_lines WHERE snapshot_id = $1`, [s.rows[0].id]);
       snapshot = {
         computedAt: s.rows[0].computed_at as Date,
-        lines: lines.rows.map((l) => ({ golferId: l.golfer_id as string, gameKind: l.game_kind as GameKind, netCents: Number(l.net_cents) })),
+        lines: lines.rows.map((l) => ({ golferId: l.golfer_id as string, gameKind: l.game_kind as GameKind, netCents: Number(l.net_cents), voided: l.voided as boolean })),
       };
     }
   }
@@ -222,29 +227,43 @@ export async function loadOutingData(c: Conn, outingId: string): Promise<OutingD
   };
 }
 
-/** Finalize: lock the outing (creator only, open only), store one settlement snapshot, then close the outing. */
-export async function finalizeOuting(c: Conn, tenantId: string, golferId: string, outingId: string): Promise<"done" | "not_creator_or_not_open"> {
+export type FinalizeOutcome =
+  | { kind: "done" }
+  | { kind: "not_creator_or_not_open" }
+  | { kind: "unresolved"; games: { gameKind: GameKind; status: string; message?: string }[] }
+  | { kind: "bad_void"; kinds: GameKind[] };
+
+/** Finalize: lock the outing (creator only, open only). Every enabled game must be settled, or be named in `voidKinds`
+ * (stored as voided with zero money). Then store one settlement snapshot and close the outing. */
+export async function finalizeOuting(c: Conn, tenantId: string, golferId: string, outingId: string, voidKinds: GameKind[]): Promise<FinalizeOutcome> {
   const lock = await c.query(`SELECT id FROM ${S}.outings WHERE id = $1 AND created_by_golfer_id = $2 AND status = 'open' FOR UPDATE`, [outingId, golferId]);
-  if (lock.rows.length === 0) return "not_creator_or_not_open";
+  if (lock.rows.length === 0) return { kind: "not_creator_or_not_open" };
   const data = await loadOutingData(c, outingId);
-  if (!data) return "not_creator_or_not_open";
+  if (!data) return { kind: "not_creator_or_not_open" };
   const ids = data.players.map((p) => p.golferId);
   const scores: Scores = {};
   for (const s of data.scores) (scores[s.golferId] ??= {})[s.hole] = s.strokes;
   const settlements = settleOuting(ids, data.games, scores, data.pars);
   combineNet(ids, settlements); // throws if any game would not sum to zero
+  const unresolved = settlements.filter((g) => g.status !== "settled");
+  const unresolvedKinds = unresolved.map((g) => g.gameKind);
+  const stray = voidKinds.filter((k) => !unresolvedKinds.includes(k));
+  if (stray.length > 0) return { kind: "bad_void", kinds: stray };
+  const open = unresolved.filter((g) => !voidKinds.includes(g.gameKind));
+  if (open.length > 0) return { kind: "unresolved", games: open.map((g) => ({ gameKind: g.gameKind, status: g.status, ...(g.message ? { message: g.message } : {}) })) };
   const snap = await c.query(
     `INSERT INTO ${S}.outing_settlement_snapshots (tenant_id, outing_id, basis, computed_by_golfer_id) VALUES ($1, $2, 'gross-stroke-index-pending', $3) RETURNING id`,
     [tenantId, outingId, golferId],
   );
   for (const g of settlements) {
+    const voided = voidKinds.includes(g.gameKind);
     for (const id of ids) {
-      await c.query(`INSERT INTO ${S}.outing_settlement_lines (tenant_id, snapshot_id, golfer_id, game_kind, net_cents) VALUES ($1, $2, $3, $4, $5)`,
-        [tenantId, snap.rows[0].id, id, g.gameKind, g.net[id] ?? 0]);
+      await c.query(`INSERT INTO ${S}.outing_settlement_lines (tenant_id, snapshot_id, golfer_id, game_kind, net_cents, voided) VALUES ($1, $2, $3, $4, $5, $6)`,
+        [tenantId, snap.rows[0].id, id, g.gameKind, voided ? 0 : (g.net[id] ?? 0), voided]);
     }
   }
   await c.query(`UPDATE ${S}.outings SET status = 'final' WHERE id = $1`, [outingId]);
-  return "done";
+  return { kind: "done" };
 }
 
 export type GameInput = GameConfig;

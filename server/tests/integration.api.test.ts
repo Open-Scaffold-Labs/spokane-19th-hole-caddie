@@ -306,15 +306,15 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
         const r = await call(api, "GET", `/api/v1/outings/${encodeURIComponent(typed)}`, { token: ana.token });
         assert.equal(r.status, 200, typed);
       }
-      assert.equal((await call(api, "GET", "/api/v1/outings/ABC10O", { token: ana.token })).status, 400);
+      assert.equal((await call(api, "GET", "/api/v1/outings/ABC10O", { token: ana.token })).status, 404, "a malformed code is the same 404 as an unknown one");
       assert.equal((await call(api, "GET", "/api/v1/outings/QQQQQQ", { token: ana.token })).status, 404);
     });
 
     it("a golfer who has not joined cannot read the outing, its scores or its games", async () => {
       const r = await call(api, "GET", `/api/v1/outings/${code}`, { token: ben.token });
       assert.equal(r.status, 404);
-      assert.equal((await call(api, "PUT", `/api/v1/outings/${code}/scores`, { token: ben.token, body: { hole: 1, strokes: 4 } })).status, 403);
-      assert.equal((await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ben.token, body: { games: [{ gameKind: "skins", stakeCents: 100 }] } })).status, 403);
+      assert.equal((await call(api, "PUT", `/api/v1/outings/${code}/scores`, { token: ben.token, body: { hole: 1, strokes: 4 } })).status, 404);
+      assert.equal((await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ben.token, body: { games: [{ gameKind: "skins", stakeCents: 100 }] } })).status, 404);
     });
 
     it("a second golfer in the same tenant joins by code, and joining twice is harmless", async () => {
@@ -442,12 +442,28 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
       assert.equal(n, 8);
     });
 
-    it("only the creator can finish the outing; afterwards nothing changes and the settlement is stored", async () => {
+    it("only the creator can finish the outing, and only once every enabled game is settled or voided", async () => {
       assert.equal((await call(api, "POST", `/api/v1/outings/${code}/finalize`, { token: ben.token })).status, 409);
-      const done = await call(api, "POST", `/api/v1/outings/${code}/finalize`, { token: ana.token });
-      assert.equal(done.status, 200);
+      // Best Ball needs 4 players and Wolf needs picks: both are unresolved with these 8 players on the roster.
+      const refused = await call(api, "POST", `/api/v1/outings/${code}/finalize`, { token: ana.token });
+      assert.equal(refused.status, 409);
+      assert.equal(refused.body.error.code, "unresolved_games");
+      assert.match(refused.body.error.message, /Match Play \(needs setup\)/);
+      assert.match(refused.body.error.message, /Skins \(not finished\)/);
+      assert.match(refused.body.error.message, /Wolf \(needs setup\)/);
+      assert.ok(refused.body.error.games.some((g: any) => g.gameKind === "wolf" && g.status === "needsSetup"));
+      assert.equal((await call(api, "GET", `/api/v1/outings/${code}`, { token: ana.token })).body.data.outing.status, "open", "a refused finalize changes nothing");
+      assert.equal((await call(api, "POST", `/api/v1/outings/${code}/finalize`, { token: ana.token, body: { voidGames: ["wolf"], extra: 1 } })).status, 400);
+      const unresolvedKinds = refused.body.error.games.map((g: any) => g.gameKind);
+      const done = await call(api, "POST", `/api/v1/outings/${code}/finalize`, { token: ana.token, body: { voidGames: unresolvedKinds } });
+      assert.equal(done.status, 200, done.raw);
       assert.equal(done.body.data.outing.status, "final");
       assert.equal(done.body.data.settlement.fromSnapshot, true);
+      for (const kind of unresolvedKinds) {
+        const g = done.body.data.settlement.games.find((x: any) => x.gameKind === kind);
+        assert.equal(g.status, "voided", kind);
+        assert.deepEqual(g.netCents.map((l: any) => l.netCents).filter((n: number) => n !== 0), []);
+      }
       const after = await call(api, "GET", `/api/v1/outings/${code}`, { token: ana.token });
       assert.deepEqual(after.body.data.settlement, done.body.data.settlement);
       const put = await call(api, "PUT", `/api/v1/outings/${code}/scores`, { token: ana.token, body: { hole: 1, strokes: 9 } });
@@ -455,11 +471,202 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
       assert.equal(put.body.error.code, "outing_final");
       assert.equal((await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ana.token, body: { games: [{ gameKind: "skins", stakeCents: 1 }] } })).status, 409);
       const late = await registerGolfer(api, "Latecomer");
-      assert.equal((await call(api, "POST", `/api/v1/outings/${code}/join`, { token: late.token })).status, 409);
+      const lateJoin = await call(api, "POST", `/api/v1/outings/${code}/join`, { token: late.token });
+      assert.equal(lateJoin.status, 404, "a finished outing looks like a missing one to an outsider");
       assert.equal((await call(api, "POST", `/api/v1/outings/${code}/finalize`, { token: ana.token })).status, 409);
-      const lines = await ownerQuery<{ game_kind: string; total: string }>(cluster, "SELECT l.game_kind, sum(l.net_cents)::text AS total FROM spokane_golf.outing_settlement_lines l JOIN spokane_golf.outing_settlement_snapshots s ON s.id = l.snapshot_id JOIN spokane_golf.outings o ON o.id = s.outing_id WHERE o.outing_code = $1 GROUP BY l.game_kind", [code]);
+      const lines = await ownerQuery<{ game_kind: string; total: string; voided: boolean }>(cluster, "SELECT l.game_kind, sum(l.net_cents)::text AS total, bool_or(l.voided) AS voided FROM spokane_golf.outing_settlement_lines l JOIN spokane_golf.outing_settlement_snapshots s ON s.id = l.snapshot_id JOIN spokane_golf.outings o ON o.id = s.outing_id WHERE o.outing_code = $1 GROUP BY l.game_kind", [code]);
       assert.equal(lines.length, 6);
-      for (const l of lines) assert.equal(l.total, "0", l.game_kind);
+      for (const l of lines) {
+        assert.equal(l.total, "0", l.game_kind);
+        assert.equal(l.voided, unresolvedKinds.includes(l.game_kind), l.game_kind);
+      }
+    });
+  });
+
+  // ---- finalize guards --------------------------------------------------------------------------------------------
+  describe("finalize refuses unresolved games unless they are explicitly voided", () => {
+    async function twoPlayerOuting(course: string, games: unknown[]) {
+      const host = await registerGolfer(api, "Fin Host");
+      const guest = await registerGolfer(api, "Fin Guest");
+      const created = await call(api, "POST", "/api/v1/outings", { token: host.token, body: { courseSlug: course } });
+      const code: string = created.body.outingCode;
+      await call(api, "POST", `/api/v1/outings/${code}/join`, { token: guest.token });
+      await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: host.token, body: { games } });
+      return { host, guest, code };
+    }
+    async function card(o: { host: Golfer; guest: Golfer; code: string }, holes: number) {
+      for (let h = 1; h <= holes; h++) {
+        await call(api, "PUT", `/api/v1/outings/${o.code}/scores`, { token: o.host.token, body: { hole: h, strokes: 4 } });
+        await call(api, "PUT", `/api/v1/outings/${o.code}/scores`, { token: o.guest.token, body: { hole: h, strokes: 5 } });
+      }
+    }
+    const finalize = (o: { host: Golfer; code: string }, body?: unknown) => call(api, "POST", `/api/v1/outings/${o.code}/finalize`, { token: o.host.token, ...(body ? { body } : {}) });
+
+    it("incomplete scores: an unfinished Match Play blocks finalize and is listed", async () => {
+      const o = await twoPlayerOuting("creek-at-qualchan", [{ gameKind: "matchPlay", stakeCents: 500 }]);
+      await card(o, 5);
+      const r = await finalize(o);
+      assert.equal(r.status, 409);
+      assert.equal(r.body.error.code, "unresolved_games");
+      assert.deepEqual(r.body.error.games.map((g: any) => [g.gameKind, g.status]), [["matchPlay", "inProgress"]]);
+      assert.match(r.body.error.message, /Match Play \(not finished\)/);
+      assert.equal((await ownerQuery(cluster, "SELECT 1 FROM spokane_golf.outing_settlement_snapshots s JOIN spokane_golf.outings o ON o.id = s.outing_id WHERE o.outing_code = $1", [o.code])).length, 0, "no snapshot was stored");
+    });
+
+    it("missing pars: Stableford on Esmeralda (pars unpublished) blocks finalize", async () => {
+      const o = await twoPlayerOuting("esmeralda", [{ gameKind: "stableford", stakeCents: 100 }]);
+      await card(o, 18);
+      const r = await finalize(o);
+      assert.equal(r.status, 409);
+      assert.deepEqual(r.body.error.games.map((g: any) => [g.gameKind, g.status]), [["stableford", "inProgress"]]);
+      assert.match(r.body.error.games[0].message, /published hole pars/);
+    });
+
+    it("Wolf needs setup blocks finalize until voided", async () => {
+      const o = await twoPlayerOuting("creek-at-qualchan", [{ gameKind: "nassau", stakeCents: 500 }, { gameKind: "wolf", stakeCents: 100 }]);
+      await card(o, 18);
+      const r = await finalize(o);
+      assert.equal(r.status, 409);
+      assert.deepEqual(r.body.error.games.map((g: any) => [g.gameKind, g.status]), [["wolf", "needsSetup"]]);
+      const done = await finalize(o, { voidGames: ["wolf"] });
+      assert.equal(done.status, 200, done.raw);
+      const byKind = Object.fromEntries(done.body.data.settlement.games.map((g: any) => [g.gameKind, g]));
+      assert.equal(byKind.wolf.status, "voided");
+      assert.equal(byKind.nassau.status, "settled");
+      assert.deepEqual(byKind.nassau.netCents.map((l: any) => l.netCents).sort((x: number, y: number) => x - y), [-1500, 1500]);
+      const wolfRows = await ownerQuery<{ voided: boolean; net_cents: string }>(cluster, "SELECT l.voided, l.net_cents::text FROM spokane_golf.outing_settlement_lines l JOIN spokane_golf.outing_settlement_snapshots s ON s.id = l.snapshot_id JOIN spokane_golf.outings o ON o.id = s.outing_id WHERE o.outing_code = $1 AND l.game_kind = 'wolf'", [o.code]);
+      assert.deepEqual(wolfRows.map((r) => [r.voided, r.net_cents]), [[true, "0"], [true, "0"]]);
+    });
+
+    it("a fully settled outing finalizes with no void list, and a settled or unknown game cannot be voided", async () => {
+      const o = await twoPlayerOuting("creek-at-qualchan", [{ gameKind: "nassau", stakeCents: 500 }, { gameKind: "skins", stakeCents: 200 }]);
+      await card(o, 18);
+      const bad = await finalize(o, { voidGames: ["skins"] });
+      assert.equal(bad.status, 400);
+      assert.equal(bad.body.error.code, "bad_void");
+      assert.equal((await finalize(o, { voidGames: ["scramble"] })).status, 400);
+      assert.equal((await finalize(o)).status, 200);
+    });
+
+    it("a disabled game does not block finalize", async () => {
+      const o = await twoPlayerOuting("creek-at-qualchan", [{ gameKind: "nassau", stakeCents: 500 }, { gameKind: "wolf", stakeCents: 100, enabled: false }]);
+      await card(o, 18);
+      assert.equal((await finalize(o)).status, 200);
+    });
+  });
+
+  // ---- outing code probing ----------------------------------------------------------------------------------------
+  describe("outing codes cannot be probed", () => {
+    it("repeated wrong codes from one golfer hit 429 with a plain message", async () => {
+      const limited = await startApi(cluster.apiUrl, CITY_TENANT, { codeRateLimitMax: 4 });
+      try {
+        const g = await registerGolfer(limited, "Prober");
+        const statuses: number[] = [];
+        let last: any;
+        for (let i = 0; i < 6; i++) {
+          last = await call(limited, "POST", `/api/v1/outings/ZZZZZ${"23456789"[i]}/join`, { token: g.token });
+          statuses.push(last.status);
+        }
+        assert.deepEqual(statuses, [404, 404, 404, 404, 429, 429]);
+        assert.equal(last.body.error.message, "Too many tries with outing codes. Wait a few minutes and try again.");
+        // every code route is covered, including a code that would be valid
+        const own = await call(limited, "POST", "/api/v1/outings", { token: g.token, body: { courseSlug: "downriver" } });
+        assert.equal(own.status, 201, "creating is not a code attempt");
+        assert.equal((await call(limited, "GET", `/api/v1/outings/${own.body.outingCode}`, { token: g.token })).status, 429);
+        assert.equal((await call(limited, "POST", `/api/v1/outings/${own.body.outingCode}/finalize`, { token: g.token })).status, 429);
+        assert.equal((await call(limited, "PUT", `/api/v1/outings/${own.body.outingCode}/scores`, { token: g.token, body: { hole: 1, strokes: 4 } })).status, 429);
+        assert.equal((await call(limited, "PUT", `/api/v1/outings/${own.body.outingCode}/games`, { token: g.token, body: { games: [{ gameKind: "skins", stakeCents: 1 }] } })).status, 429);
+      } finally {
+        await limited.close();
+      }
+    });
+
+    it("the client address is limited too: fresh accounts from one address share the budget", async () => {
+      const limited = await startApi(cluster.apiUrl, CITY_TENANT, { codeRateLimitMax: 3 });
+      try {
+        const golfers = await Promise.all([1, 2, 3, 4].map((i) => registerGolfer(limited, `Sock ${i}`)));
+        const statuses: number[] = [];
+        for (const g of golfers) statuses.push((await call(limited, "GET", "/api/v1/outings/QQQQQQ", { token: g.token })).status);
+        assert.deepEqual(statuses, [404, 404, 404, 429]);
+      } finally {
+        await limited.close();
+      }
+    });
+
+    it("successful lookups never count against the limit", async () => {
+      const limited = await startApi(cluster.apiUrl, CITY_TENANT, { codeRateLimitMax: 2 });
+      try {
+        const g = await registerGolfer(limited, "Regular");
+        const own = await call(limited, "POST", "/api/v1/outings", { token: g.token, body: { courseSlug: "downriver" } });
+        for (let h = 1; h <= 18; h++) assert.equal((await call(limited, "PUT", `/api/v1/outings/${own.body.outingCode}/scores`, { token: g.token, body: { hole: h, strokes: 4 } })).status, 200);
+      } finally {
+        await limited.close();
+      }
+    });
+
+    it("a non-member's response is byte-identical to a missing code's, on every code route", async () => {
+      const host = await registerGolfer(api, "Oracle Host");
+      const stranger = await registerGolfer(api, "Oracle Stranger");
+      const open = (await call(api, "POST", "/api/v1/outings", { token: host.token, body: { courseSlug: "downriver" } })).body.outingCode as string;
+      const finished = (await call(api, "POST", "/api/v1/outings", { token: host.token, body: { courseSlug: "downriver" } })).body.outingCode as string;
+      assert.equal((await call(api, "POST", `/api/v1/outings/${finished}/finalize`, { token: host.token })).status, 200);
+      const missing = "QQQQQQ";
+      const routes: [string, (c: string) => string, unknown?][] = [
+        ["GET", (c) => `/api/v1/outings/${c}`],
+        ["POST", (c) => `/api/v1/outings/${c}/finalize`],
+        ["PUT", (c) => `/api/v1/outings/${c}/scores`, { hole: 1, strokes: 4 }],
+        ["PUT", (c) => `/api/v1/outings/${c}/games`, { games: [{ gameKind: "skins", stakeCents: 100 }] }],
+      ];
+      for (const [method, path, body] of routes) {
+        const gone = await call(api, method, path(missing), { token: stranger.token, ...(body ? { body } : {}) });
+        for (const code of [open, finished]) {
+          const r = await call(api, method, path(code), { token: stranger.token, ...(body ? { body } : {}) });
+          assert.equal(r.status, 404, `${method} ${path(code)}`);
+          assert.equal(r.raw, gone.raw, `${method} ${path("<code>")} must look exactly like a missing code`);
+        }
+        assert.equal(gone.status, 404);
+        assert.equal(gone.body.error.message, "We couldn't find an open outing with that code.");
+      }
+      const goneJoin = await call(api, "POST", `/api/v1/outings/${missing}/join`, { token: stranger.token });
+      const finishedJoin = await call(api, "POST", `/api/v1/outings/${finished}/join`, { token: stranger.token });
+      assert.equal(finishedJoin.raw, goneJoin.raw, "joining a finished outing looks like a missing code");
+      assert.equal((await call(api, "POST", `/api/v1/outings/${open}/join`, { token: stranger.token })).status, 200, "the open code still admits");
+    });
+
+    it("a tenant B golfer sees the same 404 for tenant A's code as for a missing one", async () => {
+      const a = await registerGolfer(api, "Cross Host");
+      const b = await registerGolfer(apiB, "Cross Guest");
+      const codeA = (await call(api, "POST", "/api/v1/outings", { token: a.token, body: { courseSlug: "downriver" } })).body.outingCode as string;
+      const real = await call(apiB, "POST", `/api/v1/outings/${codeA}/finalize`, { token: b.token });
+      const gone = await call(apiB, "POST", "/api/v1/outings/QQQQQQ/finalize", { token: b.token });
+      assert.equal(real.raw, gone.raw);
+    });
+  });
+
+  // ---- pre-auth functions are tenant scoped on their own -----------------------------------------------------------
+  describe("auth functions are tenant scoped independently of the server", () => {
+    it("the app role in tenant B's context cannot resolve a tenant A token or read a tenant A password hash", async () => {
+      const g = await registerGolfer(api, "Scoped");
+      const hash = createHash("sha256").update(g.token).digest("hex");
+      const resolve = (ctxTenant: string, asked: string) =>
+        asApp(cluster, ctxTenant, null, `SELECT count(*)::int AS n FROM spokane_golf.auth_resolve_session('${asked}', decode('${hash}', 'hex'))`);
+      assert.equal((await resolve(CITY_TENANT, CITY_TENANT))[0]!.n, 1, "control: tenant A resolves its own token");
+      assert.equal((await resolve(OTHER_TENANT, CITY_TENANT))[0]!.n, 0);
+      assert.equal((await resolve(OTHER_TENANT, OTHER_TENANT))[0]!.n, 0);
+      assert.equal((await resolve(CITY_TENANT, OTHER_TENANT))[0]!.n, 0);
+      const login = (ctxTenant: string, asked: string) =>
+        asApp(cluster, ctxTenant, null, `SELECT count(*)::int AS n FROM spokane_golf.auth_account_for_login('${asked}', '${g.email}')`);
+      assert.equal((await login(CITY_TENANT, CITY_TENANT))[0]!.n, 1, "control");
+      assert.equal((await login(OTHER_TENANT, CITY_TENANT))[0]!.n, 0);
+      assert.equal((await login(OTHER_TENANT, OTHER_TENANT))[0]!.n, 0);
+      assert.equal((await login(CITY_TENANT, OTHER_TENANT))[0]!.n, 0);
+    });
+
+    it("a tenant A token sent to the tenant B server is refused, and register and login report the tenant", async () => {
+      const g = await registerGolfer(api, "Scoped Two");
+      assert.equal((await call(apiB, "GET", "/api/v1/profile", { token: g.token })).status, 401);
+      const me = await call(api, "GET", "/api/v1/auth/me", { token: g.token });
+      assert.equal(me.body.data.tenantId, CITY_TENANT);
     });
   });
 

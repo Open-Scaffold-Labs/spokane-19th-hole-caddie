@@ -12,6 +12,9 @@ export interface Config {
   /** Auth requests allowed per client address per window. */
   authRateLimitMax: number;
   authRateLimitWindowMs: number;
+  /** Failed outing-code lookups allowed per golfer account, and separately per client address, per window. */
+  codeRateLimitMax: number;
+  codeRateLimitWindowMs: number;
   maxBodyBytes: number;
 }
 
@@ -37,6 +40,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     sessionTtlDays: intFrom(env.SESSION_TTL_DAYS, 30, "SESSION_TTL_DAYS", 1, 365),
     authRateLimitMax: intFrom(env.AUTH_RATE_LIMIT_MAX, 20, "AUTH_RATE_LIMIT_MAX", 1, 100000),
     authRateLimitWindowMs: intFrom(env.AUTH_RATE_LIMIT_WINDOW_SECONDS, 900, "AUTH_RATE_LIMIT_WINDOW_SECONDS", 1, 86400) * 1000,
+    codeRateLimitMax: intFrom(env.CODE_RATE_LIMIT_MAX, 10, "CODE_RATE_LIMIT_MAX", 1, 100000),
+    codeRateLimitWindowMs: intFrom(env.CODE_RATE_LIMIT_WINDOW_SECONDS, 900, "CODE_RATE_LIMIT_WINDOW_SECONDS", 1, 86400) * 1000,
     maxBodyBytes: 64 * 1024,
   };
 }

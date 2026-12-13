@@ -64,13 +64,24 @@ describe("outing view", () => {
     const final: OutingData = {
       ...SAMPLE,
       outing: { ...SAMPLE.outing, status: "final", finalizedAt: at(59) },
-      snapshot: { computedAt: at(59), lines: [{ golferId: ANA, gameKind: "skins", netCents: 600 }, { golferId: BEN, gameKind: "skins", netCents: -600 }] },
+      snapshot: { computedAt: at(59), lines: [{ golferId: ANA, gameKind: "skins", netCents: 600, voided: false }, { golferId: BEN, gameKind: "skins", netCents: -600, voided: false }, { golferId: ANA, gameKind: "wolf", netCents: 0, voided: true }] },
     };
     const view = buildOutingView(final);
     assert.equal(view.settlement.fromSnapshot, true);
     assert.equal(view.outing.finalizedAt, "2026-12-13T18:59:00Z");
     const skins = view.settlement.games.find((g) => g.gameKind === "skins");
     assert.deepEqual(skins?.netCents.map((l) => l.netCents), [600, -600, 0, 0]);
+  });
+
+  it("shows a game voided at finalize as voided, with zero money", () => {
+    const final: OutingData = {
+      ...SAMPLE,
+      outing: { ...SAMPLE.outing, status: "final", finalizedAt: at(59) },
+      snapshot: { computedAt: at(59), lines: [{ golferId: ANA, gameKind: "wolf", netCents: 0, voided: true }, { golferId: BEN, gameKind: "wolf", netCents: 0, voided: true }] },
+    };
+    const wolf = buildOutingView(final).settlement.games.find((g) => g.gameKind === "wolf");
+    assert.equal(wolf?.status, "voided");
+    assert.deepEqual(wolf?.netCents.map((l) => l.netCents), [0, 0, 0, 0]);
   });
 
   it("writes timestamps with whole seconds so Swift's .iso8601 decoder reads them", () => {

@@ -218,6 +218,9 @@ CREATE TABLE spokane_golf.outing_settlement_lines (
   golfer_id    uuid NOT NULL,
   game_kind    text NOT NULL CHECK (game_kind IN ('nassau', 'skins', 'matchPlay', 'stableford', 'bestBall', 'wolf')),
   net_cents    bigint NOT NULL CHECK (net_cents BETWEEN -100000000 AND 100000000),
+  -- A game the creator voided at finalize because it was not finished: stored as voided, with zero money.
+  voided       boolean NOT NULL DEFAULT false,
+  CHECK (NOT voided OR net_cents = 0),
   PRIMARY KEY (snapshot_id, golfer_id, game_kind),
   FOREIGN KEY (tenant_id, snapshot_id) REFERENCES spokane_golf.outing_settlement_snapshots(tenant_id, id),
   FOREIGN KEY (tenant_id, golfer_id) REFERENCES spokane_golf.golfer_profiles(tenant_id, id)
@@ -314,13 +317,16 @@ CREATE FUNCTION spokane_golf.auth_account_for_login(p_tenant uuid, p_email text)
       AND a.email = lower(btrim(p_email))
   $fn$;
 
--- Bearer token: only an unexpired, unrevoked session resolves. The token itself is never stored, only its SHA-256.
-CREATE FUNCTION spokane_golf.auth_resolve_session(p_token_hash bytea)
+-- Bearer token: only an unexpired, unrevoked session of the caller's own tenant resolves. Tenant-scoped on its own:
+-- p_tenant must equal app.tenant_id AND match the session row, so a session context for tenant B cannot resolve a
+-- tenant A token even with the right hash. The token itself is never stored, only its SHA-256.
+CREATE FUNCTION spokane_golf.auth_resolve_session(p_tenant uuid, p_token_hash bytea)
   RETURNS TABLE (session_id uuid, tenant_id uuid, golfer_id uuid)
   LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
   AS $fn$
     SELECT s.id, s.tenant_id, s.golfer_id FROM spokane_golf.golfer_sessions s
-    WHERE s.token_hash = p_token_hash AND s.revoked_at IS NULL AND s.expires_at > now()
+    WHERE s.tenant_id = p_tenant AND p_tenant = spokane_golf.app_tenant_id()
+      AND s.token_hash = p_token_hash AND s.revoked_at IS NULL AND s.expires_at > now()
   $fn$;
 
 -- Internal, triggers only (no EXECUTE for the app): the outing's status regardless of session context. A shared lock
@@ -514,7 +520,7 @@ REVOKE ALL ON ALL TABLES IN SCHEMA spokane_golf FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION spokane_golf.is_outing_creator(uuid, uuid), spokane_golf.is_outing_player(uuid, uuid),
   spokane_golf.is_outing_open(uuid, uuid), spokane_golf.outing_id_for_code(text),
   spokane_golf.can_read_snapshot(uuid, uuid), spokane_golf.is_snapshot_author(uuid, uuid),
-  spokane_golf.auth_account_for_login(uuid, text), spokane_golf.auth_resolve_session(bytea) TO spokane_golf_app;
+  spokane_golf.auth_account_for_login(uuid, text), spokane_golf.auth_resolve_session(uuid, bytea) TO spokane_golf_app;
 
 -- Profiles: the app never reads auth_subject or the legacy course_pass_number column (the pass ID lives in
 -- golfer_accounts, readable only by its own golfer), and updates only the profile fields.

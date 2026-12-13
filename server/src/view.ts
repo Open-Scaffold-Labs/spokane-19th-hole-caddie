@@ -21,7 +21,7 @@ export interface OutingData {
   games: GameConfig[];
   pars: Pars;
   /** The stored settlement of a finalized outing. */
-  snapshot: { computedAt: Date; lines: { golferId: string; gameKind: GameKind; netCents: number }[] } | null;
+  snapshot: { computedAt: Date; lines: { golferId: string; gameKind: GameKind; netCents: number; voided: boolean }[] } | null;
 }
 
 export const SCHEMA_VERSION = 1;
@@ -53,8 +53,15 @@ export function buildOutingView(data: OutingData) {
   const settlements: GameSettlement[] = data.snapshot
     ? live.map((g) => {
         const stored = Object.fromEntries(ids.map((id) => [id, 0]));
-        for (const line of data.snapshot!.lines) if (line.gameKind === g.gameKind) stored[line.golferId] = line.netCents;
-        return { ...g, net: stored };
+        let voided = false;
+        for (const line of data.snapshot!.lines) {
+          if (line.gameKind !== g.gameKind) continue;
+          stored[line.golferId] = line.netCents;
+          if (line.voided) voided = true;
+        }
+        return voided
+          ? { ...g, status: "voided" as const, message: "Voided when the outing finished. It pays nothing.", net: stored }
+          : { ...g, net: stored };
       })
     : live;
   const combined = combineNet(ids, settlements);

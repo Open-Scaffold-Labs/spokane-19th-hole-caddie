@@ -10,7 +10,7 @@ export interface RunningApi {
 }
 
 export async function startApi(databaseUrl: string, tenantId: string, overrides: Partial<Config> = {}): Promise<RunningApi> {
-  const config: Config = { ...loadConfig({ DATABASE_URL: databaseUrl, SPOKANE_TENANT_ID: tenantId, PORT: "0", AUTH_RATE_LIMIT_MAX: "1000" }), ...overrides };
+  const config: Config = { ...loadConfig({ DATABASE_URL: databaseUrl, SPOKANE_TENANT_ID: tenantId, PORT: "0", AUTH_RATE_LIMIT_MAX: "1000", CODE_RATE_LIMIT_MAX: "100000" }), ...overrides };
   const pool = createPool(databaseUrl);
   const server: Server = createApp(config, pool);
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));

@@ -69,6 +69,21 @@ describe("rate limiter", () => {
   });
 });
 
+describe("rate limiter, failure counting", () => {
+  it("blocks only after the recorded failures reach the limit, without counting the check itself", () => {
+    let now = 0;
+    const limiter = new RateLimiter(2, 1000, () => now);
+    assert.equal(limiter.isBlocked("k"), false);
+    assert.equal(limiter.isBlocked("k"), false);
+    limiter.record("k");
+    assert.equal(limiter.isBlocked("k"), false);
+    limiter.record("k");
+    assert.equal(limiter.isBlocked("k"), true);
+    now += 1001;
+    assert.equal(limiter.isBlocked("k"), false);
+  });
+});
+
 describe("config", () => {
   it("defaults to the City of Spokane tenant and refuses to start without a database", () => {
     assert.equal(loadConfig({ DATABASE_URL: "postgres://x" }).tenantId, CITY_TENANT_ID);

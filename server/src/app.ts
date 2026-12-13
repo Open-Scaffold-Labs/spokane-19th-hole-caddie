@@ -27,6 +27,9 @@ const MIN_PASSWORD = 10;
 
 export function createApp(config: Config, pool: Pool): Server {
   const authLimiter = new RateLimiter(config.authRateLimitMax, config.authRateLimitWindowMs);
+  // Failed outing-code lookups, counted per golfer account and, separately, per client address.
+  const codeByGolfer = new RateLimiter(config.codeRateLimitMax, config.codeRateLimitWindowMs);
+  const codeByAddress = new RateLimiter(config.codeRateLimitMax, config.codeRateLimitWindowMs);
   // A hash to spend the same time on when the email is unknown, so login timing does not reveal which emails exist.
   let dummyHash: Promise<string> | undefined;
   const getDummyHash = () => (dummyHash ??= hashPassword(randomUUID()));
@@ -48,9 +51,9 @@ export function createApp(config: Config, pool: Pool): Server {
     if (route.authLimited && !authLimiter.allow(req.socket.remoteAddress ?? "unknown")) {
       throw new ApiError(429, "rate_limited", "Too many attempts. Wait a few minutes and try again.");
     }
-    const body = route.hasBody ? await readJsonBody(req, config.maxBodyBytes) : undefined;
+    const body = route.hasBody ? await readJsonBody(req, config.maxBodyBytes, route.bodyOptional) : undefined;
     const session = route.auth ? await authenticate(req) : undefined;
-    const result = await route.run({ body, session, params: route.params });
+    const result = await route.run({ body, session, params: route.params, ip: req.socket.remoteAddress ?? "unknown" });
     send(res, result.status ?? 200, result.json);
   }
 
@@ -59,19 +62,21 @@ export function createApp(config: Config, pool: Pool): Server {
     body: unknown;
     session: Session | undefined;
     params: Record<string, string>;
+    ip: string;
   }
   interface Handler {
     method: string;
     pattern: RegExp;
     auth: boolean;
     hasBody: boolean;
+    bodyOptional?: boolean;
     authLimited?: boolean;
     run: (ctx: Ctx) => Promise<{ status?: number; json: unknown }>;
   }
   type Match =
     | { kind: "none" }
     | { kind: "method" }
-    | { kind: "ok"; auth: boolean; hasBody: boolean; authLimited: boolean; params: Record<string, string>; run: Handler["run"] };
+    | { kind: "ok"; auth: boolean; hasBody: boolean; bodyOptional: boolean; authLimited: boolean; params: Record<string, string>; run: Handler["run"] };
 
   const T = config.tenantId;
   const authed = (ctx: Ctx): Session => {
@@ -89,11 +94,11 @@ export function createApp(config: Config, pool: Pool): Server {
     { method: "GET", pattern: /^\/api\/v1\/profile$/, auth: true, hasBody: false, run: (c) => getProfile(authed(c)) },
     { method: "PUT", pattern: /^\/api\/v1\/profile$/, auth: true, hasBody: true, run: (c) => putProfile(authed(c), c.body) },
     { method: "POST", pattern: /^\/api\/v1\/outings$/, auth: true, hasBody: true, run: (c) => createOuting(authed(c), c.body) },
-    { method: "GET", pattern: /^\/api\/v1\/outings\/(?<code>[^/]+)$/, auth: true, hasBody: false, run: (c) => getOuting(authed(c), c.params.code!) },
-    { method: "POST", pattern: /^\/api\/v1\/outings\/(?<code>[^/]+)\/join$/, auth: true, hasBody: false, run: (c) => join(authed(c), c.params.code!) },
-    { method: "PUT", pattern: /^\/api\/v1\/outings\/(?<code>[^/]+)\/scores$/, auth: true, hasBody: true, run: (c) => putScore(authed(c), c.params.code!, c.body) },
-    { method: "PUT", pattern: /^\/api\/v1\/outings\/(?<code>[^/]+)\/games$/, auth: true, hasBody: true, run: (c) => putGames(authed(c), c.params.code!, c.body) },
-    { method: "POST", pattern: /^\/api\/v1\/outings\/(?<code>[^/]+)\/finalize$/, auth: true, hasBody: false, run: (c) => finalize(authed(c), c.params.code!) },
+    { method: "GET", pattern: /^\/api\/v1\/outings\/(?<code>[^/]+)$/, auth: true, hasBody: false, run: (c) => getOuting(authed(c), c.ip, c.params.code!) },
+    { method: "POST", pattern: /^\/api\/v1\/outings\/(?<code>[^/]+)\/join$/, auth: true, hasBody: false, run: (c) => join(authed(c), c.ip, c.params.code!) },
+    { method: "PUT", pattern: /^\/api\/v1\/outings\/(?<code>[^/]+)\/scores$/, auth: true, hasBody: true, run: (c) => putScore(authed(c), c.ip, c.params.code!, c.body) },
+    { method: "PUT", pattern: /^\/api\/v1\/outings\/(?<code>[^/]+)\/games$/, auth: true, hasBody: true, run: (c) => putGames(authed(c), c.ip, c.params.code!, c.body) },
+    { method: "POST", pattern: /^\/api\/v1\/outings\/(?<code>[^/]+)\/finalize$/, auth: true, hasBody: true, bodyOptional: true, run: (c) => finalize(authed(c), c.ip, c.params.code!, c.body) },
   ];
 
   function matchRoute(method: string, path: string): Match {
@@ -103,7 +108,7 @@ export function createApp(config: Config, pool: Pool): Server {
       if (!m) continue;
       pathMatched = true;
       if (h.method !== method) continue;
-      return { kind: "ok", auth: h.auth, hasBody: h.hasBody, authLimited: h.authLimited ?? false, params: { ...m.groups }, run: h.run };
+      return { kind: "ok", auth: h.auth, hasBody: h.hasBody, bodyOptional: h.bodyOptional ?? false, authLimited: h.authLimited ?? false, params: { ...m.groups }, run: h.run };
     }
     return { kind: pathMatched ? "method" : "none" };
   }
@@ -114,7 +119,7 @@ export function createApp(config: Config, pool: Pool): Server {
     const m = /^Bearer ([A-Za-z0-9_-]+)$/.exec(header);
     if (!m || !looksLikeToken(m[1]!)) throw unauthorized();
     const hash = hashToken(m[1]!);
-    const found = await withTx(pool, T, null, (c) => repo.resolveSession(c, hash));
+    const found = await withTx(pool, T, null, (c) => repo.resolveSession(c, T, hash));
     // This server serves one tenant. A token minted for another tenant is not accepted here.
     if (!found || found.tenantId !== T) throw unauthorized();
     await withTx(pool, T, found.golferId, (c) => repo.touchSession(c, found.sessionId)).catch(() => undefined);
@@ -126,7 +131,7 @@ export function createApp(config: Config, pool: Pool): Server {
   }
 
   function tokenResponse(token: string, expiresAt: Date, golferId: string) {
-    return { token, expiresAt: iso(expiresAt), golferId };
+    return { token, expiresAt: iso(expiresAt), golferId, tenantId: T };
   }
 
   async function register(raw: unknown) {
@@ -176,7 +181,7 @@ export function createApp(config: Config, pool: Pool): Server {
   async function me(s: Session) {
     const loaded = await withTx(pool, T, s.golferId, (c) => repo.loadProfile(c, s.golferId));
     if (!loaded) throw unauthorized();
-    return { json: envelope({ golferId: s.golferId, email: loaded.email, name: loaded.profile.name, ...(loaded.profile.coursePassID ? { coursePassID: loaded.profile.coursePassID } : {}) }) };
+    return { json: envelope({ golferId: s.golferId, tenantId: T, email: loaded.email, name: loaded.profile.name, ...(loaded.profile.coursePassID ? { coursePassID: loaded.profile.coursePassID } : {}) }) };
   }
 
   // ---- profile ---------------------------------------------------------------------------------------------------
@@ -240,24 +245,53 @@ export function createApp(config: Config, pool: Pool): Server {
   }
 
   // ---- outings ---------------------------------------------------------------------------------------------------
-  function parseCode(raw: string): string {
-    let decoded = raw;
-    try {
-      decoded = decodeURIComponent(raw);
-    } catch {
-      /* keep the raw text; it will fail normalization */
-    }
-    const code = normalizeOutingCode(decoded);
-    if (!code) throw badRequest("That outing code does not look right. A code is 6 letters and numbers, like K7M2PQ.", "bad_outing_code");
-    return code;
+  /** The one answer for a code that does not exist, is malformed, or belongs to an outing the caller may not see.
+   * Identical in every case so a code cannot be used to learn whether an outing exists. */
+  const NO_OUTING = "We couldn't find an open outing with that code.";
+
+  function tooManyCodeTries(): ApiError {
+    return new ApiError(429, "rate_limited", "Too many tries with outing codes. Wait a few minutes and try again.");
   }
 
-  const NO_OUTING = "There is no outing with that code that you have joined.";
+  /** Counts the failed lookup against the golfer and the client address, then answers 404. */
+  function codeNotFound(s: Session, ip: string): never {
+    codeByGolfer.record(s.golferId);
+    codeByAddress.record(ip);
+    throw notFound(NO_OUTING);
+  }
 
-  /** Resolve a code to an outing the caller can see, or 404. */
-  async function viewOf(c: Conn, s: Session, code: string, outingId?: string) {
-    const id = outingId ?? (await repo.outingIdForCode(c, code));
-    const data = id ? await repo.loadOutingData(c, id) : null;
+  interface Found {
+    code: string;
+    id: string;
+    member: boolean;
+  }
+
+  /** Turns what a golfer typed into an outing. Blocked first if this golfer or address has failed too often. A code
+   * that is malformed, unknown, or not visible to the caller is the same 404 and counts as a failed try. */
+  async function findOuting(c: Conn, s: Session, ip: string, rawCode: string): Promise<Found> {
+    if (codeByGolfer.isBlocked(s.golferId) || codeByAddress.isBlocked(ip)) throw tooManyCodeTries();
+    let decoded = rawCode;
+    try {
+      decoded = decodeURIComponent(rawCode);
+    } catch {
+      /* keep the raw text; it fails normalization */
+    }
+    const code = normalizeOutingCode(decoded);
+    if (!code) return codeNotFound(s, ip);
+    const id = await repo.outingIdForCode(c, code);
+    if (!id) return codeNotFound(s, ip);
+    return { code, id, member: await repo.isPlayer(c, s.golferId, id) };
+  }
+
+  /** A signed-in player of the outing (the creator is always one), or the same 404. */
+  async function findMemberOuting(c: Conn, s: Session, ip: string, rawCode: string): Promise<Found> {
+    const found = await findOuting(c, s, ip, rawCode);
+    if (!found.member) return codeNotFound(s, ip);
+    return found;
+  }
+
+  async function viewOf(c: Conn, found: Found) {
+    const data = await repo.loadOutingData(c, found.id);
     if (!data) throw notFound(NO_OUTING);
     return { json: envelope(buildOutingView(data), data.outing.code) };
   }
@@ -282,7 +316,9 @@ export function createApp(config: Config, pool: Pool): Server {
       try {
         const view = await withTx(pool, T, s.golferId, async (c) => {
           await repo.insertOuting(c, T, s.golferId, code, courseSlug);
-          return viewOf(c, s, code);
+          const id = await repo.outingIdForCode(c, code);
+          if (!id) throw new Error("new outing not visible");
+          return viewOf(c, { code, id, member: true });
         });
         return { status: 201, json: view.json };
       } catch (err) {
@@ -293,27 +329,27 @@ export function createApp(config: Config, pool: Pool): Server {
     throw new Error("could not find a free outing code");
   }
 
-  async function getOuting(s: Session, rawCode: string) {
-    const code = parseCode(rawCode);
-    return withTx(pool, T, s.golferId, (c) => viewOf(c, s, code));
+  async function getOuting(s: Session, ip: string, rawCode: string) {
+    return withTx(pool, T, s.golferId, async (c) => viewOf(c, await findMemberOuting(c, s, ip, rawCode)));
   }
 
-  async function join(s: Session, rawCode: string) {
-    const code = parseCode(rawCode);
+  async function join(s: Session, ip: string, rawCode: string) {
     return withTx(pool, T, s.golferId, async (c) => {
-      const id = await repo.outingIdForCode(c, code);
-      if (!id) throw notFound(NO_OUTING);
-      try {
-        if (!(await repo.isPlayer(c, s.golferId, id))) await repo.joinOuting(c, T, s.golferId, id);
-      } catch (err) {
-        mapOutingWriteError(err);
+      const found = await findOuting(c, s, ip, rawCode);
+      if (!found.member) {
+        // A finished outing looks exactly like a missing one to someone who is not in it.
+        if (!(await repo.isOutingOpen(c, T, found.id))) return codeNotFound(s, ip);
+        try {
+          await repo.joinOuting(c, T, s.golferId, found.id);
+        } catch (err) {
+          mapOutingWriteError(err);
+        }
       }
-      return viewOf(c, s, code, id);
+      return viewOf(c, found);
     });
   }
 
-  async function putScore(s: Session, rawCode: string, raw: unknown) {
-    const code = parseCode(rawCode);
+  async function putScore(s: Session, ip: string, rawCode: string, raw: unknown) {
     const body = expectObject(raw);
     strictKeys(body, ["hole", "strokes", "golferId"]);
     const hole = requireInt(body, "hole", "The hole", 1, 18, "Pick a hole from 1 to 18.");
@@ -324,14 +360,13 @@ export function createApp(config: Config, pool: Pool): Server {
       golferId = body.golferId;
     }
     return withTx(pool, T, s.golferId, async (c) => {
-      const id = await repo.outingIdForCode(c, code);
-      if (!id) throw notFound(NO_OUTING);
+      const found = await findMemberOuting(c, s, ip, rawCode);
       try {
-        await repo.upsertScore(c, T, id, golferId, hole, strokes, s.golferId);
+        await repo.upsertScore(c, T, found.id, golferId, hole, strokes, s.golferId);
       } catch (err) {
         mapOutingWriteError(err);
       }
-      return viewOf(c, s, code, id);
+      return viewOf(c, found);
     });
   }
 
@@ -357,34 +392,55 @@ export function createApp(config: Config, pool: Pool): Server {
     });
   }
 
-  async function putGames(s: Session, rawCode: string, raw: unknown) {
-    const code = parseCode(rawCode);
+  async function putGames(s: Session, ip: string, rawCode: string, raw: unknown) {
     const games = parseGames(raw);
     return withTx(pool, T, s.golferId, async (c) => {
-      const id = await repo.outingIdForCode(c, code);
-      if (!id) throw notFound(NO_OUTING);
+      const found = await findMemberOuting(c, s, ip, rawCode);
       try {
-        for (const g of games) await repo.upsertGame(c, T, id, g, s.golferId);
+        for (const g of games) await repo.upsertGame(c, T, found.id, g, s.golferId);
       } catch (err) {
         mapOutingWriteError(err);
       }
-      return viewOf(c, s, code, id);
+      return viewOf(c, found);
     });
   }
 
-  async function finalize(s: Session, rawCode: string) {
-    const code = parseCode(rawCode);
+  const GAME_NAMES: Record<GameKind, string> = { nassau: "Nassau", skins: "Skins", matchPlay: "Match Play", stableford: "Stableford", bestBall: "Best Ball", wolf: "Wolf" };
+  const STATUS_WORDS: Record<string, string> = { inProgress: "not finished", needsSetup: "needs setup" };
+
+  async function finalize(s: Session, ip: string, rawCode: string, raw: unknown) {
+    let voidKinds: GameKind[] = [];
+    if (raw !== undefined) {
+      const body = expectObject(raw);
+      strictKeys(body, ["voidGames"]);
+      if (body.voidGames !== undefined) {
+        if (!Array.isArray(body.voidGames) || body.voidGames.length > GAME_KINDS.length) throw badRequest("voidGames must be a list of game kinds.");
+        voidKinds = body.voidGames.map((k) => oneOf<GameKind>(k, GAME_KINDS, "That is not a game the 19th Hole knows."));
+        if (new Set(voidKinds).size !== voidKinds.length) throw badRequest("Each game can be listed only once.");
+      }
+    }
     return withTx(pool, T, s.golferId, async (c) => {
-      const id = await repo.outingIdForCode(c, code);
-      if (!id) throw notFound(NO_OUTING);
-      let outcome: Awaited<ReturnType<typeof repo.finalizeOuting>>;
+      const found = await findMemberOuting(c, s, ip, rawCode);
+      let outcome: repo.FinalizeOutcome;
       try {
-        outcome = await repo.finalizeOuting(c, T, s.golferId, id);
+        outcome = await repo.finalizeOuting(c, T, s.golferId, found.id, voidKinds);
       } catch (err) {
         mapOutingWriteError(err);
       }
-      if (outcome === "not_creator_or_not_open") throw conflict("Only the person who started an open outing can finish it.", "cannot_finalize");
-      return viewOf(c, s, code, id);
+      switch (outcome.kind) {
+        case "not_creator_or_not_open":
+          throw conflict("Only the person who started an open outing can finish it.", "cannot_finalize");
+        case "bad_void":
+          throw badRequest(`Only unfinished games can be voided. These are not unfinished: ${outcome.kinds.map((k) => GAME_NAMES[k]).join(", ")}.`, "bad_void");
+        case "unresolved": {
+          const list = outcome.games.map((g) => `${GAME_NAMES[g.gameKind]} (${STATUS_WORDS[g.status] ?? g.status})`).join(", ");
+          const err = conflict(`This outing cannot be finished yet. These games are not complete: ${list}. Finish them, or finish again and choose to void them (a voided game pays nothing).`, "unresolved_games");
+          (err as ApiError & { games?: unknown }).games = outcome.games;
+          throw err;
+        }
+        case "done":
+          return viewOf(c, found);
+      }
     });
   }
 
@@ -392,7 +448,7 @@ export function createApp(config: Config, pool: Pool): Server {
 }
 
 // ---- http helpers ------------------------------------------------------------------------------------------------
-async function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<unknown> {
+async function readJsonBody(req: IncomingMessage, maxBytes: number, optional = false): Promise<unknown> {
   const declared = Number(req.headers["content-length"] ?? 0);
   if (declared > maxBytes) throw new ApiError(413, "too_large", "That request is too large.");
   const chunks: Buffer[] = [];
@@ -406,6 +462,7 @@ async function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<unk
     chunks.push(chunk as Buffer);
   }
   const text = Buffer.concat(chunks).toString("utf8");
+  if (optional && text.trim() === "") return undefined;
   const type = (req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
   if (type !== "application/json") throw new ApiError(415, "unsupported_media_type", "Send the request as JSON (Content-Type: application/json).");
   if (text.trim() === "") throw badRequest("The request body is empty.");
@@ -430,7 +487,8 @@ function send(res: ServerResponse, status: number, json: unknown): void {
 
 function respondError(res: ServerResponse, err: unknown): void {
   if (err instanceof ApiError) {
-    send(res, err.status, { schemaVersion: 1, error: { code: err.code, message: err.message } });
+    const games = (err as ApiError & { games?: unknown }).games;
+    send(res, err.status, { schemaVersion: 1, error: { code: err.code, message: err.message, ...(games ? { games } : {}) } });
     return;
   }
   // Never send a stack, SQL or driver text to the client. Log only the error code and name for the operator.

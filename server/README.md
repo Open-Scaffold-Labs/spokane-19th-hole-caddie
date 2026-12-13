@@ -29,6 +29,7 @@ DATABASE_URL='postgres://spokane_api:...@host/db' npm start
 | `PORT` / `HOST` | `8787` / `127.0.0.1` | Listen address (put TLS in front of it; the server speaks plain HTTP) |
 | `SESSION_TTL_DAYS` | `30` | Bearer token lifetime |
 | `AUTH_RATE_LIMIT_MAX` / `AUTH_RATE_LIMIT_WINDOW_SECONDS` | `20` / `900` | Register and login attempts per client address per window |
+| `CODE_RATE_LIMIT_MAX` / `CODE_RATE_LIMIT_WINDOW_SECONDS` | `10` / `900` | Failed outing-code lookups per golfer account, and separately per client address, per window |
 
 The server refuses to start when the connected role is a superuser, has BYPASSRLS, owns the `spokane_golf` tables, or is not
 a member of `spokane_golf_app`. Every authenticated database call runs as
@@ -46,17 +47,25 @@ Writes need `Content-Type: application/json`, are capped at 64 KiB, and reject u
 | --- | --- |
 | `GET /health` | Liveness and a database ping |
 | `GET /api/v1/courses` | The four City of Spokane courses, read from Postgres |
-| `POST /api/v1/auth/register` | `{ email, password (10+ chars), name, coursePassID? }` returns `{ token, expiresAt, golferId }` |
+| `POST /api/v1/auth/register` | `{ email, password (10+ chars), name, coursePassID? }` returns `{ token, expiresAt, golferId, tenantId }` |
 | `POST /api/v1/auth/login` | `{ email, password }`; every failure says "That email or password is incorrect." |
 | `POST /api/v1/auth/logout` | Revokes the presented token |
 | `GET /api/v1/auth/me` | The signed-in golfer |
 | `GET` / `PUT /api/v1/profile` | `{ name, coursePassID?, handicapRange?, homeCourse?, bag[] }`, the same names as `GolferProfile` in SpokaneGolfCore; `PUT` replaces the whole profile |
 | `POST /api/v1/outings` | `{ courseSlug }` (one of the four) returns the outing and its `outingCode`; the creator is the first player |
 | `POST /api/v1/outings/:code/join` | Self-join an open outing by code (max 8 players) |
-| `GET /api/v1/outings/:code` | Course, players, hole scores, games, gross leaderboard and settle-the-tab (players only; anyone else gets 404) |
+| `GET /api/v1/outings/:code` | Course, players, hole scores, games, gross leaderboard and settle-the-tab (players only; anyone else gets the same 404 as a missing code) |
 | `PUT /api/v1/outings/:code/scores` | `{ hole 1..18, strokes 1..20, golferId? }`; `golferId` other than your own is allowed for the creator only |
 | `PUT /api/v1/outings/:code/games` | `{ games: [{ gameKind, stakeCents 0..100000, enabled?, skinsCarryover?, nassauAutoPress? }] }` |
-| `POST /api/v1/outings/:code/finalize` | Creator only. Stores the settlement snapshot and freezes the outing. Not in the original endpoint list; it is the only way the immutable-after-final rule and the snapshot tables get used |
+| `POST /api/v1/outings/:code/finalize` | Creator only. Body optional: `{ voidGames?: [gameKind] }`. Refused with 409 `unresolved_games` (listing each game and why) while any enabled game is `inProgress` or `needsSetup`, unless that kind is listed in `voidGames`; a voided game is stored as voided with zero money (`outing_settlement_lines.voided`). Only unfinished games can be voided (400 otherwise). Then stores the snapshot and freezes the outing. Not in the original endpoint list; it is the only way the immutable-after-final rule and the snapshot tables get used |
+
+### Outing codes are not an existence oracle
+
+The 6-character code is both an identifier and the way in, so every code route (join, get, scores, games, finalize) answers a
+code that is malformed, unknown, in another tenant, finished (to a non-member), or simply not yours with the identical
+404 `We couldn't find an open outing with that code.` Each such failed try counts against the golfer account and, separately,
+the client address; past the limit every code route answers 429 `Too many tries with outing codes. Wait a few minutes and try again.`
+Successful lookups are never counted, so scoring 18 holes is never throttled. Creating an outing is not a code attempt.
 
 Codes are matched like the phone does (`OutingCode.swift`): case, spaces and dashes are ignored, and the code must use the
 alphabet `23456789ABCDEFGHJKMNPQRSTUVWXYZ`.
@@ -95,8 +104,19 @@ skipped only with `SPOKANE_SKIP_INTEGRATION=1`; with no Postgres and no flag the
 server tests check that the server emits exactly (or, for live responses, structurally) the same JSON.
 `UPDATE_FIXTURES=1 npm test` rewrites `outing-view.json` from the deterministic scenario in `tests/unit.view.test.ts`.
 
-## Known limits
+## Pre-auth database functions: CTO decision item
 
+`auth_account_for_login(p_tenant, p_email)` and `auth_resolve_session(p_tenant, p_token_hash)` are SECURITY DEFINER functions the
+app role (`spokane_golf_app`) can call before a golfer is known. Each one is tenant scoped on its own: `p_tenant` must equal
+`app.tenant_id` and match the row, so a compromised API process running in tenant B's context cannot resolve a tenant A token or
+read a tenant A password hash even with the right token hash or email. What remains: the API process can still read hashes in
+its own tenant. **Decision for the CTO:** later, move these two functions behind a separate least-privilege auth role (a
+second LOGIN role that owns only the pre-auth path and has no access to outing data), so the process that handles outing
+traffic never holds the ability to look up credentials. Not done in Phase 0.
+
+## Known limits
+- **Registration reveals whether an email already has an account** (`email_taken`, 409). Login is generic, but registration is an
+  account-enumeration endpoint until email verification exists. The per-address rate limit only slows it. Known gap, not fixed.
 - The rate limiter is in memory and per client address as the socket sees it. Behind a proxy every request shares one
   address until a trusted-proxy setting is added.
 - One process serves one tenant (`SPOKANE_TENANT_ID`). A token from another tenant is refused.
