@@ -43,11 +43,22 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
             XCTAssertTrue(button.waitForExistence(timeout: 10), "sidebar button tab.\(id) missing")
             button.tap()
         } else {
-            let button = app.tabBars.buttons[title]
+            let button = tabButton(app, title)
             XCTAssertTrue(button.waitForExistence(timeout: 10), "tab bar button \(title) missing")
             button.tap()
         }
         XCTAssertTrue(anyElement(app, "\(id).root").waitForExistence(timeout: 10), "\(id).root missing")
+    }
+
+    /// The system tab bar item for a tab. On iPhone it sits in `app.tabBars`; on the iPhone Duo (Closed) iOS draws the
+    /// same TabView as a trailing icon rail that is not exposed as a tab bar, so fall back to any button with the label.
+    private func tabButton(_ app: XCUIApplication, _ title: String) -> XCUIElement {
+        let inTabBar = app.tabBars.buttons[title]
+        if inTabBar.waitForExistence(timeout: 3) { return inTabBar }
+        let labelled = app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
+        if labelled.waitForExistence(timeout: 3) { return labelled }
+        return app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND elementType != %d", title,
+            XCUIElement.ElementType.staticText.rawValue)).firstMatch
     }
 
     private func windowFrame(_ app: XCUIApplication) -> CGRect { app.windows.firstMatch.frame }
@@ -379,7 +390,7 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
         // A tap sent while the scene is still coming back to the foreground can be dropped, so wait until the
         // pane switch is hittable and give the return transition a moment to finish.
-        let playTab = isTwoPane(app) ? app.buttons["tab.play"] : app.tabBars.buttons["Play"]
+        let playTab = isTwoPane(app) ? app.buttons["tab.play"] : tabButton(app, "Play")
         XCTAssertTrue(playTab.waitForExistence(timeout: 10))
         let deadline = Date().addingTimeInterval(10)
         while !playTab.isHittable, Date() < deadline { Thread.sleep(forTimeInterval: 0.25) }
