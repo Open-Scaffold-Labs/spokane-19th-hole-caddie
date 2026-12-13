@@ -20,9 +20,12 @@ final class AppSessionModel {
     private(set) var skins: SkinsResult?
     private(set) var grossLeaderboard: [LeaderboardEntry] = []
     private(set) var netLeaderboard: [LeaderboardEntry] = []
+    /// On-device Swing Coach state. Lives here, not in a view, so fold and unfold never lose it.
+    let swingCoach: SwingCoachModel
 
     init(store: RoundSessionStore = RoundSessionStore()) {
         self.store = store
+        self.swingCoach = SwingCoachModel()
         self.state = store.state
         self.layoutMode = store.layoutMode
         refresh()
@@ -32,6 +35,7 @@ final class AppSessionModel {
     var selectedHole: Int { state.selectedHole }
     var selectedPane: SessionPane { state.selectedPane }
     var leaderboardMode: LeaderboardMode { state.leaderboardMode }
+    var caddieMode: CaddieMode { state.caddieMode }
 
     func selectCourse(_ course: SpokaneCourse) {
         // `course` comes from the closed SpokaneCourse enum, so the allowlist check cannot fail here.
@@ -46,6 +50,11 @@ final class AppSessionModel {
 
     func selectLeaderboardMode(_ mode: LeaderboardMode) {
         store.selectLeaderboardMode(mode)
+        refresh()
+    }
+
+    func selectCaddieMode(_ mode: CaddieMode) {
+        store.selectCaddieMode(mode)
         refresh()
     }
 

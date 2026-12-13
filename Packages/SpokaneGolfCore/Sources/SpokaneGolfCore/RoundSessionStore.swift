@@ -5,6 +5,12 @@ public enum SessionPane: String, CaseIterable, Codable, Sendable {
     case nineteenthHole
 }
 
+/// What The Caddie is showing: the hole card (default) or the on-device Swing Coach.
+public enum CaddieMode: String, CaseIterable, Codable, Sendable {
+    case holeCard
+    case swingCoach
+}
+
 /// Everything that must survive a fold/unfold or scene restore. Window size is deliberately not part of it.
 public struct RoundSessionState: Codable, Equatable, Sendable {
     public var selectedCourseID: SpokaneCourse
@@ -15,6 +21,8 @@ public struct RoundSessionState: Codable, Equatable, Sendable {
     public var selectedPane: SessionPane
     /// Net or gross leaderboard. Older saved sessions have no value and restore as net.
     public var leaderboardMode: LeaderboardMode
+    /// Hole card or Swing Coach inside The Caddie. Older saved sessions have no value and restore as the hole card.
+    public var caddieMode: CaddieMode
 
     public init(
         selectedCourseID: SpokaneCourse = .downriver,
@@ -22,7 +30,8 @@ public struct RoundSessionState: Codable, Equatable, Sendable {
         selectedHole: Int = 1,
         enteredScores: [String: [String: [Int: Int]]] = [:],
         selectedPane: SessionPane = .caddie,
-        leaderboardMode: LeaderboardMode = .net
+        leaderboardMode: LeaderboardMode = .net,
+        caddieMode: CaddieMode = .holeCard
     ) {
         self.selectedCourseID = selectedCourseID
         self.activeRoundID = activeRoundID
@@ -30,10 +39,11 @@ public struct RoundSessionState: Codable, Equatable, Sendable {
         self.enteredScores = enteredScores
         self.selectedPane = selectedPane
         self.leaderboardMode = leaderboardMode
+        self.caddieMode = caddieMode
     }
 
     private enum CodingKeys: String, CodingKey {
-        case selectedCourseID, activeRoundID, selectedHole, enteredScores, selectedPane, leaderboardMode
+        case selectedCourseID, activeRoundID, selectedHole, enteredScores, selectedPane, leaderboardMode, caddieMode
     }
 
     public init(from decoder: Decoder) throws {
@@ -44,6 +54,7 @@ public struct RoundSessionState: Codable, Equatable, Sendable {
         enteredScores = try c.decode([String: [String: [Int: Int]]].self, forKey: .enteredScores)
         selectedPane = try c.decode(SessionPane.self, forKey: .selectedPane)
         leaderboardMode = try c.decodeIfPresent(LeaderboardMode.self, forKey: .leaderboardMode) ?? .net
+        caddieMode = try c.decodeIfPresent(CaddieMode.self, forKey: .caddieMode) ?? .holeCard
     }
 }
 
@@ -108,6 +119,10 @@ public final class RoundSessionStore {
 
     public func selectPane(_ pane: SessionPane) {
         state.selectedPane = pane
+    }
+
+    public func selectCaddieMode(_ mode: CaddieMode) {
+        state.caddieMode = mode
     }
 
     public func selectLeaderboardMode(_ mode: LeaderboardMode) {

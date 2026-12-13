@@ -65,8 +65,16 @@ struct RootWorkspaceView: View {
             trailingWidth = CGFloat(trailing.width)
         }
         let isTwoPane = leadingWidth != nil
-        let showCaddie = isTwoPane || model.selectedPane == .caddie
-        let showNineteenth = isTwoPane || model.selectedPane == .nineteenthHole
+        let caddieVisible = isTwoPane || model.selectedPane == .caddie
+        // Swing Coach replaces the hole card inside The Caddie. On the open Duo it uses both panes (frame on the left,
+        // coach on the right), so The 19th Hole steps aside until the golfer switches back to the hole card.
+        let swingActive = model.caddieMode == .swingCoach
+        let showSwing = swingActive && caddieVisible
+        let showCaddie = caddieVisible && !swingActive
+        let showNineteenth = isTwoPane ? !swingActive : model.selectedPane == .nineteenthHole
+        let swingLayout: SwingCoachView.Layout = isTwoPane
+            ? .twoPane(leadingWidth: leadingWidth ?? 0, bandWidth: bandWidth, trailingWidth: trailingWidth ?? 0)
+            : .compact
 
         // The same three children are used in both modes; only the container layout changes, so no view state is lost.
         let layout = isTwoPane ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(ZStackLayout())
@@ -76,27 +84,35 @@ struct RootWorkspaceView: View {
                 .frame(width: leadingWidth ?? availableWidth, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            layout {
-                CaddieHoleCardView()
-                    .frame(width: leadingWidth)
-                    .opacity(showCaddie ? 1 : 0)
-                    .allowsHitTesting(showCaddie)
-                    .accessibilityHidden(!showCaddie)
+            ZStack(alignment: .topLeading) {
+                layout {
+                    CaddieHoleCardView()
+                        .frame(width: leadingWidth)
+                        .opacity(showCaddie ? 1 : 0)
+                        .allowsHitTesting(showCaddie)
+                        .accessibilityHidden(!showCaddie)
 
-                // Keep-out band: the 40 pt fold gutter plus a 20 pt margin each side. Nothing interactive lives here.
-                Rectangle()
-                    .fill(YardageBook.hairline)
-                    .frame(width: 1)
-                    .frame(width: bandWidth)
-                    .opacity(isTwoPane ? 1 : 0)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                    // Keep-out band: the 40 pt fold gutter plus a 20 pt margin each side. Nothing interactive lives here.
+                    Rectangle()
+                        .fill(YardageBook.hairline)
+                        .frame(width: 1)
+                        .frame(width: bandWidth)
+                        .opacity(isTwoPane ? 1 : 0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
 
-                NineteenthHoleView()
-                    .frame(width: trailingWidth)
-                    .opacity(showNineteenth ? 1 : 0)
-                    .allowsHitTesting(showNineteenth)
-                    .accessibilityHidden(!showNineteenth)
+                    NineteenthHoleView()
+                        .frame(width: trailingWidth)
+                        .opacity(showNineteenth ? 1 : 0)
+                        .allowsHitTesting(showNineteenth)
+                        .accessibilityHidden(!showNineteenth)
+                }
+
+                // Always in the tree (hidden when not in use) so its scroll and picker state survive pane switches.
+                SwingCoachView(layout: swingLayout)
+                    .opacity(showSwing ? 1 : 0)
+                    .allowsHitTesting(showSwing)
+                    .accessibilityHidden(!showSwing)
             }
         }
     }
