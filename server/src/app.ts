@@ -9,6 +9,7 @@ import { CLUBS, GAME_KINDS, HANDICAP_RANGES, MAX_STAKE_CENTS, STAKE_TOO_LARGE_ME
 import { generateOutingCode, normalizeOutingCode } from "./outingCode.ts";
 import { hashPassword, verifyPassword } from "./password.ts";
 import { RateLimiter } from "./rateLimit.ts";
+import { createStaticHandler } from "./static.ts";
 import * as repo from "./repo.ts";
 import { hashToken, looksLikeToken, newSessionToken } from "./tokens.ts";
 import {
@@ -34,6 +35,7 @@ export function createApp(config: Config, pool: Pool): Server {
   let dummyHash: Promise<string> | undefined;
   const getDummyHash = () => (dummyHash ??= hashPassword(randomUUID()));
 
+  const serveStatic = createStaticHandler();
   const server = createServer((req, res) => {
     handle(req, res).catch((err) => respondError(res, err));
   });
@@ -41,6 +43,10 @@ export function createApp(config: Config, pool: Pool): Server {
   server.headersTimeout = 10000;
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    // The web client (web/): the page, /join/CODE and an explicit list of its files. Never reaches the API routes.
+    const asked = serveStatic(req, res);
+    if (asked === "served") return;
+    if (asked === "method_not_allowed") throw new ApiError(405, "method_not_allowed", "That request method is not supported here.");
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname.replace(/\/+$/, "") || "/";
     const method = req.method ?? "GET";
