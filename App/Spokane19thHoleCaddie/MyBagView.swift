@@ -20,8 +20,7 @@ struct MyBagView: View {
                 history
                 swingHistoryCard
                 Button {
-                    model.selectCaddieMode(.swingCoach)
-                    session.selectedTab = .play
+                    session.showSwing()
                 } label: {
                     Label("Try Swing Coach", systemImage: "figure.golf")
                         .frame(maxWidth: .infinity)
@@ -57,8 +56,7 @@ struct MyBagView: View {
                     .font(YardageBook.caption)
                     .foregroundStyle(YardageBook.quietInk)
                 Button {
-                    model.selectCaddieMode(.swingCoach)
-                    session.selectedTab = .play
+                    session.showSwing()
                 } label: {
                     Text("Open swing history")
                         .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)

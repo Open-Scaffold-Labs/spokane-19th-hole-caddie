@@ -2,7 +2,7 @@
 
 Native SwiftUI golfer app for iPhone and iPhone Duo for City of Spokane municipal golf (Downriver, Esmeralda, Indian Canyon, The Creek at Qualchan).
 
-- **Play (the Caddie):** hole cards, front/center/back yardages, "I'm at my ball" GPS, Voice Caddie, club tendencies, Swing Coach (every analysis is saved in a swing history on the phone only; the video stays in Photos and sharing a swing's data is always your tap).
+- **Play (the Caddie):** hole cards, front/center/back yardages, "I'm at my ball" GPS, Voice Caddie, club tendencies. Swing Coach has its own Swing tab (every analysis is saved in a swing history on the phone only; the video stays in Photos and sharing a swing's data is always your tap).
 - **The 19th Hole:** Nassau (with presses), Skins, Match Play, Stableford, Best Ball and Wolf, a live leaderboard, settling the tab.
 
 See `TEAM.md` for the engineering charter and guardrails. Internal TestFlight only.
@@ -17,7 +17,7 @@ See `TEAM.md` for the engineering charter and guardrails. Internal TestFlight on
 ## v0.2.0 (build 2): native product UX and on-device Voice Caddie
 
 - **Onboarding, "Tell me about your game":** welcome, then Name and Pass ID, handicap range, home course (the four Spokane courses only), bag and typical miss (an auto-built 13 to 14 club bag you can tweak), favorite games, and a summary. Skippable with defaults, re-runnable from Profile. An inline "Or just tell me about your game" voice button fills handicap, course, driver yards and miss. The name and the optional Spokane Course Pass ID are stored on the phone only and never validated online.
-- **Five tabs:** Home (greeting, setup checklist, quick-start round, recent round), Play, 19th Hole, My Bag, Profile. Below 760 pt it is a bottom tab bar; at 760 pt and up it is a sidebar plus detail pane either side of the 80 pt fold keep-out band (STD-22).
+- **Five tabs:** Home (greeting, setup checklist, quick-start round, recent round), Play, Swing, 19th Hole, My Bag. Profile is not a tab: a Profile button at the top of Home opens it, with a Back button. Swing Coach is the Swing tab and shows a locked view while Competition Mode is on. Below 760 pt it is a bottom tab bar; at 760 pt and up it is a sidebar plus detail pane either side of the 80 pt fold keep-out band (STD-22).
 - **Voice Caddie, Phase 1:** hold to talk, or "Hey Spokane" during a round. Apple speech runs on the iPhone (`requiresOnDeviceRecognition`), a deterministic parser in `SpokaneGolfCore` turns "6-iron, 165 out, came up short right" into a draft, and a confirmation chip logs it after 5 seconds or on a tap (Edit and Undo always available). A score called "double bogey" on a hole with no published par becomes a question, never a guess. Replies are spoken only on Bluetooth or wired audio; on the phone speaker they stay silent text plus a haptic tap. A text box is the fallback for the simulator.
 - **Competition Mode:** when on, replies carry flat GPS distances only (no elevation, plays-like, club advice or tendencies) while shots and scores are still logged. Turning it off mid-round asks for a confirming tap. Enforced in `VoiceCaddieReplyBuilder` and `ClubTendencies`, in Core.
 - **No network (until a server address is set):** the shipped build makes zero network calls; see "Shared API (Phase 0)" below. Location, speech and audio frameworks are allowed only inside `App/Spokane19thHoleCaddie/{Location,Voice,Intents}` (see `TEAM.md` section 2 and `scripts/guardrail-check.sh`). Siri and Shortcuts: `StartSpokaneRoundIntent`, `LogShotIntent`, `AskDistanceToPinIntent`.

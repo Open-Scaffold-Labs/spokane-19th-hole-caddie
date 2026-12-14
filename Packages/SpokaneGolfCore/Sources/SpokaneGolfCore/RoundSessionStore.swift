@@ -5,12 +5,6 @@ public enum SessionPane: String, CaseIterable, Codable, Sendable {
     case nineteenthHole
 }
 
-/// What The Caddie is showing: the hole card (default) or the on-device Swing Coach.
-public enum CaddieMode: String, CaseIterable, Codable, Sendable {
-    case holeCard
-    case swingCoach
-}
-
 /// Everything that must survive a fold/unfold or scene restore. Window size is deliberately not part of it.
 public struct RoundSessionState: Codable, Equatable, Sendable {
     public var selectedCourseID: SpokaneCourse
@@ -21,8 +15,6 @@ public struct RoundSessionState: Codable, Equatable, Sendable {
     public var selectedPane: SessionPane
     /// Net or gross leaderboard. Older saved sessions have no value and restore as net.
     public var leaderboardMode: LeaderboardMode
-    /// Hole card or Swing Coach inside The Caddie. Older saved sessions have no value and restore as the hole card.
-    public var caddieMode: CaddieMode
     /// Rules-of-Golf competition mode: hides elevation and plays-like. Older saved sessions restore as off.
     public var competitionMode: Bool
 
@@ -33,7 +25,6 @@ public struct RoundSessionState: Codable, Equatable, Sendable {
         enteredScores: [String: [String: [Int: Int]]] = [:],
         selectedPane: SessionPane = .caddie,
         leaderboardMode: LeaderboardMode = .net,
-        caddieMode: CaddieMode = .holeCard,
         competitionMode: Bool = false
     ) {
         self.selectedCourseID = selectedCourseID
@@ -42,14 +33,15 @@ public struct RoundSessionState: Codable, Equatable, Sendable {
         self.enteredScores = enteredScores
         self.selectedPane = selectedPane
         self.leaderboardMode = leaderboardMode
-        self.caddieMode = caddieMode
         self.competitionMode = competitionMode
     }
 
     private enum CodingKeys: String, CodingKey {
-        case selectedCourseID, activeRoundID, selectedHole, enteredScores, selectedPane, leaderboardMode, caddieMode, competitionMode
+        case selectedCourseID, activeRoundID, selectedHole, enteredScores, selectedPane, leaderboardMode, competitionMode
     }
 
+    /// Older saved sessions also hold a `caddieMode` key (hole card or Swing Coach). Swing Coach is its own tab now, so the
+    /// key is ignored on decode and dropped on the next save; a session that was saved on Swing Coach restores on Play.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         selectedCourseID = try c.decode(SpokaneCourse.self, forKey: .selectedCourseID)
@@ -58,7 +50,6 @@ public struct RoundSessionState: Codable, Equatable, Sendable {
         enteredScores = try c.decode([String: [String: [Int: Int]]].self, forKey: .enteredScores)
         selectedPane = try c.decode(SessionPane.self, forKey: .selectedPane)
         leaderboardMode = try c.decodeIfPresent(LeaderboardMode.self, forKey: .leaderboardMode) ?? .net
-        caddieMode = try c.decodeIfPresent(CaddieMode.self, forKey: .caddieMode) ?? .holeCard
         competitionMode = try c.decodeIfPresent(Bool.self, forKey: .competitionMode) ?? false
     }
 }
@@ -124,10 +115,6 @@ public final class RoundSessionStore {
 
     public func selectPane(_ pane: SessionPane) {
         state.selectedPane = pane
-    }
-
-    public func selectCaddieMode(_ mode: CaddieMode) {
-        state.caddieMode = mode
     }
 
     public func setCompetitionMode(_ on: Bool) {

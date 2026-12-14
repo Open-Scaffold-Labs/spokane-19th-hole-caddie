@@ -1,6 +1,6 @@
 # Spokane 19th Hole & Caddie for Android (Phase 2: 0.2.0-phase2)
 
-Native Kotlin and Jetpack Compose app. It matches the iPhone v0.2 tabs (Home, Play, 19th Hole, My Bag, Profile),
+Native Kotlin and Jetpack Compose app. It matches the iPhone tabs (Home, Play, Swing, 19th Hole, My Bag; Profile opens from a button at the top of Home),
 works fully offline on the phone, and can talk to the shared Phase 0 API (`server/`) once a server address is set.
 Phase 2 adds the Voice Caddie, Swing Coach and USGA Rule 4.3a Competition Mode to match the iPhone v0.2 app.
 
@@ -78,7 +78,7 @@ in all.
 | Tab | Done | Not done |
 | --- | --- | --- |
 | Home | Four course quick-start cards, resume card, sign-in status | |
-| Play | Hole card / Swing Coach switch (as on the iPhone), course and tee pickers, hole 1 to 18, par and mapped-line yards, GPS front, center and back (estimated front and back), tee map-line fallback, location permission with plain explanation, Competition Mode with confirm to turn off and an on-screen badge, club suggestion from My Bag (hidden in Competition Mode), Voice Caddie, hole score stepper saved locally and queued when in a shared outing | No hole illustrations, no shot map or shot statistics (shots said to the Voice Caddie are listed), no elevation or plays-like (the City data has no elevation and the app does not show it) |
+| Play | The on-course caddie only (Swing Coach is its own Swing tab, as on the iPhone), course and tee pickers, hole 1 to 18, par and mapped-line yards, GPS front, center and back (estimated front and back), tee map-line fallback, location permission with plain explanation, Competition Mode with confirm to turn off and an on-screen badge, club suggestion from My Bag (hidden in Competition Mode), Voice Caddie, hole score stepper saved locally and queued when in a shared outing | No hole illustrations, no shot map or shot statistics (shots said to the Voice Caddie are listed), no elevation or plays-like (the City data has no elevation and the app does not show it) |
 | 19th Hole | Create or join a live outing, share link and QR, polling leaderboard, six games with dollar stakes (whole cents, up to $1,000), Settle the Tab with names, phone-only scorecard with local Wolf | Wolf is local only (the server does not store partner picks yet). Live outings settle Nassau and Match Play for 2 players, Nassau for 4, Best Ball for exactly 4, as the server does. A creator cannot yet enter another golfer's score from the app. |
 | My Bag | Carry editor, starting-bag builder, sync with `PUT /api/v1/profile` | Brand and model are not editable in the UI (they round-trip from the server) |
 | Profile | Sign in, create account, name, pass ID (never checked), handicap range, home course, Competition Mode, server address, sign out | No password reset, no email change |
@@ -122,7 +122,7 @@ while the screen is open. Typing works too and is always there.
 
 ## Swing Coach
 
-Play tab, "Swing Coach" next to "Hole card". Import a swing video with the system photo picker (no storage permission) or
+Open it from the Swing tab, between Play and 19th Hole. Import a swing video with the system photo picker (no storage permission) or
 record one with the camera (no audio track). The phone reads up to 120 frames, finds 17 body points in each with a bundled
 pose model, and the same analysis as the iPhone app (address, top, impact and finish keyframes, shoulder and hip turn, hip
 shift, head travel, tempo, swing score, findings and drills) draws ink marks over the keyframes. The face-on versus

@@ -11,9 +11,4 @@ public enum SwingCoachAccess {
 
     /// True when Swing Coach must not show video, import or analysis controls.
     public static func isLocked(competitionMode: Bool) -> Bool { competitionMode }
-
-    /// The caddie pane to show: a locked Swing Coach falls back to the hole card.
-    public static func effectiveMode(requested: CaddieMode, competitionMode: Bool) -> CaddieMode {
-        requested == .swingCoach && isLocked(competitionMode: competitionMode) ? .holeCard : requested
-    }
 }

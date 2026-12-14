@@ -28,15 +28,14 @@ import com.openscaffoldlabs.spokanegolf.ui.components.YbCard
 import com.openscaffoldlabs.spokanegolf.ui.theme.YardageColors
 
 /**
- * What the Swing Coach slot shows while Competition Mode is on: a plain reason and a way back to the hole card. It draws
+ * What the Swing tab shows while Competition Mode is on: a plain reason and a way back to Play. It draws
  * no video, no import control and no analysis. The wording comes from core, the same text the iPhone shows.
  */
 @Composable
-fun SwingCoachLocked(onBack: () -> Unit, switcher: @Composable ColumnScope.() -> Unit, badge: @Composable () -> Unit) {
+fun SwingCoachLocked(onBack: () -> Unit, badge: @Composable () -> Unit) {
     TwoPane(
         left = {
             ScreenTitle("Swing Coach", "Locked in Competition Mode")
-            switcher()
             badge()
         },
         right = {
@@ -48,7 +47,7 @@ fun SwingCoachLocked(onBack: () -> Unit, switcher: @Composable ColumnScope.() ->
                         Heading(SwingCoachAccess.lockedTitle)
                         Body(SwingCoachAccess.lockedMessage)
                         Quiet(SwingCoachAccess.unlockHint)
-                        YbOutlineButton("Back to the hole card", onBack)
+                        YbOutlineButton("Back to Play", onBack, Modifier.semantics { testTag = "swing.locked.back" })
                     }
                 }
             }
