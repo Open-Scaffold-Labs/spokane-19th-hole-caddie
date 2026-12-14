@@ -6,7 +6,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getBoundsInRoot
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -61,7 +61,7 @@ class TabListTest {
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], application = Application::class)
 class MainTabsTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
 
     private lateinit var viewModel: AppViewModel
 
@@ -96,13 +96,68 @@ class MainTabsTest {
         compose.onNodeWithTag("home.profile").assertExists()
     }
 
-    @Test fun profileOpenedFromAnotherTabGoesBackToThatTab() {
-        show(tab = Tab.Home)
-        compose.onNodeWithTag("home.profile").performClick()
+    /**
+     * Profile can only be opened from Home today, so the tab remembered before Profile is set through the test-only
+     * start value. Back must return to that tab, here Swing, and not to Home.
+     */
+    @Test fun profileOpenedFromANonHomeTabGoesBackToThatTab() {
+        RuntimeEnvironment.setQualifiers("w411dp-h891dp-xhdpi")
+        compose.setContent { YardageBookTheme { AppRoot(viewModel, null, initialTab = Tab.Profile, initialTabBeforeProfile = Tab.Swing) } }
         compose.waitForIdle()
-        // A tab bar item leaves Profile; Back then goes to the Home the golfer came from.
         compose.onNodeWithTag("profile.back").performClick()
         compose.waitForIdle()
+        compose.onNodeWithText("Import swing video").assertExists()
+        compose.onNodeWithTag("home.profile").assertDoesNotExist()
+    }
+
+    @Test fun tabBarIsHiddenWhileProfileIsOpenAndBackBringsItBack() {
+        show()
+        compose.onNodeWithText("My Bag").assertExists()
+        compose.onNodeWithTag("home.profile").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText("My Bag").assertCountEquals(0)
+        compose.onAllNodesWithText("19th Hole").assertCountEquals(0)
+        compose.onNodeWithTag("profile.back").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("My Bag").assertExists()
+    }
+
+    private fun systemBack() {
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+    }
+
+    @Test fun systemBackFromProfileReturnsToTheTabItWasOpenedFrom() {
+        RuntimeEnvironment.setQualifiers("w411dp-h891dp-xhdpi")
+        compose.setContent { YardageBookTheme { AppRoot(viewModel, null, initialTab = Tab.Profile, initialTabBeforeProfile = Tab.MyBag) } }
+        compose.waitForIdle()
+        systemBack()
+        compose.onNodeWithTag("profile.back").assertDoesNotExist()
+        // The My Bag screen title and the tab bar item both read "My Bag".
+        compose.onAllNodesWithText("My Bag").assertCountEquals(2)
+    }
+
+    @Test fun systemBackFromPlayReturnsToHome() {
+        show(tab = Tab.Play)
+        systemBack()
+        compose.onNodeWithTag("home.profile").assertExists()
+    }
+
+    @Test fun systemBackFromSwingReturnsToHome() {
+        show(tab = Tab.Swing)
+        systemBack()
+        compose.onNodeWithTag("home.profile").assertExists()
+    }
+
+    @Test fun systemBackFromNineteenthHoleReturnsToHome() {
+        show(tab = Tab.NineteenthHole)
+        systemBack()
+        compose.onNodeWithTag("home.profile").assertExists()
+    }
+
+    @Test fun systemBackFromMyBagReturnsToHome() {
+        show(tab = Tab.MyBag)
+        systemBack()
         compose.onNodeWithTag("home.profile").assertExists()
     }
 

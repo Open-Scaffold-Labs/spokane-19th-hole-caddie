@@ -211,7 +211,17 @@ class AppController(private val deps: AppDependencies) {
         return true
     }
 
-    fun setCompetitionMode(on: Boolean) = update(settings = _state.value.settings.copy(competitionMode = on))
+    /**
+     * Called right after Competition Mode turns on, from any path (Play, Profile or the voice command), so the Swing
+     * Coach can drop a running or imported clip even while the Swing tab is not on screen. Set by [AppViewModel].
+     */
+    var onCompetitionModeTurnedOn: (() -> Unit)? = null
+
+    fun setCompetitionMode(on: Boolean) {
+        val wasOn = _state.value.settings.competitionMode
+        update(settings = _state.value.settings.copy(competitionMode = on))
+        if (on && !wasOn) onCompetitionModeTurnedOn?.invoke()
+    }
 
     fun setHeySpokane(on: Boolean) = update(settings = _state.value.settings.copy(heySpokaneEnabled = on))
 

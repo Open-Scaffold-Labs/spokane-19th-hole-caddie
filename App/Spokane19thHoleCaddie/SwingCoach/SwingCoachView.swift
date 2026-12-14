@@ -27,6 +27,8 @@ struct SwingCoachView: View {
     }
 
     let layout: Layout
+    /// Two panes on the Swing tab have no sidebar, so the leading column starts with the sections list.
+    var showsSections = false
     @Environment(AppSessionModel.self) private var model
     @State private var pickerItem: PhotosPickerItem?
 
@@ -83,6 +85,9 @@ struct SwingCoachView: View {
 
     private var studyColumn: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if showsSections {
+                SwingSectionsList()
+            }
             YardageHeader(title: "Swing Coach", subtitle: "Down-the-line or face-on view")
             importBar
             if coach.isSample {
@@ -400,5 +405,42 @@ struct SwingCoachView: View {
             }
             .sheetCard()
         }
+    }
+}
+
+/// The five sections as buttons, shown at the top of the leading pane of the Swing tab on two panes, where there is no
+/// sidebar. Same look and identifiers (`tab.home` and so on) as the sidebar, so UI tests and the golfer find them.
+struct SwingSectionsList: View {
+    @Environment(GolferSession.self) private var session
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ForEach(GolferSession.Tab.barTabs) { tab in
+                let selected = session.selectedTab == tab
+                Button {
+                    session.selectedTab = tab
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: tab.systemImage)
+                            .frame(width: 24)
+                        Text(tab.title)
+                            .font(YardageBook.text(.body, weight: selected ? .semibold : .regular))
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(selected ? YardageBook.sheet : YardageBook.ink)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt, alignment: .leading)
+                    .background(selected ? YardageBook.booked : YardageBook.sheet, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tab.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier(tab.identifier)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("swing.sections")
     }
 }

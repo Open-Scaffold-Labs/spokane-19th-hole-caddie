@@ -51,6 +51,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Swing Coach results live here, in memory only, so they survive tab changes, rotation and folding. */
     val swingCoach = com.openscaffoldlabs.spokanegolf.swing.SwingCoachModel()
 
+    init {
+        // Like the iPhone's setCompetitionMode: turning Competition Mode on drops any running import and any imported
+        // clip, poses and stills at once, whichever screen turned it on.
+        controller.onCompetitionModeTurnedOn = { swingCoach.showSample() }
+        // A saved Competition Mode that is already on at start has nothing imported yet, but keep the rule in one place.
+        if (controller.state.value.settings.competitionMode) swingCoach.showSample()
+    }
+
     private val lanes = WorkLanes(viewModelScope, localThread, netThread, controller)
 
     val state: StateFlow<AppState> get() = controller.state
