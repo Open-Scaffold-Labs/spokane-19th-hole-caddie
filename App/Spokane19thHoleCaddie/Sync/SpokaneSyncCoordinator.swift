@@ -1,23 +1,57 @@
 import Foundation
 import SpokaneGolfCore
 
+/// A queue read plus a golfer-readable storage warning. A damaged file is moved aside when possible, never mistaken
+/// for an empty queue that can safely be overwritten.
+struct SpokaneOutboxLoad: Sendable {
+    let outbox: SpokaneScoreOutbox
+    let problem: String?
+}
+
 /// Where the unsent scores are kept between launches.
 protocol SpokaneOutboxStore: Sendable {
     func load() -> SpokaneScoreOutbox
+    func loadResult() -> SpokaneOutboxLoad
     func save(_ outbox: SpokaneScoreOutbox) throws
 }
 
-/// One JSON file in the app's own folder, written atomically so a crash never leaves half a queue.
-struct FileOutboxStore: SpokaneOutboxStore {
-    let url: URL
+extension SpokaneOutboxStore {
+    func loadResult() -> SpokaneOutboxLoad { SpokaneOutboxLoad(outbox: load(), problem: nil) }
+}
 
-    func load() -> SpokaneScoreOutbox {
-        guard let data = FileManager.default.contents(atPath: url.path),
-              let outbox = try? SpokaneSync.decoder().decode(SpokaneScoreOutbox.self, from: data) else { return SpokaneScoreOutbox() }
-        return outbox
+/// One JSON file in the app's own folder, written atomically so a crash never leaves half a queue.
+final class FileOutboxStore: SpokaneOutboxStore, @unchecked Sendable {
+    let url: URL
+    private let lock = NSLock()
+    private var blockedProblem: String?
+
+    init(url: URL) { self.url = url }
+
+    func loadResult() -> SpokaneOutboxLoad {
+        guard let data = FileManager.default.contents(atPath: url.path) else {
+            return SpokaneOutboxLoad(outbox: SpokaneScoreOutbox(), problem: nil)
+        }
+        do {
+            return SpokaneOutboxLoad(outbox: try SpokaneSync.decoder().decode(SpokaneScoreOutbox.self, from: data), problem: nil)
+        } catch {
+            let quarantined = url.deletingPathExtension().appendingPathExtension("unreadable-\(UUID().uuidString).json")
+            do {
+                try FileManager.default.moveItem(at: url, to: quarantined)
+                return SpokaneOutboxLoad(
+                    outbox: SpokaneScoreOutbox(),
+                    problem: "Your saved offline scores could not be read. The damaged copy was kept on this phone."
+                )
+            } catch {
+                lock.withLock { blockedProblem = "Your saved offline scores could not be read or protected. Nothing will be overwritten." }
+                return SpokaneOutboxLoad(outbox: SpokaneScoreOutbox(), problem: blockedProblem)
+            }
+        }
     }
 
+    func load() -> SpokaneScoreOutbox { loadResult().outbox }
+
     func save(_ outbox: SpokaneScoreOutbox) throws {
+        if let problem = lock.withLock({ blockedProblem }) { throw SpokaneOutboxStoreError.unsafeToOverwrite(problem) }
         let data = try SpokaneSync.encoder().encode(outbox)
         #if os(iOS)
         try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -25,6 +59,10 @@ struct FileOutboxStore: SpokaneOutboxStore {
         try data.write(to: url, options: [.atomic])
         #endif
     }
+}
+
+enum SpokaneOutboxStoreError: Error, Equatable {
+    case unsafeToOverwrite(String)
 }
 
 final class InMemoryOutboxStore: SpokaneOutboxStore, @unchecked Sendable {
@@ -47,6 +85,8 @@ struct SpokaneSignOutReport: Equatable, Sendable {
     let serverRevoked: Bool
     /// False only when the server could not be told and the token could not be saved for a retry either.
     let revocationSaved: Bool
+    /// False when the discard could not be written to disk; those scores stay queued so they are not lost silently.
+    let discardedScoresSaved: Bool
 }
 
 /// Offline-first score sync. Scores go into a local queue first, each stamped with the golfer and tenant who entered it,
@@ -73,6 +113,8 @@ actor SpokaneSyncCoordinator {
         /// Scores still queued for the signed-in golfer.
         var remaining = 0
         var skipped: SkipReason?
+        /// Non-nil when the queue on disk needs attention. The in-memory queue remains the safe copy.
+        var storageProblem: String?
     }
 
     private let client: SpokaneAPIClient?
@@ -80,13 +122,16 @@ actor SpokaneSyncCoordinator {
     private let now: @Sendable () -> Date
     private var outbox: SpokaneScoreOutbox
     private var isFlushing = false
+    private var storageProblem: String?
 
     /// `client` is nil when the build has no server address.
     init(client: SpokaneAPIClient?, store: SpokaneOutboxStore, now: @escaping @Sendable () -> Date = { Date() }) {
         self.client = client
         self.store = store
         self.now = now
-        self.outbox = store.load()
+        let loaded = store.loadResult()
+        self.outbox = loaded.outbox
+        self.storageProblem = loaded.problem
     }
 
     /// Every unsent score on the phone, whoever entered it.
@@ -100,11 +145,19 @@ actor SpokaneSyncCoordinator {
     /// Records a score as the signed-in golfer and tries to send. A no-op (nothing is queued) when sharing is off or nobody is signed in.
     @discardableResult
     func queueScore(outingCode: String, hole: Int, strokes: Int, golferId: String? = nil) async throws -> Report {
-        guard let client else { return Report(skipped: .notConfigured) }
-        guard let identity = client.identity else { return Report(skipped: .signedOut) }
-        try outbox.enqueue(outingCode: outingCode, hole: hole, strokes: strokes, golferId: golferId,
-                           authorGolferId: identity.golferId, tenantId: identity.tenantId, at: now())
-        try store.save(outbox)
+        guard let client else { return Report(skipped: .notConfigured, storageProblem: storageProblem) }
+        guard let identity = client.identity else { return Report(skipped: .signedOut, storageProblem: storageProblem) }
+        let before = outbox
+        do {
+            try outbox.enqueue(outingCode: outingCode, hole: hole, strokes: strokes, golferId: golferId,
+                               authorGolferId: identity.golferId, tenantId: identity.tenantId, at: now())
+            try store.save(outbox)
+            storageProblem = nil
+        } catch {
+            outbox = before
+            storageProblem = "The score could not be saved on this phone, so it was not queued."
+            throw error
+        }
         return await flush()
     }
 
@@ -112,12 +165,12 @@ actor SpokaneSyncCoordinator {
     /// sign the network is down or the golfer must sign in again. Also retries any sign-out the server has not confirmed.
     @discardableResult
     func flush() async -> Report {
-        guard let client else { return Report(skipped: .notConfigured) }
+        guard let client else { return Report(skipped: .notConfigured, storageProblem: storageProblem) }
         await client.retryPendingRevocations()
         // Identity and token are captured together, once. Every send in this pass uses exactly this token, and only for
         // scores this golfer on this tenant entered, so a session change mid-flush can never send a score under the new account.
-        guard let session = client.currentSession() else { return Report(remaining: 0, skipped: .signedOut) }
-        guard !isFlushing else { return Report(remaining: remainingForSignedInGolfer(), skipped: .alreadySyncing) }
+        guard let session = client.currentSession() else { return Report(remaining: 0, skipped: .signedOut, storageProblem: storageProblem) }
+        guard !isFlushing else { return Report(remaining: remainingForSignedInGolfer(), skipped: .alreadySyncing, storageProblem: storageProblem) }
         isFlushing = true
         defer { isFlushing = false }
 
@@ -151,25 +204,46 @@ actor SpokaneSyncCoordinator {
             }
         }
         report.remaining = remainingForSignedInGolfer()
+        report.storageProblem = storageProblem
         return report
     }
 
     /// Explicit sign-out: throws away this golfer's unsent scores (and says how many), forgets the session at once, and
     /// tells the server. If the server cannot be reached the revocation is kept and retried on the next sync.
     func signOut() async -> SpokaneSignOutReport {
-        guard let client else { return SpokaneSignOutReport(discardedScores: 0, serverRevoked: true, revocationSaved: true) }
+        guard let client else { return SpokaneSignOutReport(discardedScores: 0, serverRevoked: true, revocationSaved: true, discardedScoresSaved: true) }
         var discarded = 0
+        var discardedSaved = true
         if let identity = client.identity {
+            let before = outbox
             discarded = outbox.discard(forAuthor: identity.golferId, tenantId: identity.tenantId)
-            try? store.save(outbox)
+            do {
+                try store.save(outbox)
+                storageProblem = nil
+            } catch {
+                outbox = before
+                discarded = 0
+                discardedSaved = false
+                storageProblem = "The discarded scores could not be removed from this phone, so they stayed queued."
+            }
         }
         let outcome = await client.logout()
-        return SpokaneSignOutReport(discardedScores: discarded, serverRevoked: outcome.serverRevoked, revocationSaved: outcome.revocationSaved)
+        return SpokaneSignOutReport(discardedScores: discarded, serverRevoked: outcome.serverRevoked,
+                                    revocationSaved: outcome.revocationSaved, discardedScoresSaved: discardedSaved)
     }
 
     private func finish(_ post: PendingScorePost) {
+        let before = outbox
         outbox.remove(post)
-        try? store.save(outbox)
+        do {
+            try store.save(outbox)
+            storageProblem = nil
+        } catch {
+            // The server accepted the score, but removing it locally failed. Keep it queued so a restart retries rather
+            // than losing the record; the next flush reports the storage problem to the caller.
+            outbox = before
+            storageProblem = "A sent score could not be removed from the offline queue on this phone."
+        }
     }
 }
 

@@ -208,7 +208,8 @@ final class VoiceCaddieController {
             return
         }
         clearPending()
-        statusLine = draft.autoCommits ? "Logging in \(Self.autoCommitSeconds) seconds. Edit or Undo to stop it." : "Tap Log to save it, or Edit to fix it."
+        let seconds = session?.profile.voice.autoCommitSeconds ?? Self.autoCommitSeconds
+        statusLine = draft.autoCommits ? "Logging in \(seconds) seconds. Edit or Undo to stop it." : "Tap Log to save it, or Edit to fix it."
         if draft.autoCommits { startAutoCommit(for: draft.id) }
     }
 

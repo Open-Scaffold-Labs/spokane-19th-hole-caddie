@@ -336,6 +336,40 @@ export function createViewClock() {
 }
 
 /**
+ * Binds an asynchronous outing request to the outing that was open when it started. Opening another outing, going home,
+ * or signing out invalidates every older request, so a delayed answer cannot redraw one outing while later edits target
+ * another. The response's own code must agree too: the ticket alone cannot catch a wrong response body.
+ * @returns {{
+ *   open: (code: string) => { code: string, generation: number },
+ *   current: (code: string) => { code: string, generation: number },
+ *   invalidate: () => void,
+ *   isCurrent: (ticket: { code: string, generation: number } | null, activeCode: string | null) => boolean,
+ *   accepts: (ticket: { code: string, generation: number } | null, activeCode: string | null, responseCode: string | undefined) => boolean
+ * }}
+ */
+export function createOutingRequestGuard() {
+  let generation = 0;
+  return {
+    open(code) {
+      generation += 1;
+      return { code, generation };
+    },
+    current(code) {
+      return { code, generation };
+    },
+    invalidate() {
+      generation += 1;
+    },
+    isCurrent(ticket, activeCode) {
+      return ticket !== null && ticket.generation === generation && activeCode === ticket.code;
+    },
+    accepts(ticket, activeCode, responseCode) {
+      return ticket !== null && ticket.generation === generation && activeCode === ticket.code && responseCode === ticket.code;
+    },
+  };
+}
+
+/**
  * What the games form does when a fresh view arrives.
  * "redraw": nothing to protect. "keep-edits": open outing, golfer is mid-edit, so leave the inputs and refresh only the
  * status lines. "discard-edits": the outing was finished, so the form locks and unsaved edits are dropped (and said so).

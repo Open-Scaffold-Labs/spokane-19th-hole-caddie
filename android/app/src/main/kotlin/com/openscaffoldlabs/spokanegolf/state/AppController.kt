@@ -480,6 +480,7 @@ class AppController(private val deps: AppDependencies) {
         notice(
             when {
                 report == null -> "Signed out."
+                !report.revocationSaved -> "Signed out on this phone. The server could not be told, and the retry could not be saved; the old sign-in remains valid until it expires."
                 report.discardedScores > 0 -> "Signed out. ${report.discardedScores} unsent scores from this account were discarded."
                 !report.serverRevoked -> "Signed out on this phone. The server will be told when you are back online."
                 else -> "Signed out."

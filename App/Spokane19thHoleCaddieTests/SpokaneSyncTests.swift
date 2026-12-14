@@ -336,8 +336,10 @@ final class SpokaneSyncTests: XCTestCase {
     }
 
     func testOutboxFileStoreSurvivesARelaunch() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("spokane-outbox-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("spokane-outbox.json")
         let store = FileOutboxStore(url: url)
         XCTAssertTrue(store.load().isEmpty, "no file yet means an empty queue")
         var outbox = SpokaneScoreOutbox()
@@ -345,7 +347,47 @@ final class SpokaneSyncTests: XCTestCase {
         try store.save(outbox)
         XCTAssertEqual(FileOutboxStore(url: url).load().pending.map(\.hole), [5])
         try Data("not json".utf8).write(to: url)
-        XCTAssertTrue(FileOutboxStore(url: url).load().isEmpty, "a damaged file never crashes the app")
+        let damaged = FileOutboxStore(url: url).loadResult()
+        XCTAssertTrue(damaged.outbox.isEmpty, "a damaged file never crashes the app")
+        XCTAssertNotNil(damaged.problem)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path), "the unreadable file is not left where a save would overwrite it")
+        let kept = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
+        XCTAssertEqual(kept.filter { $0.contains("unreadable-") }.count, 1, "the original bytes are quarantined for support/recovery")
+    }
+
+    private struct TestStorageError: Error {}
+
+    private final class FailingOutboxStore: SpokaneOutboxStore, @unchecked Sendable {
+        private var stored: SpokaneScoreOutbox
+        init(_ stored: SpokaneScoreOutbox = SpokaneScoreOutbox()) { self.stored = stored }
+        func load() -> SpokaneScoreOutbox { stored }
+        func save(_ outbox: SpokaneScoreOutbox) throws { throw TestStorageError() }
+    }
+
+    func testAFailedQueueSaveRollsBackTheInMemoryScore() async throws {
+        let (client, _, _) = makeClient([], signedIn: true)
+        let store = FailingOutboxStore()
+        let coordinator = SpokaneSyncCoordinator(client: client, store: store)
+        do {
+            _ = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 1, strokes: 4)
+            XCTFail("the failed save must be surfaced")
+        } catch {}
+        let pending = await coordinator.pendingCount
+        XCTAssertEqual(pending, 0, "a score that never reached disk is not silently kept as queued")
+        XCTAssertTrue(store.load().isEmpty)
+    }
+
+    func testAFailedSignOutDiscardKeepsTheScoresAndSaysSo() async throws {
+        var outbox = SpokaneScoreOutbox()
+        try outbox.enqueue(outingCode: "K7M2PQ", hole: 1, strokes: 4, authorGolferId: "golfer-a", tenantId: "tenant-1")
+        let (client, _, _) = makeClient([.reply(status: 200, body: envelope(#"{"signedOut":true}"#, code: nil))])
+        let store = FailingOutboxStore(outbox)
+        let coordinator = SpokaneSyncCoordinator(client: client, store: store)
+        let report = await coordinator.signOut()
+        XCTAssertEqual(report.discardedScores, 0)
+        XCTAssertFalse(report.discardedScoresSaved)
+        XCTAssertTrue(report.serverRevoked)
+        XCTAssertEqual(store.load().count, 1, "the score is not lost when the discard cannot be persisted")
     }
 
     // MARK: Account switching

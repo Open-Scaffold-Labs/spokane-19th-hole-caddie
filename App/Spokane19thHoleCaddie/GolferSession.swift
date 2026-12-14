@@ -42,6 +42,7 @@ final class GolferSession {
 
     private static let liveRoundKey = IntentBridge.liveRoundKey
     private static let historyKey = "spokane.roundHistory.v1"
+    private static let completedRoundsKey = "spokane.completedRounds.v1"
     private static let currentHoleKey = "spokane.currentHole"
     private static let paceNoticeKey = "spokane.paceNoticeMinutes"
     static let historyLimit = 20
@@ -60,6 +61,9 @@ final class GolferSession {
     private(set) var journal: ShotJournal
     private(set) var liveRound: LiveRound?
     private(set) var history: [RoundSummary]
+    /// Complete finished rounds, kept separately from the compact Home history so ending a round never discards its
+    /// scorecard, players, games, Wolf decisions or local outing code.
+    private(set) var completedRounds: [LiveRound]
     /// Tee times the golfer saved from the City's confirmation, and what they said about their visits. Local only.
     private(set) var teeTimes: TeeTimeBook
     private(set) var feedbackLog: FeedbackLog
@@ -82,6 +86,8 @@ final class GolferSession {
     private(set) var isMeasuring = false
     /// Set when someone asked to turn Competition Mode off during a round; the UI asks for a tap before it happens.
     var isConfirmingCompetitionOff = false
+    /// Set by Play's End round button; the golfer must explicitly confirm before the live round is locked.
+    private(set) var isConfirmingEndRound = false
     /// Non-nil when saving to disk failed, so the golfer sees it instead of losing data silently.
     private(set) var storageWarning: String?
 
@@ -110,6 +116,7 @@ final class GolferSession {
             try? self.journalStore.clear()
             defaults.removeObject(forKey: Self.liveRoundKey)
             defaults.removeObject(forKey: Self.historyKey)
+            defaults.removeObject(forKey: Self.completedRoundsKey)
             defaults.removeObject(forKey: Self.currentHoleKey)
             defaults.removeObject(forKey: Self.paceNoticeKey)
             try? self.teeTimeStore.clear()
@@ -131,6 +138,7 @@ final class GolferSession {
         self.journal = (try? self.journalStore.load()) ?? ShotJournal()
         self.liveRound = Self.decode(LiveRound.self, defaults: defaults, key: Self.liveRoundKey)
         self.history = Self.decode([RoundSummary].self, defaults: defaults, key: Self.historyKey) ?? []
+        self.completedRounds = Self.decode([LiveRound].self, defaults: defaults, key: Self.completedRoundsKey) ?? []
         self.teeTimes = (try? self.teeTimeStore.load()) ?? TeeTimeBook()
         self.feedbackLog = (try? self.feedbackStore.load()) ?? FeedbackLog()
         let savedDelay = defaults.integer(forKey: Self.paceNoticeKey)
@@ -188,6 +196,7 @@ final class GolferSession {
         try? journalStore.clear()
         defaults.removeObject(forKey: Self.liveRoundKey)
         defaults.removeObject(forKey: Self.historyKey)
+        defaults.removeObject(forKey: Self.completedRoundsKey)
         defaults.removeObject(forKey: Self.paceNoticeKey)
         try? teeTimeStore.clear()
         try? feedbackStore.clear()
@@ -202,6 +211,8 @@ final class GolferSession {
         journal = ShotJournal()
         liveRound = nil
         history = []
+        completedRounds = []
+        isConfirmingEndRound = false
         currentDistances = nil
         distanceNote = nil
         selectedTab = .home
@@ -250,6 +261,7 @@ final class GolferSession {
         app.selectHole(1)
         app.setCompetitionMode(profile.competitionModeDefault)
         liveRound = LiveRound(course: course, golferName: profile.name, handicap: profile.handicapRange.representativeHandicap)
+        isConfirmingEndRound = false
         feedbackOffer = nil
         currentDistances = nil
         distanceNote = nil
@@ -258,9 +270,30 @@ final class GolferSession {
         voice.refreshWake()
     }
 
+    func requestEndRound() {
+        guard liveRound != nil else { return }
+        isConfirmingEndRound = true
+    }
+
+    func confirmEndRound() {
+        isConfirmingEndRound = false
+        endRound()
+    }
+
+    func cancelEndRound() {
+        isConfirmingEndRound = false
+    }
+
     func endRound() {
         guard let round = liveRound else { return }
-        let summary = round.summary(endedAt: Date())
+        var completed = round
+        let endedAt = Date()
+        completed.endedAt = endedAt
+        let summary = completed.summary(endedAt: endedAt)
+        if completed.hasAnyScores {
+            completedRounds.insert(completed, at: 0)
+            completedRounds = Array(completedRounds.prefix(Self.historyLimit))
+        }
         if summary.holesPlayed > 0 {
             history.insert(summary, at: 0)
             history = Array(history.prefix(Self.historyLimit))
@@ -270,6 +303,7 @@ final class GolferSession {
                                       reservationID: teeTimes.reservation(course: round.course, playedOn: round.startedAt)?.id)
         setPaceNotice(minutes: 0)
         liveRound = nil
+        isConfirmingEndRound = false
         isConfirmingCompetitionOff = false
         locationManager.setBackgroundUpdatesAllowed(false)
         persistRound()
@@ -298,12 +332,21 @@ final class GolferSession {
     }
 
     private func persistRound() {
-        if let round = liveRound, let data = try? JSONEncoder().encode(round) {
-            defaults.set(data, forKey: Self.liveRoundKey)
-        } else {
-            defaults.removeObject(forKey: Self.liveRoundKey)
+        do {
+            if let round = liveRound {
+                defaults.set(try JSONEncoder().encode(round), forKey: Self.liveRoundKey)
+            } else {
+                defaults.removeObject(forKey: Self.liveRoundKey)
+            }
+        } catch {
+            storageWarning = "Your live round could not be saved on this phone."
         }
-        if let data = try? JSONEncoder().encode(history) { defaults.set(data, forKey: Self.historyKey) }
+        do {
+            defaults.set(try JSONEncoder().encode(history), forKey: Self.historyKey)
+            defaults.set(try JSONEncoder().encode(completedRounds), forKey: Self.completedRoundsKey)
+        } catch {
+            storageWarning = "Your finished rounds could not be saved on this phone."
+        }
     }
 
     // MARK: Tee times, feedback and pace (local only)
@@ -354,6 +397,13 @@ final class GolferSession {
         } else {
             mutateRound { try? $0.setScore(player: player, hole: hole, strokes: strokes) }
         }
+    }
+
+    /// Removes another player's score for a hole. The golfer's own scores stay journal-backed so Voice Caddie undo can
+    /// put the exact journal entry back; use Undo for those.
+    func clearScore(player: String, hole: Int) {
+        guard player != LiveRound.golferID, ScoreRules.holeRange.contains(hole) else { return }
+        mutateRound { $0.clearScore(player: player, hole: hole) }
     }
 
     /// The first plus on an unscored hole records par (4 when no par is published); later taps move one stroke.

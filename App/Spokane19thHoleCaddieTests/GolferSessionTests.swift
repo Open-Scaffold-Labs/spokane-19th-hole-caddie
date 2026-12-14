@@ -103,7 +103,47 @@ final class GolferSessionTests: XCTestCase {
         session.endRound()
         XCTAssertFalse(session.isRoundActive)
         XCTAssertEqual(session.history.count, 1)
+        XCTAssertEqual(session.completedRounds.count, 1)
+        XCTAssertEqual(session.completedRounds.first?.score(player: "me", hole: 1), 5, "ending keeps the full scorecard, not only the summary")
+        XCTAssertNotNil(session.completedRounds.first?.endedAt)
         XCTAssertTrue(session.profile.onboarding.loggedFirstRound)
+    }
+
+    func testEndRoundButtonWaitsForConfirmationAndCanBeCancelled() {
+        let (session, _) = makeSession(arguments: [GolferSession.uiTestSkipOnboardingArgument])
+        session.startRound(course: .downriver)
+        session.recordScore(player: "me", hole: 1, strokes: 4)
+        session.requestEndRound()
+        XCTAssertTrue(session.isConfirmingEndRound)
+        XCTAssertTrue(session.isRoundActive)
+        session.cancelEndRound()
+        XCTAssertFalse(session.isConfirmingEndRound)
+        XCTAssertTrue(session.isRoundActive)
+        session.requestEndRound()
+        session.confirmEndRound()
+        XCTAssertFalse(session.isConfirmingEndRound)
+        XCTAssertFalse(session.isRoundActive)
+        XCTAssertEqual(session.completedRounds.first?.score(player: "me", hole: 1), 4)
+    }
+
+    func testACompletedRoundSurvivesARelaunchWithPlayersScoresAndGames() {
+        let (first, _) = makeSession(arguments: [GolferSession.uiTestSkipOnboardingArgument])
+        first.startRound(course: .downriver)
+        var mikeID = ""
+        first.mutateRound { round in
+            guard let mike = round.addPlayer(name: "Mike") else { return }
+            mikeID = mike.id
+            try? round.setScore(player: mike.id, hole: 1, strokes: 5)
+            round.setGame(GameSetup(kind: .skins, stakeCents: 200), on: true)
+        }
+        first.recordScore(player: "me", hole: 1, strokes: 4)
+        first.endRound()
+        let (second, _) = makeSession(arguments: [GolferSession.uiTestSkipOnboardingArgument])
+        let round = second.completedRounds.first
+        XCTAssertEqual(round?.players.count, 2)
+        XCTAssertEqual(round?.score(player: "me", hole: 1), 4)
+        XCTAssertEqual(round?.score(player: mikeID, hole: 1), 5, "the other player's hole score is retained")
+        XCTAssertEqual(round?.games.first?.kind, .skins)
     }
 
     func testAnEmptyRoundIsNotAddedToHistory() {
@@ -111,6 +151,20 @@ final class GolferSessionTests: XCTestCase {
         session.startRound(course: .indianCanyon)
         session.endRound()
         XCTAssertTrue(session.history.isEmpty)
+        XCTAssertTrue(session.completedRounds.isEmpty)
+        XCTAssertFalse(session.profile.onboarding.loggedFirstRound)
+    }
+
+    func testARoundScoredOnlyForOtherPlayersIsStillArchived() {
+        let (session, _) = makeSession(arguments: [GolferSession.uiTestSkipOnboardingArgument])
+        session.startRound(course: .downriver)
+        session.mutateRound { $0.addPlayer(name: "Mike") }
+        guard let mike = session.liveRound?.players.last?.id else { return XCTFail("no player") }
+        session.recordScore(player: mike, hole: 1, strokes: 4)
+        session.endRound()
+        XCTAssertEqual(session.completedRounds.count, 1, "group scoring must not disappear because the primary golfer has no holes")
+        XCTAssertEqual(session.completedRounds.first?.score(player: mike, hole: 1), 4)
+        XCTAssertTrue(session.history.isEmpty, "the golfer's personal summary still waits for one of their own holes")
         XCTAssertFalse(session.profile.onboarding.loggedFirstRound)
     }
 
@@ -137,6 +191,20 @@ final class GolferSessionTests: XCTestCase {
         session.startRound(course: .downriver)
         session.adjustScore(player: "me", hole: 3, delta: -1)
         XCTAssertNil(session.score(player: "me", hole: 3))
+    }
+
+    func testAnotherPlayersScoreCanBeClearedWithoutTouchingTheJournal() {
+        let (session, _) = makeSession(arguments: [GolferSession.uiTestSkipOnboardingArgument])
+        session.startRound(course: .downriver)
+        var mikeID = ""
+        session.mutateRound { round in
+            guard let mike = round.addPlayer(name: "Mike") else { return }
+            mikeID = mike.id
+        }
+        session.recordScore(player: mikeID, hole: 2, strokes: 6)
+        session.clearScore(player: mikeID, hole: 2)
+        XCTAssertNil(session.score(player: mikeID, hole: 2))
+        XCTAssertTrue(session.journal.holeScores().isEmpty)
     }
 
     func testOtherPlayersScoresStayOutOfTheJournal() {
@@ -228,6 +296,13 @@ final class GolferSessionTests: XCTestCase {
         XCTAssertNil(session.voice.draft)
         XCTAssertTrue(session.journal.activeShots().isEmpty)
         XCTAssertTrue(session.profile.onboarding.triedVoiceCaddie)
+    }
+
+    func testAutoCommitStatusUsesTheConfiguredDelay() {
+        let (session, _) = makeSession(arguments: [GolferSession.uiTestSkipOnboardingArgument])
+        session.updateProfile { $0.voice.autoCommitSeconds = 9 }
+        session.voice.submit("6-iron, 165 out, came up short right")
+        XCTAssertEqual(session.voice.statusLine, "Logging in 9 seconds. Edit or Undo to stop it.")
     }
 
     func testCommitWritesTheShotAndUndoTakesItBack() {

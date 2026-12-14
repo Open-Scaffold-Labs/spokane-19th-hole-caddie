@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { normalizeOutingCode as serverNormalize } from "../src/outingCode.ts";
 import { SCORING_BASIS_LABEL as SERVER_LABEL, MAX_STAKE_CENTS as SERVER_MAX } from "../src/games.ts";
 import {
-  canEnterScore, centsToInput, createViewClock, gameStatusLine, gamesFormPlan, draftsFromGames, reconcileGameDrafts, reconcileRefusedSave, resolveGameConflicts, formatCents, formatToPar, gamesRequest, GAMES, joinLink, looksLikeEmail, MAX_STAKE_CENTS,
+  canEnterScore, centsToInput, createOutingRequestGuard, createViewClock, gameStatusLine, gamesFormPlan, draftsFromGames, reconcileGameDrafts, reconcileRefusedSave, resolveGameConflicts, formatCents, formatToPar, gamesRequest, GAMES, joinLink, looksLikeEmail, MAX_STAKE_CENTS,
   nameMap, normalizeOutingCode, parseDollarsToCents, routeFromPath, SCORING_BASIS_LABEL, scoreGrid, spacedCode, transferSentences,
 } from "../../web/lib.js";
 
@@ -187,6 +187,34 @@ describe("web/lib.js view clock (polls never overwrite newer data)", () => {
     assert.equal(c.isCurrent(a), false);
     assert.equal(c.isCurrent(b), false);
     assert.equal(c.isCurrent(c.begin()), true);
+  });
+});
+
+describe("web/lib.js outing request guard", () => {
+  it("accepts only the response for the outing that started the request", () => {
+    const guard = createOutingRequestGuard();
+    guard.open("AAAA23");
+    const a = guard.current("AAAA23");
+    assert.equal(guard.accepts(a, "AAAA23", "AAAA23"), true);
+    assert.equal(guard.accepts(a, "AAAA23", "BBBB34"), false, "never apply the wrong outing body");
+  });
+
+  it("opening another outing invalidates a delayed read or write from the first", () => {
+    const guard = createOutingRequestGuard();
+    guard.open("AAAA23");
+    const a = guard.current("AAAA23");
+    guard.open("BBBB34");
+    assert.equal(guard.isCurrent(a, "BBBB34"), false);
+    assert.equal(guard.accepts(a, "BBBB34", "AAAA23"), false);
+    assert.equal(guard.accepts(guard.current("BBBB34"), "BBBB34", "BBBB34"), true);
+  });
+
+  it("going home or signing out invalidates a request still on the wire", () => {
+    const guard = createOutingRequestGuard();
+    guard.open("AAAA23");
+    const a = guard.current("AAAA23");
+    guard.invalidate();
+    assert.equal(guard.isCurrent(a, "AAAA23"), false);
   });
 });
 

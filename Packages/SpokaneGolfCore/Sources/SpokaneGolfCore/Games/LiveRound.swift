@@ -111,6 +111,9 @@ public struct LiveRound: Codable, Equatable, Sendable, Identifiable {
 
     public var golferHolesPlayed: Int { scores[Self.golferID]?.count ?? 0 }
 
+    /// True when any player, not only the primary golfer, has at least one recorded score.
+    public var hasAnyScores: Bool { scores.values.contains { !$0.isEmpty } }
+
     // MARK: Games
 
     public func isGameOn(_ kind: GameKind) -> Bool { games.contains { $0.kind == kind } }

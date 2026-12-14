@@ -2,7 +2,7 @@
 // string from the server, including player names, goes in as text).
 import {
   canEnterScore, draftsFromGames, reconcileGameDrafts, reconcileRefusedSave, resolveGameConflicts, formatCents, formatToPar, gameLabel, gamesRequest, GAMES, joinLink, looksLikeEmail, MIN_PASSWORD,
-  createViewClock, gameStatusLine, gamesFormPlan, nameMap, normalizeOutingCode, routeFromPath, SCORING_BASIS_LABEL, scoreGrid, spacedCode, statusWords, transferSentences,
+  createOutingRequestGuard, createViewClock, gameStatusLine, gamesFormPlan, nameMap, normalizeOutingCode, routeFromPath, SCORING_BASIS_LABEL, scoreGrid, spacedCode, statusWords, transferSentences,
 } from "./lib.js";
 import { encodeQr, qrPath } from "./qr.js";
 
@@ -28,6 +28,16 @@ const state = {
 let outingParts = null;
 let pollTimer = null;
 const viewClock = createViewClock();
+const outingGuard = createOutingRequestGuard();
+
+function outingTicket() {
+  return state.code ? outingGuard.current(state.code) : null;
+}
+
+function canApplyOutingResponse(ticket, response) {
+  return outingGuard.accepts(ticket, state.code, response?.outingCode)
+    && response?.data?.outing?.code === ticket?.code;
+}
 
 class ApiError extends Error {
   constructor(status, code, message, games, gamesVersion) {
@@ -107,6 +117,7 @@ function clearSession() {
   state.me = null;
   localStorage.removeItem(TOKEN_KEY);
   stopPolling();
+  outingGuard.invalidate();
   state.view = null;
   state.code = null;
 }
@@ -188,6 +199,7 @@ function showAuth(message) {
 
 async function showHome(message) {
   history.replaceState(null, "", "/");
+  outingGuard.invalidate();
   const codeInput = h("input", { id: "join-code", class: "code-input", type: "text", autocomplete: "off", autocapitalize: "characters", autocorrect: "off", spellcheck: "false", maxlength: 12, placeholder: "K7M 2PQ" });
   const joinErr = h("p", { class: "error-text", role: "alert", hidden: true });
   const courseSelect = h("select", { id: "course" });
@@ -249,6 +261,7 @@ async function enterOuting(code) {
 }
 
 async function openOuting(view, code) {
+  outingGuard.open(code);
   state.code = code;
   state.view = view;
   state.gamesDirty = false;
@@ -477,14 +490,18 @@ function drawGames(final) {
     }
     err.hidden = true;
     save.disabled = true;
+    const code = state.code;
+    const ticket = outingTicket();
     try {
-      const r = await api("PUT", `/outings/${state.code}/games`, req.body);
+      const r = await api("PUT", `/outings/${code}/games`, req.body);
+      if (!canApplyOutingResponse(ticket, r)) return;
       state.gamesDirty = false;
       applyWrite(r.data);
       resetDrafts(state.view.games);
       drawGames(false); // the form kept focus, so applyView left it alone; show what the server now holds
       notify("Games saved.", true);
     } catch (ex) {
+      if (!outingGuard.isCurrent(ticket, state.code)) return;
       save.disabled = false;
       if (ex.status === 409 && ex.code === "games_changed" && Array.isArray(ex.games)) {
         // Someone saved after the settings this draft is based on. Nothing was saved; show the same choice a poll would.
@@ -562,12 +579,15 @@ function openScoreSheet(player, hole, current) {
   fill(grid, Array.from({ length: 20 }, (_, i) => i + 1).map((n) => h("button", { type: "button", class: "btn", "aria-pressed": String(n === current), onclick: async () => {
     dlg.close();
     if (n === current) return;
+    const code = state.code;
+    const ticket = outingTicket();
     try {
-      const r = await api("PUT", `/outings/${state.code}/scores`, { hole, strokes: n, golferId: player.golferId });
+      const r = await api("PUT", `/outings/${code}/scores`, { hole, strokes: n, golferId: player.golferId });
+      if (!canApplyOutingResponse(ticket, r)) return;
       clearNotice();
       applyWrite(r.data);
     } catch (ex) {
-      notify(ex.message);
+      if (outingGuard.isCurrent(ticket, state.code)) notify(ex.message);
     }
   } }, String(n))));
   dlg.showModal();
@@ -596,12 +616,16 @@ function confirmDialog({ title, body, ok }) {
 
 async function finishOuting(voidGames) {
   if (!voidGames.length && !(await confirmDialog({ title: "Finish this outing?", body: h("p", {}, "Scores and games lock and the tab is saved. This cannot be undone."), ok: "Finish outing" }))) return;
+  const code = state.code;
+  const ticket = outingTicket();
   try {
-    const r = await api("POST", `/outings/${state.code}/finalize`, voidGames.length ? { voidGames } : {});
+    const r = await api("POST", `/outings/${code}/finalize`, voidGames.length ? { voidGames } : {});
+    if (!canApplyOutingResponse(ticket, r)) return;
     clearNotice();
     applyWrite(r.data);
     notify("The outing is finished and the tab is saved.", true);
   } catch (ex) {
+    if (!outingGuard.isCurrent(ticket, state.code)) return;
     if (ex.code === "unresolved_games" && Array.isArray(ex.games) && ex.games.length) {
       const list = h("ul", { class: "transfers" }, ex.games.map((g) => h("li", {}, `${gameLabel(g.gameKind)}: ${statusWords(g.status)}${g.message ? `. ${g.message}` : ""}`)));
       const yes = await confirmDialog({ title: "Some games are not finished", body: [h("p", {}, "These games cannot settle yet:"), list, h("p", {}, "You can go back and finish them, or void them. A voided game pays nothing.")], ok: "Void them and finish" });
@@ -615,12 +639,14 @@ async function finishOuting(voidGames) {
 // ---- polling --------------------------------------------------------------------------------------------------------
 async function refresh() {
   if (!state.code || !outingParts) return;
+  const code = state.code;
   const ticket = viewClock.begin();
+  const outing = outingTicket();
   try {
-    const r = await api("GET", `/outings/${state.code}`);
-    if (viewClock.isCurrent(ticket) && outingParts) applyView(r.data);
+    const r = await api("GET", `/outings/${code}`);
+    if (viewClock.isCurrent(ticket) && outingParts && canApplyOutingResponse(outing, r)) applyView(r.data);
   } catch (ex) {
-    if (ex.code !== "offline" && ex.status !== 401) notify(ex.message);
+    if (outingGuard.isCurrent(outing, state.code) && ex.code !== "offline" && ex.status !== 401) notify(ex.message);
   }
 }
 function startPolling() {
