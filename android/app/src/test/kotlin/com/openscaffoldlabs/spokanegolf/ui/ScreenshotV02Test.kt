@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -101,7 +102,7 @@ class ScreenshotV02Test {
      * The real app root, the way the phone shows it edge to edge: the status and navigation bar insets are delivered to
      * the window, so the app pads for them as it does on a device, and plain stand-ins for the bars are drawn in them.
      */
-    private fun showApp(widthDp: Int) {
+    private fun showApp(widthDp: Int, tab: Tab = Tab.Play) {
         val density = RuntimeEnvironment.getApplication().resources.displayMetrics.density
         val topPx = (STATUS_BAR_DP * density).toInt()
         val bottomPx = (NAV_BAR_DP * density).toInt()
@@ -113,7 +114,7 @@ class ScreenshotV02Test {
             composeView = LocalView.current
             YardageBookTheme {
                 Box(Modifier.fillMaxSize().background(YardageColors.Paper)) {
-                    AppRoot(viewModel, null, initialTab = Tab.Play)
+                    AppRoot(viewModel, null, initialTab = tab)
                     SystemBarStandIns(widthDp)
                 }
             }
@@ -150,11 +151,7 @@ class ScreenshotV02Test {
     private fun playTab(widthDp: Int, name: String, competition: Boolean, swing: Boolean = false) {
         size(widthDp)
         if (competition) viewModel.controller.setCompetitionMode(true)
-        showApp(widthDp)
-        if (swing) {
-            compose.onNodeWithText("Swing Coach").performClick()
-            compose.waitForIdle()
-        }
+        showApp(widthDp, if (swing) Tab.Swing else Tab.Play)
         capture(name)
     }
 
@@ -208,14 +205,25 @@ class ScreenshotV02Test {
     @Test fun phoneSwingCoachFeedback() {
         swingSample()
         size(411)
-        showApp(411)
-        compose.onNodeWithText("Swing Coach").performClick()
+        showApp(411, Tab.Swing)
         compose.onNodeWithText("What to work on").performScrollTo()
         compose.waitForIdle()
         capture("phone-4b-swing-coach-feedback")
     }
     @Test fun phoneSwingCoachLocked() = playTab(411, "phone-5-swing-coach-locked", competition = true, swing = true)
     @Test fun twoPaneSwingCoachLocked() = playTab(840, "two-pane-5-swing-coach-locked", competition = true, swing = true)
+    /** Home with the Profile button at the top, and Profile opened from it. The tab bar in each shows Home, Play, Swing, 19th Hole, My Bag. */
+    private fun homeAndProfile(widthDp: Int, prefix: String) {
+        size(widthDp)
+        showApp(widthDp, Tab.Home)
+        capture("$prefix-7-home-profile-button")
+        compose.onNodeWithTag("home.profile").performClick()
+        compose.waitForIdle()
+        capture("$prefix-8-profile-opened")
+    }
+    @Test fun phoneHomeAndProfile() = homeAndProfile(411, "phone")
+    @Test fun twoPaneHomeAndProfile() = homeAndProfile(840, "two-pane")
+
     @Test fun phonePlayCompetition() = playTab(411, "phone-6-play-competition-badge", competition = true)
     @Test fun twoPanePlayCompetition() = playTab(840, "two-pane-6-play-competition-badge", competition = true)
 }

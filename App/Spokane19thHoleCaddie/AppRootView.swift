@@ -61,11 +61,11 @@ struct AppRootView: View {
             if AppSessionModel.isUITestingReset {
                 // The scene's saved session is the only app-model state to clear; the golfer session resets itself.
                 sessionData = Data()
-                model.applyLaunchArguments()
+                session.applyLaunchArguments()
             } else if !sessionData.isEmpty {
                 model.restore(from: sessionData)
             } else {
-                model.applyLaunchArguments()
+                session.applyLaunchArguments()
             }
             session.handleBecameActive()
         }

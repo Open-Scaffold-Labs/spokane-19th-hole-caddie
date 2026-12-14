@@ -1,0 +1,169 @@
+package com.openscaffoldlabs.spokanegolf.ui
+
+import android.app.Application
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import com.openscaffoldlabs.spokanegolf.core.CompetitionGate
+import com.openscaffoldlabs.spokanegolf.core.swing.SwingCoachPrompt
+import com.openscaffoldlabs.spokanegolf.state.AppViewModel
+import com.openscaffoldlabs.spokanegolf.ui.theme.YardageBookTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** The tab list is pure, so it is checked without a screen. */
+class TabListTest {
+    @Test fun tabBarIsHomePlaySwingNineteenthHoleMyBag() {
+        assertEquals(listOf(Tab.Home, Tab.Play, Tab.Swing, Tab.NineteenthHole, Tab.MyBag), Tab.bar)
+        assertEquals(listOf("Home", "Play", "Swing", "19th Hole", "My Bag"), Tab.bar.map { it.title })
+    }
+
+    @Test fun profileIsNotInTheTabBarButStillExists() {
+        assertFalse(Tab.Profile in Tab.bar)
+        assertTrue(Tab.Profile in Tab.entries)
+    }
+
+    @Test fun twoPaneBarSplitsThreeAndTwoSoSwingStaysOnTheLeft() {
+        assertEquals(listOf(Tab.Home, Tab.Play, Tab.Swing), Tab.bar.take(3))
+        assertEquals(listOf(Tab.NineteenthHole, Tab.MyBag), Tab.bar.drop(3))
+    }
+
+    @Test fun aSavedTabNameThatIsMissingOrUnknownOpensHomeInsteadOfCrashing() {
+        assertEquals(Tab.Home, Tab.fromName(null))
+        assertEquals(Tab.Home, Tab.fromName(""))
+        assertEquals(Tab.Home, Tab.fromName("CaddieSwing"))
+        assertEquals(Tab.Swing, Tab.fromName("Swing"))
+        assertEquals(Tab.Profile, Tab.fromName("Profile"))
+    }
+}
+
+/** The real app root: tab bar, the Home profile button, the Swing tab and its Competition Mode lock. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], application = Application::class)
+class MainTabsTest {
+    @get:Rule val compose = createComposeRule()
+
+    private lateinit var viewModel: AppViewModel
+
+    @Before fun setUp() {
+        viewModel = AppViewModel(ApplicationProvider.getApplicationContext())
+    }
+
+    private fun show(widthDp: Int = 411, tab: Tab = Tab.Home) {
+        RuntimeEnvironment.setQualifiers("w${widthDp}dp-h${if (widthDp >= 760) 900 else 891}dp-xhdpi")
+        compose.setContent { YardageBookTheme { AppRoot(viewModel, null, initialTab = tab) } }
+        compose.waitForIdle()
+    }
+
+    @Test fun tabBarShowsFiveItemsInOrderAndNoProfileItem() {
+        show()
+        val left = Tab.bar.map { compose.onNodeWithText(it.title).getBoundsInRoot().left.value }
+        assertEquals("tab items are in order left to right", left.sorted(), left)
+        // The only "Profile" on Home is the button at the top, never a tab bar item.
+        compose.onAllNodesWithText("Profile").assertCountEquals(1)
+        compose.onNodeWithTag("home.profile").assertExists()
+    }
+
+    @Test fun homeProfileButtonMeetsTheTouchTargetAndOpensProfileThenBackReturns() {
+        show()
+        compose.onNodeWithTag("home.profile").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithTag("home.profile").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("profile.back").assertExists().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithTag("home.profile").assertDoesNotExist()
+        compose.onNodeWithTag("profile.back").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("home.profile").assertExists()
+    }
+
+    @Test fun profileOpenedFromAnotherTabGoesBackToThatTab() {
+        show(tab = Tab.Home)
+        compose.onNodeWithTag("home.profile").performClick()
+        compose.waitForIdle()
+        // A tab bar item leaves Profile; Back then goes to the Home the golfer came from.
+        compose.onNodeWithTag("profile.back").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("home.profile").assertExists()
+    }
+
+    @Test fun swingTabOpensSwingCoachAndPlayHasNoSwingSwitch() {
+        show()
+        compose.onNodeWithText("Swing").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Swing Coach").assertExists()
+        compose.onNodeWithText("Import swing video").assertExists()
+        compose.onNodeWithText("Play").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Swing Coach").assertCountEquals(0)
+        compose.onAllNodesWithText("Hole card").assertCountEquals(0)
+    }
+
+    @Test fun swingCoachStateSurvivesLeavingTheSwingTab() {
+        show(tab = Tab.Swing)
+        viewModel.swingCoach.ask(SwingCoachPrompt.BIGGEST_FAULT)
+        compose.waitForIdle()
+        compose.onNodeWithText("Play").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Swing").performClick()
+        compose.waitForIdle()
+        assertEquals(SwingCoachPrompt.BIGGEST_FAULT, viewModel.swingCoach.session.activePrompt)
+    }
+
+    @Test fun swingTabIsLockedInCompetitionModeWithOneBadgeAndNoVideoControls() {
+        viewModel.controller.setCompetitionMode(true)
+        show()
+        compose.onNodeWithText("Swing").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("swing.locked").assertExists()
+        compose.onAllNodesWithContentDescription(CompetitionGate.BADGE_DESCRIPTION).assertCountEquals(1)
+        compose.onAllNodesWithText("Import swing video").assertCountEquals(0)
+        compose.onAllNodesWithText("Record a swing").assertCountEquals(0)
+        compose.onNodeWithTag("swing.locked.back").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        // The lock sits on the tab; the tab itself stays in the bar.
+        compose.onNodeWithTag("swing.locked.back").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("swing.locked").assertCountEquals(0)
+    }
+
+    @Test fun turningCompetitionModeOffReopensSwingCoach() {
+        viewModel.controller.setCompetitionMode(true)
+        show(tab = Tab.Swing)
+        compose.onNodeWithTag("swing.locked").assertExists()
+        viewModel.controller.setCompetitionMode(false)
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("swing.locked").assertCountEquals(0)
+        compose.onNodeWithText("Import swing video").assertExists()
+    }
+
+    @Test fun twoPaneTabsStayClearOfTheFoldAndSwingFillsBothPanes() {
+        show(widthDp = 840, tab = Tab.Swing)
+        // 840 dp wide: the gutter is 400..440 dp.
+        for (t in Tab.bar.take(3)) assertTrue("${t.title} right edge", compose.onNodeWithText(t.title).getBoundsInRoot().right.value <= 400f)
+        for (t in Tab.bar.drop(3)) assertTrue("${t.title} left edge", compose.onNodeWithText(t.title).getBoundsInRoot().left.value >= 440f)
+        // Frame and keyframes on the left, the coach's numbers on the right.
+        compose.onNodeWithText("Import swing video").assertExists()
+        compose.onNodeWithText("Swing score").assertExists()
+        assertTrue(compose.onNodeWithText("Import swing video").getBoundsInRoot().right.value <= 400f)
+        assertTrue(compose.onNodeWithText("Swing score").getBoundsInRoot().left.value >= 440f)
+    }
+}

@@ -1,26 +1,8 @@
 import SpokaneGolfCore
 import SwiftUI
 
-/// The Play tab: Swing Coach when it is chosen, otherwise the on-course caddie.
-struct PlayTabView: View {
-    @Environment(AppSessionModel.self) private var model
-    let layout: SwingCoachView.Layout
-
-    var body: some View {
-        if model.caddieMode == .swingCoach {
-            if model.swingCoachLocked {
-                SwingCoachLockedView()
-            } else {
-                SwingCoachView(layout: layout)
-                    .screenRoot("play.root")
-            }
-        } else {
-            PlayView()
-        }
-    }
-}
-
-/// Course and hole, front/center/back yardages, "I'm at my ball", the Voice Caddie, Competition Mode and the hole card.
+/// The Play tab, the on-course caddie only: course and hole, front/center/back yardages, "I'm at my ball", the Voice
+/// Caddie, Competition Mode and the hole card. Swing Coach has its own tab.
 struct PlayView: View {
     @Environment(AppSessionModel.self) private var model
     @Environment(GolferSession.self) private var session

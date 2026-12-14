@@ -2,16 +2,18 @@ import PhotosUI
 import SpokaneGolfCore
 import SwiftUI
 
-/// Hole card or Swing Coach, inside The Caddie.
-struct CaddieModeSwitcher: View {
+/// The Swing tab: the on-device Swing Coach, or the locked view while Competition Mode is on (USGA Rule 4.3a).
+struct SwingTabView: View {
     @Environment(AppSessionModel.self) private var model
+    let layout: SwingCoachView.Layout
 
     var body: some View {
-        UnderlineTabs(
-            label: "Caddie view",
-            options: [(CaddieMode.holeCard, "Hole card"), (CaddieMode.swingCoach, "Swing Coach")],
-            selection: Binding(get: { model.caddieMode }, set: { model.selectCaddieMode($0) })
-        )
+        if model.swingCoachLocked {
+            SwingCoachLockedView()
+        } else {
+            SwingCoachView(layout: layout)
+                .screenRoot("swing.root")
+        }
     }
 }
 
@@ -81,8 +83,7 @@ struct SwingCoachView: View {
 
     private var studyColumn: some View {
         VStack(alignment: .leading, spacing: 14) {
-            YardageHeader(title: "Swing Coach", subtitle: "The Caddie · down-the-line or face-on view")
-            CaddieModeSwitcher()
+            YardageHeader(title: "Swing Coach", subtitle: "Down-the-line or face-on view")
             importBar
             if coach.isSample {
                 Text(SampleSwingSequence.label)

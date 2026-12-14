@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import com.openscaffoldlabs.spokanegolf.core.OutingCode
 import com.openscaffoldlabs.spokanegolf.core.Scoring
 import com.openscaffoldlabs.spokanegolf.core.SpokaneCourse
@@ -27,6 +29,10 @@ import com.openscaffoldlabs.spokanegolf.ui.components.YbOutlineButton
 fun HomeScreen(viewModel: AppViewModel, state: AppState, onGoTo: (Tab) -> Unit) {
     TwoPane(
         left = {
+            // Profile is not a tab. This button, at least 48 dp square, is how Home opens it.
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                YbOutlineButton("Profile", { onGoTo(Tab.Profile) }, Modifier.semantics { testTag = "home.profile" })
+            }
             ScreenTitle("Spokane 19th Hole", "The four City of Spokane courses")
             for (course in SpokaneCourses.all) CourseCard(course) {
                 viewModel.local { selectCourse(course.slug) }

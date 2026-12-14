@@ -67,11 +67,9 @@ final class AppSessionModelTests: XCTestCase {
         XCTAssertEqual(model.state, before)
     }
 
-    func testSwingCoachModeAndStateSurviveFoldAndUnfold() {
+    func testSwingCoachStateSurvivesFoldAndUnfold() {
         let model = AppSessionModel()
-        XCTAssertEqual(model.caddieMode, .holeCard)
         XCTAssertTrue(model.swingCoach.isSample)
-        model.selectCaddieMode(.swingCoach)
         model.swingCoach.ask(.drillCue)
         let session = model.swingCoach.session
         XCTAssertEqual(session.activePrompt, .drillCue)
@@ -80,7 +78,6 @@ final class AppSessionModelTests: XCTestCase {
         model.handleWindowResize(width: 951, trailingSafeInset: 84, leadingSafeInset: 0)
         model.handleWindowResize(width: 466, trailingSafeInset: 0, leadingSafeInset: 0)
 
-        XCTAssertEqual(model.caddieMode, .swingCoach)
         XCTAssertEqual(model.swingCoach.session, session)
         XCTAssertEqual(model.swingCoach.answer?.headline, "Wall drill")
         XCTAssertEqual(SampleSwingSequence.label, "Sample swing — import a video clip to analyze your own swing")
@@ -118,21 +115,17 @@ final class AppSessionModelTests: XCTestCase {
         XCTAssertFalse(model.swingCoachLocked)
         model.setCompetitionMode(true)
         XCTAssertTrue(model.swingCoachLocked)
-        // Opening Swing Coach in Competition Mode lands on the locked state, never on the video controls.
-        model.selectCaddieMode(.swingCoach)
-        XCTAssertTrue(model.swingCoachLocked)
-        XCTAssertEqual(SwingCoachAccess.effectiveMode(requested: model.caddieMode, competitionMode: model.competitionMode), .holeCard)
+        // The Swing tab renders the locked view whenever this is true, never the video controls.
         model.setCompetitionMode(false)
         XCTAssertFalse(model.swingCoachLocked)
     }
 
-    func testTurningCompetitionModeOnSwitchesAwayFromSwingCoach() {
+    func testTurningCompetitionModeOnClearsSwingCoachState() {
         let model = AppSessionModel()
-        model.selectCaddieMode(.swingCoach)
         model.swingCoach.ask(.drillCue)
-        XCTAssertEqual(model.caddieMode, .swingCoach)
+        XCTAssertNotNil(model.swingCoach.answer)
         model.setCompetitionMode(true)
-        XCTAssertEqual(model.caddieMode, .holeCard, "Swing Coach is left automatically")
+        XCTAssertTrue(model.swingCoachLocked)
         XCTAssertTrue(model.swingCoach.isSample, "no imported clip stays in memory")
         XCTAssertNil(model.swingCoach.answer)
     }

@@ -174,20 +174,34 @@ final class RoundSessionStoreTests: XCTestCase {
         XCTAssertEqual(restored.state.selectedPane, .nineteenthHole)
     }
 
-    func testCaddieModeRoundTripsSurvivesResizeAndOldDataDefaultsToHoleCard() throws {
+    /// Swing Coach moved from a mode inside The Caddie to its own tab. A session saved with the old `caddieMode` key, on
+    /// either value, must still restore, keep everything else, and drop the key on the next save.
+    func testSessionSavedWithTheOldCaddieModeKeyStillRestoresAndDropsTheKey() throws {
+        for legacyMode in ["swingCoach", "holeCard"] {
+            let old = Data(#"{"selectedCourseID":"downriver","activeRoundID":"sample-downriver-fourball","selectedHole":7,"enteredScores":{},"selectedPane":"caddie","leaderboardMode":"gross","caddieMode":"\#(legacyMode)","competitionMode":true}"#.utf8)
+            let store = RoundSessionStore()
+            try store.restore(from: old)
+            XCTAssertEqual(store.state.selectedCourseID, .downriver, legacyMode)
+            XCTAssertEqual(store.state.selectedHole, 7, legacyMode)
+            XCTAssertEqual(store.state.leaderboardMode, .gross, legacyMode)
+            XCTAssertTrue(store.state.competitionMode, legacyMode)
+            let saved = try store.encodedState()
+            XCTAssertFalse(String(decoding: saved, as: UTF8.self).contains("caddieMode"), "the old key is not written back")
+            let again = RoundSessionStore()
+            try again.restore(from: saved)
+            XCTAssertEqual(again.state, store.state)
+        }
+    }
+
+    func testStateSurvivesResizeWithoutACaddieMode() throws {
         let store = RoundSessionStore()
-        XCTAssertEqual(store.state.caddieMode, .holeCard)
-        store.selectCaddieMode(.swingCoach)
+        store.selectHole(5)
         store.handleWindowResize(width: 951, trailingSafeInset: 84, leadingSafeInset: 0)
         store.handleWindowResize(width: 466, trailingSafeInset: 0, leadingSafeInset: 0)
-        XCTAssertEqual(store.state.caddieMode, .swingCoach)
+        XCTAssertEqual(store.state.selectedHole, 5)
         let restored = RoundSessionStore()
         try restored.restore(from: try store.encodedState())
-        XCTAssertEqual(restored.state.caddieMode, .swingCoach)
-
-        let old = Data(#"{"selectedCourseID":"downriver","activeRoundID":"sample-downriver-fourball","selectedHole":2,"enteredScores":{},"selectedPane":"caddie"}"#.utf8)
-        try restored.restore(from: old)
-        XCTAssertEqual(restored.state.caddieMode, .holeCard)
+        XCTAssertEqual(restored.state, store.state)
     }
 }
 
