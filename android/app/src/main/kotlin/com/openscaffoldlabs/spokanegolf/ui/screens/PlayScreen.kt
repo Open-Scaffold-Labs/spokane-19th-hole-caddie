@@ -163,6 +163,7 @@ private fun HoleCardScreen(viewModel: AppViewModel, state: AppState, switcher: @
     val gpsPoint = (reading as? LocationPolicy.Reading.Good)?.point?.takeIf { onCourse }
     val distances = GreenDistanceCalculator.best(gpsPoint, course, hole)
     var askNewRound by rememberSaveable { mutableStateOf(false) }
+    var askClearShared by rememberSaveable { mutableStateOf(false) }
 
     TwoPane(
         left = {
@@ -240,7 +241,8 @@ private fun HoleCardScreen(viewModel: AppViewModel, state: AppState, switcher: @
                 )
                 if (score != null) {
                     if (state.sharedScoreSent(hole) && !state.sharedCourseMismatch) {
-                        Quiet("This score is already shared with your group. It cannot be removed once it is sent; change it with the stepper.")
+                        Quiet("This score is shared with your group. Changing it with the stepper updates it for everyone.")
+                        YbOutlineButton("Clear shared score", { askClearShared = true })
                     } else {
                         YbOutlineButton("Clear this hole", { viewModel.local { setOwnScore(hole, null) } })
                     }
@@ -266,6 +268,15 @@ private fun HoleCardScreen(viewModel: AppViewModel, state: AppState, switcher: @
             confirmText = "Start new round",
             onConfirm = { askNewRound = false; viewModel.local { newRound() } },
             onDismiss = { askNewRound = false },
+        )
+    }
+    if (askClearShared) {
+        ConfirmDialog(
+            title = "Clear your score on hole $hole?",
+            message = "It stops counting on the leaderboard and the tab right away. The clear is recorded in the outing's score history, and re-entering the hole brings the score back.",
+            confirmText = "Clear score",
+            onConfirm = { askClearShared = false; viewModel.net { clearSharedScore(hole) } },
+            onDismiss = { askClearShared = false },
         )
     }
 }

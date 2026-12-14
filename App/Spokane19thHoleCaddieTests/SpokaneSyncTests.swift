@@ -113,6 +113,18 @@ final class SpokaneSyncTests: XCTestCase {
         XCTAssertEqual(request.headers["Authorization"], "Bearer \(token)")
     }
 
+    func testClearScoreSendsADeleteWithTheHole() async throws {
+        let (client, transport, _) = makeClient([.reply(status: 200, body: outingBody)])
+        let view = try await client.clearScore(code: XCTUnwrap(OutingCode("K7M2PQ")), SyncScoreClearRequest(hole: 3))
+        XCTAssertEqual(view.outing.code, "K7M2PQ")
+        let request = try XCTUnwrap(transport.requests.first)
+        XCTAssertEqual(request.method, "DELETE")
+        XCTAssertEqual(request.url.absoluteString, "https://api.example.org/api/v1/outings/K7M2PQ/scores")
+        XCTAssertEqual(request.headers["Authorization"], "Bearer \(token)")
+        let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.body)) as? NSDictionary)
+        XCTAssertEqual(sent, ["hole": 3])
+    }
+
     func testSignedOutCallsFailBeforeAnyRequest() async throws {
         let (client, transport, _) = makeClient([], signedIn: false)
         do {

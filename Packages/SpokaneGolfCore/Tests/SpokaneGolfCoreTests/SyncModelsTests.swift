@@ -33,9 +33,32 @@ final class SyncModelsTests: XCTestCase {
         XCTAssertEqual(view.outing.scoringBasis, .grossStrokeIndexPending)
         XCTAssertEqual(view.outing.scoringBasisLabel, ScoringBasis.grossStrokeIndexPending.label)
         XCTAssertNil(view.outing.finalizedAt)
+        XCTAssertEqual(view.outing.gamesLocked, true, "the fixture outing has scores, so its games are locked")
+        XCTAssertEqual(view.outing.gamesLockedAt, ISO8601DateFormatter().date(from: "2026-12-13T18:11:00Z"))
+        XCTAssertTrue(view.scoreEvents?.isEmpty == true, "the fixture's record is empty but present")
+        XCTAssertNotNil(view.gamesVersion)
         XCTAssertEqual(view.players.map(\.name), ["Ana", "Ben", "Cal", "Dee"])
         XCTAssertEqual(view.games.map(\.gameKind), [.skins, .nassau, .wolf, .matchPlay])
         XCTAssertEqual(view.leaderboard.first?.rank, 1)
+    }
+
+    func testScoreEventsCarryTheRecordAndAClearCarriesNoStrokes() throws {
+        let json = Data(#"""
+        {"golferId":"g1","hole":3,"kind":"cleared","actorGolferId":"g2","createdAt":"2026-12-13T19:00:00Z"}
+        """#.utf8)
+        let event = try SpokaneSync.decoder().decode(SyncScoreEvent.self, from: json)
+        XCTAssertEqual(event.kind, .cleared)
+        XCTAssertNil(event.strokes, "a clear is a tombstone: it has no score of its own")
+        XCTAssertEqual(event.actorGolferId, "g2", "the actor can be the creator clearing another player's score")
+        // A cleared event re-encodes without a strokes key, exactly as the server sent it.
+        let again = try JSONSerialization.jsonObject(with: SpokaneSync.encoder().encode(event)) as? NSDictionary
+        XCTAssertEqual(again, try JSONSerialization.jsonObject(with: json) as? NSDictionary)
+        let entered = try SpokaneSync.decoder().decode(
+            SyncScoreEvent.self,
+            from: Data(#"{"golferId":"g1","hole":3,"kind":"restored","strokes":5,"actorGolferId":"g1","createdAt":"2026-12-13T19:05:00Z"}"#.utf8),
+        )
+        XCTAssertEqual(entered, SyncScoreEvent(golferId: "g1", hole: 3, kind: .restored, strokes: 5, actorGolferId: "g1",
+                                               createdAt: XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-13T19:05:00Z"))))
     }
 
     func testSettlementFixtureIsWholeCentsThatSumToZero() throws {
@@ -118,8 +141,12 @@ final class SyncModelsTests: XCTestCase {
         XCTAssertEqual(try json(SyncCreateOutingRequest(courseSlug: .creekAtQualchan)), ["courseSlug": "creek-at-qualchan"])
         XCTAssertEqual(try json(SyncScoreRequest(hole: 7, strokes: 5)), ["hole": 7, "strokes": 5])
         XCTAssertEqual(try json(SyncScoreRequest(hole: 7, strokes: 5, golferId: "g1")), ["hole": 7, "strokes": 5, "golferId": "g1"])
+        XCTAssertEqual(try json(SyncScoreClearRequest(hole: 7)), ["hole": 7])
+        XCTAssertEqual(try json(SyncScoreClearRequest(hole: 7, golferId: "g1")), ["hole": 7, "golferId": "g1"])
         XCTAssertEqual(try json(SyncGamesRequest(games: [SyncGameInput(gameKind: .matchPlay, stakeCents: 500), SyncGameInput(gameKind: .skins, stakeCents: 200, skinsCarryover: false)])),
                        ["games": [["gameKind": "matchPlay", "stakeCents": 500], ["gameKind": "skins", "stakeCents": 200, "skinsCarryover": false]]])
+        XCTAssertEqual(try json(SyncGamesRequest(games: [SyncGameInput(gameKind: .matchPlay, stakeCents: 500)], baseVersion: "v1")),
+                       ["games": [["gameKind": "matchPlay", "stakeCents": 500]], "baseVersion": "v1"])
     }
 
     func testFinalizeRequestAndVoidedStatus() throws {

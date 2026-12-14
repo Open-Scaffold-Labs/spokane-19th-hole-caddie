@@ -77,11 +77,25 @@ data class AppState(
     /** True when the Play card is for a different course than the shared outing, so its scores are never sent to the outing. */
     val sharedCourseMismatch: Boolean get() = sharedActive && shared?.view?.outing?.courseSlug != round.courseSlug
 
-    /** True when the server already holds this golfer's score for the hole. The API cannot remove it. */
+    /** True when the server already holds this golfer's score for the hole. It can still be cleared (a tombstone on the record) via [AppController.clearSharedScore]. */
     fun sharedScoreSent(hole: Int): Boolean {
         val me = account?.golferId ?: return false
         return sharedActive && shared?.view?.scores.orEmpty().any { it.golferId == me && it.hole == hole }
     }
+
+    /**
+     * Why this golfer cannot change the shared outing's games right now, in plain words, or null when they can: the
+     * outing's creator, while it is open and before the first score locks the games. Null for a phone-only scorecard.
+     */
+    val sharedGamesEditBlock: String?
+        get() {
+            val view = shared?.view ?: return null
+            if (!signedIn) return "Sign in to change the games."
+            if (view.outing.isFinal) return "The outing is finished, so its games are settled."
+            if (view.outing.createdByGolferId != account?.golferId) return "Only the person who started the outing can set its games. Everyone sees the same terms."
+            if (view.outing.gamesLocked) return "The games locked when the first score was posted. Everyone is playing the terms shown here."
+            return null
+        }
 }
 
 /** The stores and services the controller needs, so tests can use in-memory ones. */
@@ -338,10 +352,11 @@ class AppController(private val deps: AppDependencies) {
 
     /**
      * Saves the golfer's own score on this phone, in the phone-only card too, and queues it when in a shared outing
-     * played on the same course as this card. A card for another course is kept on the phone only. A score the group
-     * already has cannot be removed (the server has no delete), so clearing it is refused; a clear of a score that is
-     * still waiting to send also cancels that waiting write. A score that is being sent right now counts as sent: the clear is
-     * refused, so the card never shows a hole as cleared while the group has it.
+     * played on the same course as this card. A card for another course is kept on the phone only. Clearing a score the
+     * group already has goes through [clearSharedScore] instead (a tombstone on the server's record, behind a
+     * confirmation), so this clear is refused with a pointer to it; a clear of a score that is still waiting to send
+     * cancels that waiting write. A score that is being sent right now counts as sent: the clear is refused, so the
+     * card never shows a hole as cleared while the group has it.
      */
     fun setOwnScore(hole: Int, strokes: Int?) {
         changeOwnScore(hole, strokes)
@@ -362,8 +377,8 @@ class AppController(private val deps: AppDependencies) {
         val before = _state.value
         val previous = before.round.scores[hole]
         if (strokes == null && !before.sharedCourseMismatch && before.sharedScoreSent(hole)) {
-            notice(SHARED_SCORE_STAYS_MESSAGE)
-            return ScoreResult(false, previous, SHARED_SCORE_STAYS_MESSAGE)
+            notice(SHARED_SCORE_CLEAR_MESSAGE)
+            return ScoreResult(false, previous, SHARED_SCORE_CLEAR_MESSAGE)
         }
         // Cancel the waiting write first, so the card is only cleared once the score can no longer reach the server.
         if (strokes == null && before.shared != null && before.signedIn && !before.sharedCourseMismatch) {
@@ -580,12 +595,47 @@ class AppController(private val deps: AppDependencies) {
         }
     }
 
-    /** Saves games for the shared outing. [games] must already be validated (see [com.openscaffoldlabs.spokanegolf.core.Money]). */
+    /**
+     * Saves games for the shared outing. [games] must already be validated (see [com.openscaffoldlabs.spokanegolf.core.Money]).
+     * Only the outing's creator can save, and only before the first score locks the games; the view's gamesVersion goes
+     * along so a save based on stale terms is refused (409 `games_changed`) instead of silently overwriting.
+     */
     fun saveSharedGames(games: List<GameConfig>) {
         val shared = _state.value.shared ?: return
+        _state.value.sharedGamesEditBlock?.let { notice(it); return }
         guarded {
-            val view = requireSignedInClient().putGames(OutingCode.parse(shared.code)!!, games)
+            val view = requireSignedInClient().putGames(OutingCode.parse(shared.code)!!, games, baseVersion = shared.view?.gamesVersion)
             saveShared(SharedOutingState(view.outing.code, view))
+        }
+    }
+
+    /**
+     * Clears the golfer's own score that the group already has: the server tombstones it (the clear stays on the
+     * outing's record), the leaderboard and the tab stop counting it, and re-entering the hole restores it. The card
+     * is cleared only after the server confirms, so the card and the group never disagree; a waiting write for the
+     * same hole is cancelled first so it cannot re-post after the clear.
+     */
+    fun clearSharedScore(hole: Int) {
+        val before = _state.value
+        val shared = before.shared ?: return
+        if (hole !in Scoring.HOLES || !before.signedIn || before.sharedCourseMismatch || !before.sharedScoreSent(hole)) return
+        when (cancelQueuedScore(shared.code, hole)) {
+            // The waiting write could not be cancelled, so the score is left as it is; the notice says why.
+            null -> return
+            // ALREADY_SENT is fine here: the server-side clear below covers exactly what the server has.
+            else -> Unit
+        }
+        guarded {
+            val view = requireSignedInClient().clearScore(OutingCode.parse(shared.code)!!, hole)
+            saveShared(SharedOutingState(view.outing.code, view))
+            // The delivered record's job (refusing a clear of a score the group has) is done: the clear just happened.
+            sync?.forgetDelivered(shared.code, hole)
+            update(round = _state.value.round.copy(scores = _state.value.round.scores - hole))
+            _state.value.localOuting?.let { local ->
+                val mine = local.scores[LocalOuting.YOU].orEmpty()
+                saveLocal(local.copy(scores = local.scores + (LocalOuting.YOU to (mine - hole))))
+            }
+            notice(SHARED_SCORE_CLEARED_MESSAGE)
         }
     }
 
@@ -679,7 +729,16 @@ class AppController(private val deps: AppDependencies) {
         const val CLEAR_NOT_POSSIBLE_NOW = "That score could not be cleared right now, so it is left as it is. Try again in a moment."
         const val SAVE_FAILED_MESSAGE =
             "That change could not be saved on this phone. It shows on screen now, but it may be gone after you close the app. Try again in a moment."
+
+        /** A clear while the score is on the wire (or its answer was lost): the group may already have it, so it stays. */
         const val SHARED_SCORE_STAYS_MESSAGE =
-            "This score is already shared with your group and cannot be removed once it is sent. Change it with the stepper instead."
+            "That score is on its way to your group, so it stays for now. Once it shows in the outing it can be cleared; the group keeps a record of the clear."
+
+        /** A voice or programmatic clear of a score the group already has: point at the explicit, confirmed clear. */
+        const val SHARED_SCORE_CLEAR_MESSAGE =
+            "This score is already shared with your group. On the Play tab, \"Clear shared score\" removes it; the clear is recorded in the outing's score history."
+
+        const val SHARED_SCORE_CLEARED_MESSAGE =
+            "Score cleared. It no longer counts, the clear is recorded in the outing's score history, and re-entering the hole brings the score back."
     }
 }

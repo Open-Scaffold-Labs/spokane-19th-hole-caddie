@@ -45,6 +45,10 @@ data class OutingDisplay(
     val net: Map<String, Cents>,
     val transfers: List<Transfer>,
     val basisLabel: String = Scoring.BASIS_LABEL,
+    /** Shared outings only: the games locked when the first score was posted. Always false for a phone-only scorecard. */
+    val gamesLocked: Boolean = false,
+    /** Shared outings only: who started the outing (the only one who can set its games). Null for a phone-only scorecard. */
+    val createdByGolferId: String? = null,
 ) {
     fun nameOf(id: String): String = players.firstOrNull { it.id == id }?.name ?: "Player"
 }
@@ -69,6 +73,8 @@ object OutingDisplays {
             },
             net = ids.associateWith { id -> view.settlement.netCents.firstOrNull { it.golferId == id }?.netCents ?: 0 },
             transfers = view.settlement.transfers.map { Transfer(it.from, it.to, it.cents) },
+            gamesLocked = view.outing.gamesLocked,
+            createdByGolferId = view.outing.createdByGolferId,
         )
     }
 

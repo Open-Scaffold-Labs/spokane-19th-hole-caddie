@@ -221,6 +221,13 @@ final class SpokaneAPIClient: Sendable {
         try await send("PUT", try outingPath(code, "/scores"), body: score, authorized: true).data
     }
 
+    /// Clears a score: the server keeps it as a tombstone on the outing's record and stops counting it. Re-entering
+    /// the hole restores it. A refused clear (someone else's score, or nothing to clear) comes back as a server error
+    /// with the server's plain message.
+    func clearScore(code: OutingCode, _ clear: SyncScoreClearRequest) async throws -> SyncOutingView {
+        try await send("DELETE", try outingPath(code, "/scores"), body: clear, authorized: true).data
+    }
+
     /// The stored session, read once. Callers that must send under one specific account take this snapshot (token,
     /// golfer and tenant together) and pass it to `putScore(code:_:using:)`, never re-reading the token later.
     func currentSession() -> SpokaneStoredSession? { tokens.session() }

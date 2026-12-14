@@ -174,8 +174,17 @@ class SpokaneApiClient(
     fun putScore(code: OutingCode, request: ScoreRequest, using: StoredSession? = null): OutingView =
         call("PUT", "/api/v1/outings/${code.value}/scores", request, ScoreRequest.serializer(), OutingView.serializer(), using = using)
 
-    fun putGames(code: OutingCode, games: List<GameConfig>): OutingView =
-        call("PUT", "/api/v1/outings/${code.value}/games", GamesRequest(games), GamesRequest.serializer(), OutingView.serializer())
+    /**
+     * Clears a score: the server keeps it as a tombstone on the outing's record and stops counting it; re-entering
+     * the hole restores it. A refused clear (someone else's score, or nothing to clear) comes back as
+     * [ApiException.Server] with the server's plain message.
+     */
+    fun clearScore(code: OutingCode, hole: Int, golferId: String? = null): OutingView =
+        call("DELETE", "/api/v1/outings/${code.value}/scores", ClearScoreRequest(hole, golferId), ClearScoreRequest.serializer(), OutingView.serializer())
+
+    /** [baseVersion] is the view's gamesVersion: the server refuses the save with 409 `games_changed` if it is stale. */
+    fun putGames(code: OutingCode, games: List<GameConfig>, baseVersion: String? = null): OutingView =
+        call("PUT", "/api/v1/outings/${code.value}/games", GamesRequest(games, baseVersion), GamesRequest.serializer(), OutingView.serializer())
 
     fun finalize(code: OutingCode, voidGames: List<GameKind> = emptyList()): OutingView =
         call(

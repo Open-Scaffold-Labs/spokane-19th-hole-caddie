@@ -278,21 +278,24 @@ private fun GamesCard(viewModel: AppViewModel, state: AppState, d: OutingDisplay
         }
     }
     var error by remember(d.games) { mutableStateOf<String?>(null) }
-    val locked = d.isFinal || (d.isShared && !state.signedIn)
+    // Shared terms belong to the outing's creator and lock at the first score; until then everyone sees the same terms.
+    val editBlock = if (d.isShared) state.sharedGamesEditBlock else null
+    val locked = d.isFinal || editBlock != null
     YbCard {
         Heading("Games")
         Quiet("Stakes are in dollars, up to \$1,000.00 per game. ${Scoring.BASIS_LABEL}.")
+        editBlock?.let { Quiet(it) }
         for (draft in drafts) {
             Rule()
             ToggleRow(draft.kind.displayName, draft.enabled, { if (!locked) draft.enabled = it }, detail = draft.kind.blurb)
             if (draft.enabled) {
                 Field(
-                    draft.stake, { draft.stake = it.take(10) },
+                    draft.stake, { if (!locked) draft.stake = it.take(10) },
                     if (draft.kind == GameKind.WOLF) "Dollars per point" else "Dollars per bet",
                     keyboard = KeyboardType.Decimal,
                 )
-                if (draft.kind == GameKind.SKINS) ToggleRow("Carry ties to the next hole", draft.carry, { draft.carry = it })
-                if (draft.kind == GameKind.NASSAU) ToggleRow("Auto press when 2 down", draft.press, { draft.press = it })
+                if (draft.kind == GameKind.SKINS) ToggleRow("Carry ties to the next hole", draft.carry, { if (!locked) draft.carry = it })
+                if (draft.kind == GameKind.NASSAU) ToggleRow("Auto press when 2 down", draft.press, { if (!locked) draft.press = it })
                 if (draft.kind == GameKind.WOLF && d.isShared) Quiet("Wolf needs a partner pick on every hole, which a live outing does not keep yet. Use a scorecard on this phone to play Wolf.")
             }
         }
