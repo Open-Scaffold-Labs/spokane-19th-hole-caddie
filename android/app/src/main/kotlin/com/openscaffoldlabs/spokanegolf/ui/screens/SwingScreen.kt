@@ -13,7 +13,8 @@ import com.openscaffoldlabs.spokanegolf.state.AppViewModel
 @Composable
 fun SwingScreen(viewModel: AppViewModel, state: AppState, onBackToPlay: () -> Unit) {
     val locked = CompetitionGate.swingCoachLocked(state.settings.competitionMode)
-    // Turning Competition Mode on drops any imported clip, poses and stills from memory.
+    // The clip is dropped by AppViewModel the moment Competition Mode turns on, from any screen (see its init). This
+    // only covers a Swing tab that appears while it is already on.
     LaunchedEffect(locked) {
         if (locked) viewModel.swingCoach.showSample()
     }

@@ -68,7 +68,7 @@ fun SwingCoachScreen(viewModel: AppViewModel) {
 
     TwoPane(
         left = {
-            ScreenTitle("Swing Coach", "Analyzed on this phone")
+            ScreenTitle("Swing Coach", "Down-the-line or face-on view")
             YbCard {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     YbButton("Import swing video", enabled = !coach.isAnalyzing, onClick = {

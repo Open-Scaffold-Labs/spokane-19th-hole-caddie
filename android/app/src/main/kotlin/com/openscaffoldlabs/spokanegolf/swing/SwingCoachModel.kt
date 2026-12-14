@@ -97,6 +97,21 @@ class SwingCoachModel {
         }
     }
 
+    /**
+     * Test seam: marks an import as running, the way [startImport] does, without reading a video. Returns the import's
+     * number, which [generation] must still match for a result to be applied.
+     */
+    internal fun beginImportForTest(scope: CoroutineScope): Int {
+        cancelImport()
+        generation += 1
+        isAnalyzing = true
+        job = scope.launch { kotlinx.coroutines.awaitCancellation() }
+        return generation
+    }
+
+    /** Test seam: true while the import numbered [started] is still the current one, so its result would be applied. */
+    internal fun importIsCurrentForTest(started: Int): Boolean = started == generation
+
     /** Stops any import in flight and makes sure its late result can never be applied. */
     fun cancelImport() {
         job?.cancel()

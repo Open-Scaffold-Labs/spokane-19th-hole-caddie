@@ -215,7 +215,7 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         for phase in ["Address", "Top", "Impact", "Finish"] {
             XCTAssertTrue(app.buttons[phase].exists, "keyframe button \(phase) missing")
         }
-        for pill in ["How's my swing?", "Biggest fault?", "Drill for it", "Tour compare"] {
+        for pill in ["How's my swing?", "Biggest fault?", "Drill for it", "Coaching compare"] {
             XCTAssertTrue(app.buttons[pill].exists, "quick-ask pill \(pill) missing")
         }
         attachScreenshot("swing-coach-portrait")
@@ -229,7 +229,7 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         XCTAssertTrue(fault.isSelected, "tapped pill should be selected")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Showing '")).firstMatch.exists)
         // Only one pill is active, and the keyframe it focuses is selected.
-        let selectedPills = ["How's my swing?", "Drill for it", "Tour compare"].filter { app.buttons[$0].isSelected }
+        let selectedPills = ["How's my swing?", "Drill for it", "Coaching compare"].filter { app.buttons[$0].isSelected }
         XCTAssertTrue(selectedPills.isEmpty, "other pills selected: \(selectedPills)")
         XCTAssertEqual(["Address", "Top", "Impact", "Finish"].filter { app.buttons[$0].isSelected }.count, 1)
         scrollIntoView(app, anyElement(app, "swing-estimate-label"))

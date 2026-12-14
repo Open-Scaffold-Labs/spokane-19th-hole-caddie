@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,11 +63,28 @@ enum class Tab(val title: String) {
     }
 }
 
+/**
+ * Saves a tab name. Accepts a String, or an Int left by an older build that saved the tab number, or anything else, and
+ * never throws: an unknown value opens Home.
+ */
+internal val TabNameSaver: Saver<String, Any> = Saver(
+    save = { it },
+    restore = { saved ->
+        when (saved) {
+            is String -> Tab.fromName(saved).name
+            // Older builds saved the position in the tab list: Home, Play, 19th Hole, My Bag, Profile.
+            is Int -> listOf(Tab.Home, Tab.Play, Tab.NineteenthHole, Tab.MyBag, Tab.Profile).getOrNull(saved)?.name ?: Tab.Home.name
+            else -> Tab.Home.name
+        }
+    },
+)
+
 @Composable
-fun AppRoot(viewModel: AppViewModel, hinge: Hinge?, initialTab: Tab = Tab.Home) {
-    // Saved by name, so adding a tab never remaps a saved one.
-    var tabName by rememberSaveable { mutableStateOf(initialTab.name) }
-    var tabBeforeProfile by rememberSaveable { mutableStateOf(Tab.Home.name) }
+fun AppRoot(viewModel: AppViewModel, hinge: Hinge?, initialTab: Tab = Tab.Home, initialTabBeforeProfile: Tab = Tab.Home) {
+    // Saved by name under new keys, so adding a tab never remaps a saved one. The old key held a tab number (an Int),
+    // and reading that as a name would crash, so it is not reused; the saver below also accepts any old value safely.
+    var tabName by rememberSaveable(key = "tabName.v2", stateSaver = TabNameSaver) { mutableStateOf(initialTab.name) }
+    var tabBeforeProfile by rememberSaveable(key = "tabBeforeProfile.v2", stateSaver = TabNameSaver) { mutableStateOf(initialTabBeforeProfile.name) }
     val tab = Tab.fromName(tabName)
     val state by viewModel.state.collectAsState()
     fun goTo(target: Tab) {
@@ -76,15 +94,19 @@ fun AppRoot(viewModel: AppViewModel, hinge: Hinge?, initialTab: Tab = Tab.Home) 
     fun closeProfile() {
         tabName = Tab.fromName(tabBeforeProfile).takeIf { it != Tab.Profile }?.name ?: Tab.Home.name
     }
-    // The system Back button leaves Profile for the section the golfer came from.
-    BackHandler(enabled = tab == Tab.Profile) { closeProfile() }
+    // The system Back button leaves Profile for the section the golfer came from, and from any other tab but Home it
+    // goes back to Home first. On Home it leaves the app as usual.
+    BackHandler(enabled = tab != Tab.Home) {
+        if (tab == Tab.Profile) closeProfile() else tabName = Tab.Home.name
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val layout = FoldLayoutRules.layout(maxWidth.value, hinge)
         ProvideLayout(layout) {
             Scaffold(
                 containerColor = YardageColors.Paper,
-                bottomBar = { TabBar(tab, layout) { goTo(it) } },
+                // Profile sits outside the tab bar, as on the iPhone: the bar is hidden while Profile is open, and Back returns.
+                bottomBar = { if (tab != Tab.Profile) TabBar(tab, layout) { goTo(it) } },
             ) { padding ->
                 Column(Modifier.fillMaxSize().padding(padding)) {
                     state.notice?.let {

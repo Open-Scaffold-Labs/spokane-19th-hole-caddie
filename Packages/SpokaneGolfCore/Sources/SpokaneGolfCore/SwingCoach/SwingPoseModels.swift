@@ -524,7 +524,7 @@ public enum SwingCoachPrompt: String, CaseIterable, Codable, Sendable {
         case .overview: return "How's my swing?"
         case .biggestFault: return "Biggest fault?"
         case .drillCue: return "Drill for it"
-        case .tourComparison: return "Tour compare"
+        case .tourComparison: return "Coaching compare"
         }
     }
 }

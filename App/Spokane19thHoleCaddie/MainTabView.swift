@@ -57,9 +57,14 @@ struct MainTabView: View {
         let swingFullWidth = session.selectedTab == .swing && !model.swingCoachLocked
         return Group {
             if swingFullWidth {
-                // Swing Coach uses both panes: the frame on the leading side, the coach on the trailing side.
-                SwingCoachView(layout: .twoPane(leadingWidth: CGFloat(leading.width), bandWidth: band, trailingWidth: CGFloat(trailing.width)))
-                    .screenRoot("swing.root")
+                // Swing Coach uses both panes: the frame on the leading side, the coach on the trailing side. The
+                // sections list sits at the top of the leading pane, wholly left of the fold band, so the golfer can
+                // always leave the Swing tab.
+                SwingCoachView(
+                    layout: .twoPane(leadingWidth: CGFloat(leading.width), bandWidth: band, trailingWidth: CGFloat(trailing.width)),
+                    showsSections: true
+                )
+                .screenRoot("swing.root")
             } else {
                 HStack(spacing: 0) {
                     SidebarView()
