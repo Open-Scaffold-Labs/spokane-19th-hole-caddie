@@ -12,7 +12,7 @@ const at = (min: number) => new Date(Date.UTC(2026, 11, 13, 18, min, 0));
 const scoreRow = (golferId: string, hole: number, strokes: number, enteredByGolferId = golferId) => ({ golferId, hole, strokes, enteredByGolferId, enteredAt: at(10 + hole) });
 
 export const SAMPLE: OutingData = {
-  outing: { code: "K7M2PQ", courseSlug: "downriver", courseName: "Downriver", status: "open", createdByGolferId: ANA, createdAt: at(0), finalizedAt: null },
+  outing: { code: "K7M2PQ", courseSlug: "downriver", courseName: "Downriver", status: "open", createdByGolferId: ANA, createdAt: at(0), finalizedAt: null, gamesLockedAt: at(11) },
   players: [
     { golferId: ANA, name: "Ana", joinedAt: at(0) }, { golferId: BEN, name: "Ben", joinedAt: at(1) },
     { golferId: CAL, name: "Cal", joinedAt: at(2) }, { golferId: DEE, name: "Dee", joinedAt: at(3) },
@@ -29,6 +29,7 @@ export const SAMPLE: OutingData = {
     { gameKind: "wolf", stakeCents: 100, enabled: true, skinsCarryover: true, nassauAutoPress: false },
     { gameKind: "matchPlay", stakeCents: 1000, enabled: true, skinsCarryover: true, nassauAutoPress: false },
   ],
+  scoreEvents: [],
   pars: { 1: 4, 2: 3, 3: 5 },
   snapshot: null,
 };
@@ -82,6 +83,27 @@ describe("outing view", () => {
     const wolf = buildOutingView(final).settlement.games.find((g) => g.gameKind === "wolf");
     assert.equal(wolf?.status, "voided");
     assert.deepEqual(wolf?.netCents.map((l) => l.netCents), [0, 0, 0, 0]);
+  });
+
+  it("exposes the game lock and score audit without inventing null fields", () => {
+    const view = buildOutingView(SAMPLE);
+    assert.equal(view.outing.gamesLocked, true);
+    assert.equal(view.outing.gamesLockedAt, "2026-12-13T18:11:00Z");
+    assert.deepEqual(view.scoreEvents, []);
+    const unlocked = buildOutingView({ ...SAMPLE, outing: { ...SAMPLE.outing, gamesLockedAt: null }, scores: [], scoreEvents: [] });
+    assert.equal(unlocked.outing.gamesLocked, false);
+    assert.equal("gamesLockedAt" in unlocked.outing, false);
+    const withEvents = buildOutingView({
+      ...SAMPLE,
+      scoreEvents: [
+        { golferId: BEN, hole: 3, kind: "entered", strokes: 5, actorGolferId: ANA, createdAt: at(13) },
+        { golferId: BEN, hole: 3, kind: "cleared", actorGolferId: ANA, createdAt: at(14) },
+      ],
+    });
+    assert.deepEqual(withEvents.scoreEvents, [
+      { golferId: BEN, hole: 3, kind: "entered", strokes: 5, actorGolferId: ANA, createdAt: "2026-12-13T18:13:00Z" },
+      { golferId: BEN, hole: 3, kind: "cleared", actorGolferId: ANA, createdAt: "2026-12-13T18:14:00Z" },
+    ]);
   });
 
   it("writes timestamps with whole seconds so Swift's .iso8601 decoder reads them", () => {

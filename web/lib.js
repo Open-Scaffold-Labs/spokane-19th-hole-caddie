@@ -371,13 +371,14 @@ export function createOutingRequestGuard() {
 
 /**
  * What the games form does when a fresh view arrives.
- * "redraw": nothing to protect. "keep-edits": open outing, golfer is mid-edit, so leave the inputs and refresh only the
- * status lines. "discard-edits": the outing was finished, so the form locks and unsaved edits are dropped (and said so).
- * @param {{ final: boolean, dirty: boolean, focused: boolean }} s
+ * "redraw": nothing to protect. "keep-edits": open, unlocked outing and the golfer is mid-edit, so leave the inputs and
+ * refresh only the status lines. "discard-edits": the outing finished or the first score locked the games, so the form
+ * locks and unsaved edits are dropped (and said so).
+ * @param {{ final: boolean, locked?: boolean, dirty: boolean, focused: boolean }} s
  * @returns {{ action: "redraw" | "keep-edits" | "discard-edits" }}
  */
-export function gamesFormPlan({ final, dirty, focused }) {
-  if (final) return { action: dirty ? "discard-edits" : "redraw" };
+export function gamesFormPlan({ final, locked = false, dirty, focused }) {
+  if (final || locked) return { action: dirty ? "discard-edits" : "redraw" };
   return { action: dirty || focused ? "keep-edits" : "redraw" };
 }
 

@@ -298,7 +298,10 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
       assert.equal(r.body.data.outing.courseName, "The Creek at Qualchan");
       assert.equal(r.body.data.outing.scoringBasisLabel, "Gross (stroke index pending)");
       assert.deepEqual(r.body.data.players.map((p: any) => p.name), ["Ana"]);
-      assert.equal(sameShape(r.body, readFixture("outing-view.json")), true, "same shape as the shared fixture");
+      // A fresh outing has no lock yet, so the optional gamesLockedAt key is absent; the fixture shows a locked one.
+      const fixture = readFixture("outing-view.json");
+      delete fixture.data.outing.gamesLockedAt;
+      assert.equal(sameShape(r.body, fixture), true, "same shape as the shared fixture");
     });
 
     it("looks the outing up by the code however it is typed", async () => {
@@ -323,6 +326,106 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
       assert.deepEqual(j.body.data.players.map((p: any) => p.name), ["Ana", "Ben"]);
       assert.equal((await call(api, "POST", `/api/v1/outings/${code}/join`, { token: ben.token })).status, 200);
       assert.equal((await call(api, "POST", "/api/v1/outings/QQQQQQ/join", { token: ben.token })).status, 404);
+    });
+
+    // Games come before scores: only the creator can save them, and the first score locks them.
+    it("rejects a stake above $1,000 and accepts exactly $1,000", async () => {
+      const put = (stakeCents: unknown) => call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ana.token, body: { games: [{ gameKind: "skins", stakeCents }] } });
+      const tooBig = await put(100_001);
+      assert.equal(tooBig.status, 400);
+      assert.match(tooBig.body.error.message, /\$1,000\.00/);
+      assert.equal((await put(-1)).status, 400);
+      assert.equal((await put(12.5)).status, 400);
+      assert.equal((await put("500")).status, 400);
+      assert.equal((await put(100_000)).status, 200);
+      const direct = `UPDATE spokane_golf.outing_games SET stake_cents = 100001, updated_by_golfer_id = '${ana.golferId}' WHERE game_kind = 'skins'`;
+      await assert.rejects(asApp(cluster, CITY_TENANT, ana.golferId, direct), (e: any) => e.code === "23514" && /outing_games_stake_cents_check/.test(e.message));
+    });
+
+    it("rejects unknown games, duplicate kinds and options on the wrong game", async () => {
+      const put = async (games: unknown) => (await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ana.token, body: { games } })).status;
+      assert.equal(await put([{ gameKind: "scramble", stakeCents: 100 }]), 400);
+      assert.equal(await put([{ gameKind: "skins", stakeCents: 100 }, { gameKind: "skins", stakeCents: 200 }]), 400);
+      assert.equal(await put([{ gameKind: "nassau", stakeCents: 100, skinsCarryover: false }]), 400);
+      assert.equal(await put([{ gameKind: "skins", stakeCents: 100, nassauAutoPress: true }]), 400);
+      assert.equal(await put([]), 400);
+    });
+
+    describe("a games save names the settings it was based on (T5)", () => {
+      const putGames = (token: string, games: unknown[], baseVersion?: unknown) =>
+        call(api, "PUT", `/api/v1/outings/${code}/games`, { token, body: { games, ...(baseVersion === undefined ? {} : { baseVersion }) } });
+      const skins = (stakeCents: number) => ({ gameKind: "skins", stakeCents });
+
+      it("the view carries a version that changes exactly when a game setting changes", async () => {
+        const a = await putGames(ana.token, [skins(111)]);
+        const again = await putGames(ana.token, [skins(111)]);
+        assert.equal(typeof a.body.data.gamesVersion, "string");
+        assert.equal(again.body.data.gamesVersion, a.body.data.gamesVersion);
+        const b = await putGames(ana.token, [skins(222)]);
+        assert.notEqual(b.body.data.gamesVersion, a.body.data.gamesVersion);
+        const read = await call(api, "GET", `/api/v1/outings/${code}`, { token: ben.token });
+        assert.equal(read.body.data.gamesVersion, b.body.data.gamesVersion);
+      });
+
+      it("a save based on the current version succeeds; one based on a stale version is refused with the current games and saves nothing", async () => {
+        // Only the creator can save games, so the stale-save race is between two of her own sessions.
+        const seen = (await putGames(ana.token, [skins(300)])).body.data.gamesVersion as string;
+        const second = await putGames(ana.token, [skins(400)], seen);
+        assert.equal(second.status, 200);
+        const stale = await putGames(ana.token, [skins(999)], seen);
+        assert.equal(stale.status, 409);
+        assert.equal(stale.body.error.code, "games_changed");
+        assert.equal(stale.body.error.gamesVersion, second.body.data.gamesVersion);
+        assert.deepEqual(stale.body.error.games.map((g: any) => [g.gameKind, g.stakeCents]), [["skins", 400]]);
+        const read = await call(api, "GET", `/api/v1/outings/${code}`, { token: ben.token });
+        assert.equal(read.body.data.games.find((g: any) => g.gameKind === "skins").stakeCents, 400);
+        // Choosing again against the version the refusal gave goes through.
+        assert.equal((await putGames(ana.token, [skins(999)], stale.body.error.gamesVersion)).status, 200);
+      });
+
+      it("a save without a version still works, and a malformed version is a 400", async () => {
+        assert.equal((await putGames(ana.token, [skins(500)])).status, 200);
+        assert.equal((await putGames(ana.token, [skins(500)], 5)).status, 400);
+        assert.equal((await putGames(ana.token, [skins(500)], "x".repeat(65))).status, 400);
+      });
+
+      it("two saves based on the same version at the same moment: exactly one wins, the other gets the 409 with the winner's games", async () => {
+        const seen = (await putGames(ana.token, [skins(600)])).body.data.gamesVersion as string;
+        const [one, two] = await Promise.all([putGames(ana.token, [skins(610)], seen), putGames(ana.token, [skins(620)], seen)]);
+        assert.deepEqual([one.status, two.status].sort(), [200, 409]);
+        const winner = one.status === 200 ? one : two;
+        const loser = one.status === 200 ? two : one;
+        assert.equal(loser.body.error.code, "games_changed");
+        assert.equal(loser.body.error.gamesVersion, winner.body.data.gamesVersion);
+        const read = await call(api, "GET", `/api/v1/outings/${code}`, { token: ben.token });
+        assert.equal(read.body.data.games.find((g: any) => g.gameKind === "skins").stakeCents, loser.body.error.games[0].stakeCents);
+      });
+    });
+
+    it("a player who did not start the outing cannot configure its games, at the API or the database", async () => {
+      const r = await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ben.token, body: { games: [{ gameKind: "skins", stakeCents: 100 }] } });
+      assert.equal(r.status, 403);
+      assert.equal(r.body.error.code, "not_game_creator");
+      await assert.rejects(
+        asApp(cluster, CITY_TENANT, ben.golferId, `INSERT INTO spokane_golf.outing_games (tenant_id, outing_id, game_kind, stake_cents, updated_by_golfer_id) SELECT tenant_id, id, 'nassau', 100, '${ben.golferId}' FROM spokane_golf.outings WHERE outing_code = '${code}'`),
+        (e: any) => e.code === "42501",
+      );
+    });
+
+    it("the creator configures all six game kinds, and the settle-the-tab shows integer cents that sum to zero", async () => {
+      const games = [
+        { gameKind: "nassau", stakeCents: 500 }, { gameKind: "skins", stakeCents: 200 }, { gameKind: "matchPlay", stakeCents: 1000 },
+        { gameKind: "stableford", stakeCents: 100 }, { gameKind: "bestBall", stakeCents: 300 }, { gameKind: "wolf", stakeCents: 100 },
+      ];
+      const put = await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ana.token, body: { games } });
+      assert.equal(put.status, 200);
+      assert.deepEqual(put.body.data.games.map((g: any) => g.gameKind).sort(), games.map((g) => g.gameKind).sort());
+      const s = put.body.data.settlement;
+      assert.equal(s.scoringBasisLabel, "Gross (stroke index pending)");
+      const status = Object.fromEntries(s.games.map((g: any) => [g.gameKind, g.status]));
+      assert.equal(status.wolf, "needsSetup");
+      assert.equal(status.bestBall, "needsSetup", "two players cannot play Best Ball");
+      assert.equal(s.netCents.reduce((a: number, l: any) => a + l.netCents, 0), 0);
     });
 
     it("a player posts their own score and cannot post another golfer's", async () => {
@@ -361,93 +464,29 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
       await assert.rejects(asApp(cluster, CITY_TENANT, ana.golferId, direct), (e: any) => e.code === "23514" && /outing_hole_scores_strokes_check/.test(e.message));
     });
 
-    it("rejects a stake above $1,000 and accepts exactly $1,000", async () => {
-      const put = (stakeCents: unknown) => call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ben.token, body: { games: [{ gameKind: "skins", stakeCents }] } });
-      const tooBig = await put(100_001);
-      assert.equal(tooBig.status, 400);
-      assert.match(tooBig.body.error.message, /\$1,000\.00/);
-      assert.equal((await put(-1)).status, 400);
-      assert.equal((await put(12.5)).status, 400);
-      assert.equal((await put("500")).status, 400);
-      assert.equal((await put(100_000)).status, 200);
-      const direct = `UPDATE spokane_golf.outing_games SET stake_cents = 100001, updated_by_golfer_id = '${ben.golferId}' WHERE game_kind = 'skins'`;
-      await assert.rejects(asApp(cluster, CITY_TENANT, ben.golferId, direct), (e: any) => e.code === "23514" && /outing_games_stake_cents_check/.test(e.message));
-    });
-
-    it("rejects unknown games, duplicate kinds and options on the wrong game", async () => {
-      const put = async (games: unknown) => (await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ben.token, body: { games } })).status;
-      assert.equal(await put([{ gameKind: "scramble", stakeCents: 100 }]), 400);
-      assert.equal(await put([{ gameKind: "skins", stakeCents: 100 }, { gameKind: "skins", stakeCents: 200 }]), 400);
-      assert.equal(await put([{ gameKind: "nassau", stakeCents: 100, skinsCarryover: false }]), 400);
-      assert.equal(await put([{ gameKind: "skins", stakeCents: 100, nassauAutoPress: true }]), 400);
-      assert.equal(await put([]), 400);
-    });
-
-    describe("a games save names the settings it was based on (T5)", () => {
-      const putGames = (token: string, games: unknown[], baseVersion?: unknown) =>
-        call(api, "PUT", `/api/v1/outings/${code}/games`, { token, body: { games, ...(baseVersion === undefined ? {} : { baseVersion }) } });
-      const skins = (stakeCents: number) => ({ gameKind: "skins", stakeCents });
-
-      it("the view carries a version that changes exactly when a game setting changes", async () => {
-        const a = await putGames(ben.token, [skins(111)]);
-        const again = await putGames(ben.token, [skins(111)]);
-        assert.equal(typeof a.body.data.gamesVersion, "string");
-        assert.equal(again.body.data.gamesVersion, a.body.data.gamesVersion);
-        const b = await putGames(ben.token, [skins(222)]);
-        assert.notEqual(b.body.data.gamesVersion, a.body.data.gamesVersion);
-        const read = await call(api, "GET", `/api/v1/outings/${code}`, { token: ana.token });
-        assert.equal(read.body.data.gamesVersion, b.body.data.gamesVersion);
-      });
-
-      it("a save based on the current version succeeds; one based on a stale version is refused with the current games and saves nothing", async () => {
-        const seen = (await putGames(ben.token, [skins(300)])).body.data.gamesVersion as string;
-        // Ana saves after Ben's view was read.
-        const anas = await putGames(ana.token, [skins(400)], seen);
-        assert.equal(anas.status, 200);
-        const stale = await putGames(ben.token, [skins(999)], seen);
-        assert.equal(stale.status, 409);
-        assert.equal(stale.body.error.code, "games_changed");
-        assert.equal(stale.body.error.gamesVersion, anas.body.data.gamesVersion);
-        assert.deepEqual(stale.body.error.games.map((g: any) => [g.gameKind, g.stakeCents]), [["skins", 400]]);
-        const read = await call(api, "GET", `/api/v1/outings/${code}`, { token: ben.token });
-        assert.equal(read.body.data.games.find((g: any) => g.gameKind === "skins").stakeCents, 400);
-        // Choosing again against the version the refusal gave goes through.
-        assert.equal((await putGames(ben.token, [skins(999)], stale.body.error.gamesVersion)).status, 200);
-      });
-
-      it("a save without a version still works, and a malformed version is a 400", async () => {
-        assert.equal((await putGames(ben.token, [skins(500)])).status, 200);
-        assert.equal((await putGames(ben.token, [skins(500)], 5)).status, 400);
-        assert.equal((await putGames(ben.token, [skins(500)], "x".repeat(65))).status, 400);
-      });
-
-      it("two saves based on the same version at the same moment: exactly one wins, the other gets the 409 with the winner's games", async () => {
-        const seen = (await putGames(ben.token, [skins(600)])).body.data.gamesVersion as string;
-        const [one, two] = await Promise.all([putGames(ben.token, [skins(610)], seen), putGames(ana.token, [skins(620)], seen)]);
-        assert.deepEqual([one.status, two.status].sort(), [200, 409]);
-        const winner = one.status === 200 ? one : two;
-        const loser = one.status === 200 ? two : one;
-        assert.equal(loser.body.error.code, "games_changed");
-        assert.equal(loser.body.error.gamesVersion, winner.body.data.gamesVersion);
-        const read = await call(api, "GET", `/api/v1/outings/${code}`, { token: ben.token });
-        assert.equal(read.body.data.games.find((g: any) => g.gameKind === "skins").stakeCents, loser.body.error.games[0].stakeCents);
-      });
-    });
-
-    it("any player configures all six game kinds, and the settle-the-tab shows integer cents that sum to zero", async () => {
-      const games = [
-        { gameKind: "nassau", stakeCents: 500 }, { gameKind: "skins", stakeCents: 200 }, { gameKind: "matchPlay", stakeCents: 1000 },
-        { gameKind: "stableford", stakeCents: 100 }, { gameKind: "bestBall", stakeCents: 300 }, { gameKind: "wolf", stakeCents: 100 },
-      ];
-      const put = await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ben.token, body: { games } });
-      assert.equal(put.status, 200);
-      assert.deepEqual(put.body.data.games.map((g: any) => g.gameKind).sort(), games.map((g) => g.gameKind).sort());
-      const s = put.body.data.settlement;
-      assert.equal(s.scoringBasisLabel, "Gross (stroke index pending)");
-      const status = Object.fromEntries(s.games.map((g: any) => [g.gameKind, g.status]));
-      assert.equal(status.wolf, "needsSetup");
-      assert.equal(status.bestBall, "needsSetup", "two players cannot play Best Ball");
-      assert.equal(s.netCents.reduce((a: number, l: any) => a + l.netCents, 0), 0);
+    it("the first score locked the games, for the creator too, and the audit trail is append-only", async () => {
+      const view = (await call(api, "GET", `/api/v1/outings/${code}`, { token: ben.token })).body.data;
+      assert.equal(view.outing.gamesLocked, true);
+      assert.ok(view.outing.gamesLockedAt);
+      assert.ok(view.scoreEvents.length >= 3);
+      const locked = await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ana.token, body: { games: [{ gameKind: "skins", stakeCents: 1 }], baseVersion: view.gamesVersion } });
+      assert.equal(locked.status, 409);
+      assert.equal(locked.body.error.code, "games_locked");
+      assert.equal(locked.body.error.games.length, 6);
+      assert.equal(locked.body.error.gamesVersion, view.gamesVersion);
+      // The database refuses the same write directly, and the audit rows cannot be changed or removed by anyone.
+      await assert.rejects(
+        asApp(cluster, CITY_TENANT, ana.golferId, `UPDATE spokane_golf.outing_games SET stake_cents = 2, updated_by_golfer_id = '${ana.golferId}' WHERE game_kind = 'skins'`),
+        (e: any) => e.code === "55000" && /games are locked/.test(e.message),
+      );
+      await assert.rejects(
+        ownerQuery(cluster, "UPDATE spokane_golf.outing_score_events SET strokes = 1"),
+        (e: any) => e.code === "55000" && /cannot be changed or deleted/.test(e.message),
+      );
+      await assert.rejects(
+        ownerQuery(cluster, "DELETE FROM spokane_golf.outing_score_events"),
+        (e: any) => e.code === "55000" && /cannot be changed or deleted/.test(e.message),
+      );
     });
 
     it("scores a full two-player card and settles Nassau, Skins and Match Play in whole cents", async () => {
@@ -765,8 +804,8 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
       const r = await call(api, "POST", "/api/v1/outings", { token: a1.token, body: { courseSlug: "esmeralda" } });
       codeA = r.body.outingCode;
       await call(api, "POST", `/api/v1/outings/${codeA}/join`, { token: a2.token });
-      await call(api, "PUT", `/api/v1/outings/${codeA}/scores`, { token: a2.token, body: { hole: 1, strokes: 5 } });
       await call(api, "PUT", `/api/v1/outings/${codeA}/games`, { token: a1.token, body: { games: [{ gameKind: "skins", stakeCents: 100 }] } });
+      await call(api, "PUT", `/api/v1/outings/${codeA}/scores`, { token: a2.token, body: { hole: 1, strokes: 5 } });
       await call(api, "PUT", "/api/v1/profile", { token: a1.token, body: { name: "Tenant A One", bag: [{ club: "driver", carryYards: 250 }] } });
       [{ id: outingIdA }] = (await ownerQuery<{ id: string }>(cluster, "SELECT id FROM spokane_golf.outings WHERE outing_code = $1 AND tenant_id = $2", [codeA, CITY_TENANT])) as [{ id: string }];
     });

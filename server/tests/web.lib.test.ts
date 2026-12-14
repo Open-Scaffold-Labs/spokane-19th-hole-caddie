@@ -228,6 +228,10 @@ describe("web/lib.js games form plan", () => {
     assert.equal(gamesFormPlan({ final: true, dirty: false, focused: true }).action, "redraw");
     assert.equal(gamesFormPlan({ final: true, dirty: true, focused: true }).action, "discard-edits");
   });
+  it("locks the form when the first score has locked the games", () => {
+    assert.equal(gamesFormPlan({ final: false, locked: true, dirty: false, focused: true }).action, "redraw");
+    assert.equal(gamesFormPlan({ final: false, locked: true, dirty: true, focused: false }).action, "discard-edits");
+  });
   it("status line shows the server status, or a hint before the game exists", () => {
     assert.deepEqual(gameStatusLine(undefined, false), { className: "quiet small", text: "Off" });
     assert.deepEqual(gameStatusLine(undefined, true), { className: "quiet small", text: "Save to start this game." });

@@ -6,6 +6,18 @@ import { combineNet, settleOuting, tabTransfers, type GameConfig, type GameSettl
 // The JSON an outing is served as. Pure: rows in, JSON out, so tests and the Swift fixture check the exact bytes.
 // Optional fields are omitted when empty (never null) so Swift's synthesized Codable round-trips them exactly.
 
+export type ScoreEventKind = "entered" | "corrected" | "cleared" | "restored";
+
+export interface ScoreEvent {
+  golferId: string;
+  hole: number;
+  kind: ScoreEventKind;
+  /** Present for entered, corrected and restored; absent for cleared. */
+  strokes?: number;
+  actorGolferId: string;
+  createdAt: Date;
+}
+
 export interface OutingData {
   outing: {
     code: string;
@@ -15,10 +27,15 @@ export interface OutingData {
     createdByGolferId: string;
     createdAt: Date;
     finalizedAt: Date | null;
+    /** Set by the first active score; once set, game settings cannot change. */
+    gamesLockedAt: Date | null;
   };
   /** In join order. */
   players: { golferId: string; name: string; joinedAt: Date }[];
+  /** Active scores only. A cleared score stays in the database as a tombstone but is not settled or ranked. */
   scores: { golferId: string; hole: number; strokes: number; enteredByGolferId: string; enteredAt: Date }[];
+  /** Append-only score history, oldest first. */
+  scoreEvents: ScoreEvent[];
   games: GameConfig[];
   pars: Pars;
   /** The stored settlement of a finalized outing. */
@@ -90,11 +107,20 @@ export function buildOutingView(data: OutingData) {
       createdByGolferId: data.outing.createdByGolferId,
       createdAt: iso(data.outing.createdAt),
       ...(data.outing.finalizedAt ? { finalizedAt: iso(data.outing.finalizedAt) } : {}),
+      gamesLocked: data.outing.gamesLockedAt !== null,
+      ...(data.outing.gamesLockedAt ? { gamesLockedAt: iso(data.outing.gamesLockedAt) } : {}),
     },
     players: data.players.map((p) => ({ golferId: p.golferId, name: p.name, joinedAt: iso(p.joinedAt) })),
     scores: [...data.scores]
       .sort((a, b) => (order.get(a.golferId) ?? 0) - (order.get(b.golferId) ?? 0) || a.hole - b.hole)
       .map((s) => ({ golferId: s.golferId, hole: s.hole, strokes: s.strokes, enteredByGolferId: s.enteredByGolferId, enteredAt: iso(s.enteredAt) })),
+    scoreEvents: [...data.scoreEvents]
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .map((e) => ({
+        golferId: e.golferId, hole: e.hole, kind: e.kind,
+        ...(e.strokes !== undefined ? { strokes: e.strokes } : {}),
+        actorGolferId: e.actorGolferId, createdAt: iso(e.createdAt),
+      })),
     games: data.games.map((g) => ({
       gameKind: g.gameKind, stakeCents: g.stakeCents, enabled: g.enabled, skinsCarryover: g.skinsCarryover, nassauAutoPress: g.nassauAutoPress,
     })),

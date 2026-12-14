@@ -152,9 +152,31 @@ export async function joinOuting(c: Conn, tenantId: string, golferId: string, ou
 export async function upsertScore(c: Conn, tenantId: string, outingId: string, golferId: string, hole: number, strokes: number, enteredBy: string): Promise<void> {
   await c.query(
     `INSERT INTO ${S}.outing_hole_scores (tenant_id, outing_id, golfer_id, hole_number, strokes, entered_by_golfer_id) VALUES ($1, $2, $3, $4, $5, $6)
-     ON CONFLICT (outing_id, golfer_id, hole_number) DO UPDATE SET strokes = EXCLUDED.strokes, entered_by_golfer_id = EXCLUDED.entered_by_golfer_id, entered_at = now()`,
+     ON CONFLICT (outing_id, golfer_id, hole_number) DO UPDATE SET strokes = EXCLUDED.strokes, entered_by_golfer_id = EXCLUDED.entered_by_golfer_id,
+       entered_at = now(), cleared_at = NULL, cleared_by_golfer_id = NULL`,
     [tenantId, outingId, golferId, hole, strokes, enteredBy],
   );
+}
+
+/** Tombstones an active score. The row stays for audit; settlement and leaderboards stop reading it. Returns false
+ *  when nothing was cleared: either there is no active score on that hole, or RLS hid the row from this caller. */
+export async function clearScore(c: Conn, tenantId: string, outingId: string, golferId: string, hole: number, clearedBy: string): Promise<boolean> {
+  const r = await c.query(
+    `UPDATE ${S}.outing_hole_scores
+        SET cleared_at = now(), cleared_by_golfer_id = $5
+      WHERE tenant_id = $1 AND outing_id = $2 AND golfer_id = $3 AND hole_number = $4 AND cleared_at IS NULL`,
+    [tenantId, outingId, golferId, hole, clearedBy],
+  );
+  return (r.rowCount ?? 0) > 0;
+}
+
+/** Whether an active score sits on that hole. Any player of the outing can read it, so a refused clear can be explained. */
+export async function activeScoreExists(c: Conn, tenantId: string, outingId: string, golferId: string, hole: number): Promise<boolean> {
+  const { rows } = await c.query(
+    `SELECT 1 FROM ${S}.outing_hole_scores WHERE tenant_id = $1 AND outing_id = $2 AND golfer_id = $3 AND hole_number = $4 AND cleared_at IS NULL`,
+    [tenantId, outingId, golferId, hole],
+  );
+  return rows.length > 0;
 }
 
 export async function upsertGame(c: Conn, tenantId: string, outingId: string, g: GameConfig, updatedBy: string): Promise<void> {
@@ -187,7 +209,7 @@ export async function loadGames(c: Conn, outingId: string): Promise<GameConfig[]
 /** Everything the outing view needs. Null when the caller cannot see this outing (RLS) or it does not exist. */
 export async function loadOutingData(c: Conn, outingId: string): Promise<OutingData | null> {
   const o = await c.query(
-    `SELECT o.id, o.outing_code, o.course_slug, o.status, o.created_by_golfer_id, o.created_at, o.finalized_at, c.display_name
+    `SELECT o.id, o.outing_code, o.course_slug, o.status, o.created_by_golfer_id, o.created_at, o.finalized_at, o.games_locked_at, c.display_name
        FROM ${S}.outings o JOIN ${S}.spokane_courses c ON c.tenant_id = o.tenant_id AND c.slug = o.course_slug
       WHERE o.id = $1`,
     [outingId],
@@ -200,7 +222,16 @@ export async function loadOutingData(c: Conn, outingId: string): Promise<OutingD
       WHERE p.outing_id = $1 ORDER BY p.joined_at, p.golfer_id`,
     [outingId],
   );
-  const scores = await c.query(`SELECT golfer_id, hole_number, strokes, entered_by_golfer_id, entered_at FROM ${S}.outing_hole_scores WHERE outing_id = $1`, [outingId]);
+  const scores = await c.query(
+    `SELECT golfer_id, hole_number, strokes, entered_by_golfer_id, entered_at FROM ${S}.outing_hole_scores
+      WHERE outing_id = $1 AND cleared_at IS NULL`,
+    [outingId],
+  );
+  const scoreEvents = await c.query(
+    `SELECT golfer_id, hole_number, event_kind, strokes, actor_golfer_id, created_at FROM ${S}.outing_score_events
+      WHERE outing_id = $1 ORDER BY created_at, id`,
+    [outingId],
+  );
   const games = await c.query(
     `SELECT game_kind, stake_cents, enabled, skins_carryover, nassau_auto_press FROM ${S}.outing_games WHERE outing_id = $1`,
     [outingId],
@@ -228,11 +259,17 @@ export async function loadOutingData(c: Conn, outingId: string): Promise<OutingD
       code: row.outing_code as string, courseSlug: row.course_slug as string, courseName: row.display_name as string,
       status: row.status as "open" | "final", createdByGolferId: row.created_by_golfer_id as string,
       createdAt: row.created_at as Date, finalizedAt: (row.finalized_at as Date | null) ?? null,
+      gamesLockedAt: (row.games_locked_at as Date | null) ?? null,
     },
     players: players.rows.map((p) => ({ golferId: p.golfer_id as string, name: p.display_name as string, joinedAt: p.joined_at as Date })),
     scores: scores.rows.map((s) => ({
       golferId: s.golfer_id as string, hole: s.hole_number as number, strokes: s.strokes as number,
       enteredByGolferId: s.entered_by_golfer_id as string, enteredAt: s.entered_at as Date,
+    })),
+    scoreEvents: scoreEvents.rows.map((e) => ({
+      golferId: e.golfer_id as string, hole: e.hole_number as number, kind: e.event_kind as OutingData["scoreEvents"][number]["kind"],
+      ...(e.strokes !== null ? { strokes: e.strokes as number } : {}),
+      actorGolferId: e.actor_golfer_id as string, createdAt: e.created_at as Date,
     })),
     games: games.rows.map((g) => ({
       gameKind: g.game_kind as GameKind, stakeCents: Number(g.stake_cents), enabled: g.enabled as boolean,

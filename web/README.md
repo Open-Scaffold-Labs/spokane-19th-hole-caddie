@@ -24,5 +24,10 @@ Decisions and limits:
 - **Updates:** polling every 15 seconds while the page is visible; no websockets.
 - **Money:** typed dollars are parsed from the string into integer cents (cap $1,000); every amount shown comes from integer
   cents. Games and the tab are labelled "Gross (stroke index pending)".
+- **Game terms:** the outing creator edits the games and only before the first score; the page shows the terms read-only
+  once they are locked (and to non-creators) and explains a refused save with the server's 409 (`games_locked` /
+  `games_changed`) instead of silently losing it.
+- **Score clearing:** clearing a score asks for confirmation and sends `DELETE /api/v1/outings/:code/scores`; the score is
+  tombstoned (still auditable in the score history), not deleted, and re-entering the hole restores it.
 - Tests live in `server/tests/web.*.test.ts`; type checking of `lib.js` and `qr.js` is `tsc -p web` (part of
   `npm run typecheck` in `server/`). QR reference matrices come from `scripts/generate-qr-fixtures.py` (python `qrcode`).

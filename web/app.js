@@ -297,6 +297,7 @@ function updateOuting() {
   const parts = outingParts;
   if (!view || !parts) return;
   const final = view.outing.status === "final";
+  const gamesLocked = final || view.outing.gamesLocked === true;
   const iAmCreator = view.outing.createdByGolferId === state.me.golferId;
   const names = nameMap(view.players);
 
@@ -343,7 +344,7 @@ function updateOuting() {
     h("p", { class: "quiet small" }, final ? "This outing is finished, so scores are locked." : iAmCreator ? "Tap a score to enter or change it. As the person who started the outing you can enter for anyone." : "Tap one of your scores to enter or change it."),
     h("div", { class: "scroll" }, h("table", { class: "card" }, h("thead", {}, h("tr", {}, h("th", {}, "Hole"), view.players.map((p) => h("th", { class: "player", scope: "col", title: p.name }, p.name)))), h("tbody", {}, body))));
 
-  updateGames(final);
+  updateGames({ final, locked: gamesLocked, editable: !gamesLocked && iAmCreator });
 
   // Settle the tab
   const settlement = view.settlement;
@@ -421,9 +422,9 @@ function renderConflicts() {
       h("button", { type: "button", class: "btn btn-primary", onclick: () => choose("theirs") }, "Use theirs")));
 }
 
-function updateGames(final) {
+function updateGames(control) {
   const parts = outingParts;
-  const plan = gamesFormPlan({ final, dirty: state.gamesDirty, focused: parts.games.contains(document.activeElement) });
+  const plan = gamesFormPlan({ final: control.final, locked: control.locked, dirty: state.gamesDirty, focused: parts.games.contains(document.activeElement) });
   if (plan.action === "keep-edits") {
     // Keep what a golfer is typing, but show what the server says about each game and what someone else changed.
     state.latestGames = { games: state.view.games, version: state.view.gamesVersion };
@@ -446,15 +447,18 @@ function updateGames(final) {
   }
   if (plan.action === "discard-edits") {
     state.gamesDirty = false;
-    notify("This outing was finished, so the games are locked. Your unsaved changes to the games were not saved.");
+    notify(control.final
+      ? "This outing was finished, so the games are locked. Your unsaved changes to the games were not saved."
+      : "The first score locked the games. Your unsaved changes to the games were not saved.");
   }
   resetDrafts(state.view.games);
-  drawGames(final);
+  drawGames(control);
 }
 
-function drawGames(final) {
+function drawGames(control) {
   const parts = outingParts;
   const view = state.view;
+  const disabled = !control.editable;
   const err = h("p", { class: "error-text", role: "alert", hidden: true });
   const dirty = () => { state.gamesDirty = true; };
   const items = GAMES.map((g) => {
@@ -462,14 +466,14 @@ function drawGames(final) {
     const st = view.settlement.games.find((x) => x.gameKind === g.kind);
     const line = gameStatusLine(st, d.enabled);
     const stakeId = `stake-${g.kind}`;
-    const stake = h("input", { id: stakeId, class: "stake", type: "text", inputmode: "decimal", autocomplete: "off", "data-game": g.kind, "data-field": "stake", value: d.stake, placeholder: "0", disabled: final, oninput: (e) => { d.stake = e.target.value; e.target.removeAttribute("aria-invalid"); dirty(); } });
+    const stake = h("input", { id: stakeId, class: "stake", type: "text", inputmode: "decimal", autocomplete: "off", "data-game": g.kind, "data-field": "stake", value: d.stake, placeholder: "0", disabled, oninput: (e) => { d.stake = e.target.value; e.target.removeAttribute("aria-invalid"); dirty(); } });
     return h("div", { class: "game" },
-      h("label", { class: "toggle" }, h("input", { type: "checkbox", role: "switch", "data-game": g.kind, "data-field": "enabled", checked: d.enabled, disabled: final, onchange: (e) => { d.enabled = e.target.checked; dirty(); } }), g.label),
+      h("label", { class: "toggle" }, h("input", { type: "checkbox", role: "switch", "data-game": g.kind, "data-field": "enabled", checked: d.enabled, disabled, onchange: (e) => { d.enabled = e.target.checked; dirty(); } }), g.label),
       h("p", { class: "quiet small" }, g.blurb),
       h("div", { class: "game-fields" },
         h("div", { class: "field" }, h("label", { for: stakeId }, "Stake in dollars"), h("div", { class: "stake-wrap" }, h("span", {}, "$"), stake)),
-        g.kind === "skins" ? h("label", { class: "check" }, h("input", { type: "checkbox", "data-game": g.kind, "data-field": "skinsCarryover", checked: d.skinsCarryover, disabled: final, onchange: (e) => { d.skinsCarryover = e.target.checked; dirty(); } }), "Carryover") : null,
-        g.kind === "nassau" ? h("label", { class: "check" }, h("input", { type: "checkbox", "data-game": g.kind, "data-field": "nassauAutoPress", checked: d.nassauAutoPress, disabled: final, onchange: (e) => { d.nassauAutoPress = e.target.checked; dirty(); } }), "Auto-press") : null),
+        g.kind === "skins" ? h("label", { class: "check" }, h("input", { type: "checkbox", "data-game": g.kind, "data-field": "skinsCarryover", checked: d.skinsCarryover, disabled, onchange: (e) => { d.skinsCarryover = e.target.checked; dirty(); } }), "Carryover") : null,
+        g.kind === "nassau" ? h("label", { class: "check" }, h("input", { type: "checkbox", "data-game": g.kind, "data-field": "nassauAutoPress", checked: d.nassauAutoPress, disabled, onchange: (e) => { d.nassauAutoPress = e.target.checked; dirty(); } }), "Auto-press") : null),
       h("p", { class: line.className, "data-status": g.kind }, line.text));
   });
   const save = h("button", { type: "submit", class: "btn btn-primary", disabled: final }, "Save games");
@@ -498,11 +502,28 @@ function drawGames(final) {
       state.gamesDirty = false;
       applyWrite(r.data);
       resetDrafts(state.view.games);
-      drawGames(false); // the form kept focus, so applyView left it alone; show what the server now holds
+      drawGames(control); // the form kept focus, so applyView left it alone; show what the server now holds
       notify("Games saved.", true);
     } catch (ex) {
       if (!outingGuard.isCurrent(ticket, state.code)) return;
       save.disabled = false;
+      if (ex.status === 409 && ex.code === "games_locked") {
+        viewClock.wrote();
+        if (Array.isArray(ex.games)) {
+          state.view = {
+            ...state.view,
+            outing: { ...state.view.outing, gamesLocked: true },
+            games: ex.games,
+            ...(ex.gamesVersion ? { gamesVersion: ex.gamesVersion } : {}),
+          };
+          resetDrafts(state.view.games);
+        }
+        state.gamesDirty = false;
+        drawGames({ final: control.final, locked: true, editable: false });
+        err.textContent = ex.message;
+        err.hidden = false;
+        return;
+      }
       if (ex.status === 409 && ex.code === "games_changed" && Array.isArray(ex.games)) {
         // Someone saved after the settings this draft is based on. Nothing was saved; show the same choice a poll would.
         viewClock.wrote(); // a poll that started before this refusal holds older games than the golfer has now seen
@@ -524,7 +545,15 @@ function drawGames(final) {
       err.hidden = false;
     }
   } }, h("div", { "data-conflicts": "", class: "conflicts", hidden: true }), items, err, h("div", { class: "row" }, save));
-  fill(parts.games, h("h2", {}, "19th Hole games"), h("p", { class: "quiet small" }, `${SCORING_BASIS_LABEL}. Stakes are in dollars, up to $1,000 each.`), form);
+  const creatorName = view.players.find((p) => p.golferId === view.outing.createdByGolferId)?.name ?? "the person who started the outing";
+  const rule = control.final
+    ? "This outing is finished, so the games and scores are locked."
+    : control.locked
+      ? "Games locked when the first score was posted. The terms stay visible here."
+      : control.editable
+        ? "Set the games before the first score. The first score locks them."
+        : `Only ${creatorName} can change the games, and only before the first score.`;
+  fill(parts.games, h("h2", {}, "19th Hole games"), h("p", { class: "quiet small" }, `${SCORING_BASIS_LABEL}. Stakes are in dollars, up to $1,000 each.`), h("p", { class: control.locked || control.final ? "quiet small" : "hint" }, rule), form);
   renderConflicts();
 }
 
@@ -590,6 +619,28 @@ function openScoreSheet(player, hole, current) {
       if (outingGuard.isCurrent(ticket, state.code)) notify(ex.message);
     }
   } }, String(n))));
+  const clear = $("score-clear");
+  clear.hidden = current === undefined;
+  clear.onclick = async () => {
+    dlg.close();
+    const yes = await confirmDialog({
+      title: `Clear ${player.name}'s hole ${hole}?`,
+      body: h("p", {}, "The score stops counting right away. The change is recorded in the outing's score history."),
+      ok: "Clear score",
+    });
+    if (!yes) return;
+    const code = state.code;
+    const ticket = outingTicket();
+    try {
+      const r = await api("DELETE", `/outings/${code}/scores`, { hole, golferId: player.golferId });
+      if (!canApplyOutingResponse(ticket, r)) return;
+      clearNotice();
+      applyWrite(r.data);
+      notify("Score cleared.", true);
+    } catch (ex) {
+      if (outingGuard.isCurrent(ticket, state.code)) notify(ex.message);
+    }
+  };
   dlg.showModal();
   grid.querySelector('[aria-pressed="true"]')?.focus();
 }

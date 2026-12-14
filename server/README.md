@@ -3,7 +3,7 @@
 A small Node 24 + TypeScript server that lets one golfer account work across iPhone and, later, Android and web: sign in,
 keep a profile and bag, start or join a live 19th Hole outing by its 6-character outing code, post scores, and read the
 leaderboard and the settle-the-tab. All data lives in Postgres under forced per-tenant row level security
-(`db/migrations/0003_shared_api_sessions_and_outings.sql`, finalize and guard-order follow-ups in `0004_settlement_finalize_and_guard_order.sql`). It uses `node:http`, `node:crypto` and `node:test`; the only
+(`db/migrations/0003_shared_api_sessions_and_outings.sql`, finalize and guard-order follow-ups in `0004_settlement_finalize_and_guard_order.sql`, and the shared-play trust rules in `0006_game_locks_and_score_tombstones.sql`). It uses `node:http`, `node:crypto` and `node:test`; the only
 runtime dependency is `pg`. No paid service, no auth vendor, nothing is deployed from this repo.
 
 The shipped iPhone app stays 100% local until `SpokaneAPIBaseURL` is set (see the root `README.md`). Nothing here runs in
@@ -11,7 +11,7 @@ production. A City of Spokane demo needs Dale's OK and CTO STD-63 sign-off first
 
 ## Run it
 
-You need Node 24 and a Postgres 17 database with `db/migrations/0001` to `0004` applied by a superuser.
+You need Node 24 and a Postgres 17 database with `db/migrations/0001` to `0006` applied by a superuser.
 
 ```bash
 # 1. a login role for the API: not a superuser, not BYPASSRLS, member of the NOLOGIN app role
@@ -73,9 +73,10 @@ Writes need `Content-Type: application/json`, are capped at 64 KiB, and reject u
 | `GET` / `PUT /api/v1/profile` | `{ name, coursePassID?, handicapRange?, homeCourse?, bag[] }`, the same names as `GolferProfile` in SpokaneGolfCore; `PUT` replaces the whole profile |
 | `POST /api/v1/outings` | `{ courseSlug }` (one of the four) returns the outing and its `outingCode`; the creator is the first player |
 | `POST /api/v1/outings/:code/join` | Self-join an open outing by code (max 8 players) |
-| `GET /api/v1/outings/:code` | Course, players, hole scores, games, gross leaderboard and settle-the-tab (players only; anyone else gets the same 404 as a missing code) |
-| `PUT /api/v1/outings/:code/scores` | `{ hole 1..18, strokes 1..20, golferId? }`; `golferId` other than your own is allowed for the creator only |
-| `PUT /api/v1/outings/:code/games` | `{ games: [{ gameKind, stakeCents 0..100000, enabled?, skinsCarryover?, nassauAutoPress? }], baseVersion? }`. The outing view carries `gamesVersion`, a fingerprint of the game settings. Send it back as `baseVersion` to say which settings the edit was based on; if someone saved different settings since, nothing is saved and the answer is 409 `games_changed` with the current `games` and `gamesVersion`. Saves to one outing's games take turns (a transaction advisory lock), so two saves based on the same version cannot both win. `baseVersion` is optional; without it the save overwrites as before. No schema change |
+| `GET /api/v1/outings/:code` | Course, players, active hole scores, games, gross leaderboard and settle-the-tab (players only; anyone else gets the same 404 as a missing code). The outing object also carries `gamesLocked` (boolean) and, once locked, `gamesLockedAt`; the view includes `scoreEvents`, the append-only audit trail of every score entry, correction, clear and restore |
+| `PUT /api/v1/outings/:code/scores` | `{ hole 1..18, strokes 1..20, golferId? }`; `golferId` other than your own is allowed for the creator only. Re-entering a hole is a correction (allowed until finalize) and re-entering a cleared hole restores it; every accepted write is recorded in `scoreEvents` |
+| `DELETE /api/v1/outings/:code/scores` | `{ hole, golferId? }` clears a score: the row stays as a tombstone (`cleared_at` set), settlement and the leaderboard stop counting it, and the clear is recorded in `scoreEvents`. You can clear your own scores; the creator can clear anyone's. Clearing someone else's score answers 403 `cannot_clear_score`; clearing a hole with no active score answers 404. A score is never hard-deleted |
+| `PUT /api/v1/outings/:code/games` | Creator only (anyone else gets 403 `not_game_creator`), and only before the first score is posted: the first active score locks the games for everyone, and a later save answers 409 `games_locked` with the current `games` and `gamesVersion`. Body: `{ games: [{ gameKind, stakeCents 0..100000, enabled?, skinsCarryover?, nassauAutoPress? }], baseVersion? }`. The outing view carries `gamesVersion`, a fingerprint of the game settings. Send it back as `baseVersion` to say which settings the edit was based on; if someone saved different settings since, nothing is saved and the answer is 409 `games_changed` with the current `games` and `gamesVersion`. Saves to one outing's games take turns (a transaction advisory lock), so two saves based on the same version cannot both win. `baseVersion` is optional; without it the save overwrites as before. No schema change |
 | `POST /api/v1/outings/:code/finalize` | Creator only. Body optional: `{ voidGames?: [gameKind] }`. Refused with 409 `unresolved_games` (listing each game and why) while any enabled game is `inProgress` or `needsSetup`, unless that kind is listed in `voidGames`; a voided game is stored as voided with zero money (`outing_settlement_lines.voided`). Only unfinished games can be voided (400 otherwise). Then one database function (`finalize_outing`, migration 0004) stores the snapshot and its lines and freezes the outing in a single locked transaction; the app role has no direct write access to snapshots, lines or outing status. Not in the original endpoint list; it is the only way the immutable-after-final rule and the snapshot tables get used |
 
 ### Outing codes are not an existence oracle
@@ -88,6 +89,21 @@ An attempt is reserved (counted) before the lookup is awaited and refunded only 
 
 Codes are matched like the phone does (`OutingCode.swift`): case, spaces and dashes are ignored, and the code must use the
 alphabet `23456789ABCDEFGHJKMNPQRSTUVWXYZ`.
+
+## Shared-play trust rules (0006)
+
+The database owns these, so every client gets the same answers (`db/migrations/0006_game_locks_and_score_tombstones.sql`):
+
+- **One person sets the terms.** Only the outing creator can configure its games (row level security, not app code). Every
+  player sees the exact same games and stakes in the outing view.
+- **Terms lock at the first score.** The first active score stamps `outings.games_locked_at`; after that, game writes are
+  refused for everyone, including the creator and the table owner. Settlement stays immutable after finalize, as before.
+- **Scores can be corrected, and every correction is on the record.** Re-entering a hole updates it until the outing is
+  finalized. Clearing a score is a tombstone (`cleared_at`), never a delete, so the leaderboard and the tab stop counting
+  it while the row stays auditable. Re-entering a cleared hole brings the same row back.
+- **Append-only audit trail.** `outing_score_events` records every `entered`, `corrected`, `cleared` and `restored` event
+  with the actor and the strokes (a clear carries no strokes). Players of the outing can read it; nobody can change or
+  delete it, and the app role has no write privilege on it at all.
 
 ## Settlement (gross, integer cents)
 
@@ -159,4 +175,6 @@ change it. What it does and does not protect:
   address is the socket's; behind a proxy every request shares one address until a trusted-proxy setting is added.
 - One process serves one tenant (`SPOKANE_TENANT_ID`). A token from another tenant is refused.
 - There is no password reset, email verification, token refresh or account deletion yet.
-- A score cannot be deleted through the API; the app role has no DELETE on outing tables.
+- A score can be cleared through the API (the tombstone keeps it out of the leaderboard and the tab) but never hard-deleted:
+  the row and its audit events always remain; the app role has no DELETE on outing tables.
+- Shared Wolf stays `needsSetup`: partner picks are not modeled in a shared outing yet.
