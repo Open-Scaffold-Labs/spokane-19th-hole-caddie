@@ -34,6 +34,17 @@ Dale approved a shared signed-in Postgres RLS API so one golfer account can work
 - `App/Spokane19thHoleCaddie/Sync`: the only place with `URLSession`. `SpokaneAPIClient`, a Keychain token store and `SpokaneSyncCoordinator` (queues scores offline stamped with the golfer and tenant who entered them, sends only when that same golfer is signed in, discards a golfer's unsent scores on explicit sign-out, and retries a sign-out the server did not confirm). It does nothing unless the Info.plist key `SpokaneAPIBaseURL` is set, and it ships empty, so the app stays 100% local. No screen or copy changed. `bash scripts/sync-compile-check.sh` builds and tests that folder on Linux.
 - Gross scoring only for now (labeled "Gross (stroke index pending)"); Wolf and some player counts report "needs setup" with zero money. Nothing is deployed, and a City demo needs Dale's OK and CTO STD-63 sign-off.
 
+## The iPhone Shared tab (Phase 3, 2026-12-14)
+
+The 19th Hole gains a "Shared" tab in builds that have a server address (it stays hidden in the shipped local-only build): one group, one scorecard, the same terms for everyone.
+
+- Sign in or create an account, start an outing at a City course or join one by its code. Only the code is kept between launches; the outing itself is always re-read from the server.
+- The trust rules are the server's and the screen states them plainly: whoever started the outing sets the games, the games lock at the first score (the card says so), scores can be corrected and cleared until the outing finishes with every entry, correction, clear and restore listed in the score history, and finishing the outing stores the settlement for good.
+- Clearing a score asks for a confirming tap and explains that the clear stays on the record. It needs a connection — there is no offline clear, so the card can never show a hole as cleared while the group still has it. Scores entered offline wait in the signed-in golfer's queue and read as waiting until the server has them.
+- The on-course card joins in: while the phone follows an outing at the course being played, the golfer's own hole scores — from quick scoring or Voice Caddie, through the one funnel both share — flow into the same queue and up to the group. Undo on the phone takes back what has not been sent yet (a still-queued mirrored score is cancelled, exactly like Android), but never clears what the group already has; clearing that stays the Shared tab's confirming, always-online act.
+- The invite card hands the group the join link as text, a system share sheet and a QR code (CoreImage, correction M), matching the web's and Android's `/join/CODE` links. While the Shared tab is on screen in the foreground the outing re-reads itself every 5 seconds, the same cadence the Android 19th Hole tab polls at.
+- `SharedOutingModel` lives in `App/Spokane19thHoleCaddie/Sync`, so `bash scripts/sync-compile-check.sh` compiles it and runs its tests on Linux. The SwiftUI screen (`SharedOutingView.swift`) compiles only under Xcode, like the rest of the app UI.
+
 ## v0.3 golfer-experience upgrades
 
 Built from a review of public golfer reviews of the four City courses (checked 2026-12-13). Full evidence table and open questions: `docs/GOLFER-EXPERIENCE-v0.3.md`.
@@ -52,7 +63,7 @@ Built from a review of public golfer reviews of the four City courses (checked 2
 
 - `Packages/SpokaneGolfCore`: Foundation-only Swift package (course allowlist, rounds, Nassau and Skins engines, leaderboard, Duo layout rules, session store). Builds and tests on Linux and macOS: `cd Packages/SpokaneGolfCore && swift test`.
 - `App/Spokane19thHoleCaddie`: SwiftUI iPhone / iPhone Duo app (Yardage Book look). Needs Xcode 27.1; see `docs/MAC-BUILD.md`.
-- `App/Spokane19thHoleCaddieTests`: app-level XCTest for the session model.
+- `App/Spokane19thHoleCaddieTests`: app-level XCTest for the session model, the sync client/coordinator and the Shared screen's model.
 - `project.yml`: XcodeGen spec (`xcodegen generate`; the `.xcodeproj` is not committed).
 - `server/`: the shared API (see above). `db/`: forward-only migrations; `scripts/verify-migrations.sh` applies them to a throwaway Postgres 17 and runs the RLS attack checks.
 - `scripts/guardrail-check.sh`: grep check for the hard guardrails in `TEAM.md`.

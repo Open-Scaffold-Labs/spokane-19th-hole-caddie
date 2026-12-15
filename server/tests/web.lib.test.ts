@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { normalizeOutingCode as serverNormalize } from "../src/outingCode.ts";
 import { SCORING_BASIS_LABEL as SERVER_LABEL, MAX_STAKE_CENTS as SERVER_MAX } from "../src/games.ts";
 import {
-  canEnterScore, centsToInput, createViewClock, gameStatusLine, gamesFormPlan, draftsFromGames, reconcileGameDrafts, reconcileRefusedSave, resolveGameConflicts, formatCents, formatToPar, gamesRequest, GAMES, joinLink, looksLikeEmail, MAX_STAKE_CENTS,
+  canEnterScore, centsToInput, createOutingRequestGuard, createViewClock, gameStatusLine, gamesFormPlan, draftsFromGames, reconcileGameDrafts, reconcileRefusedSave, resolveGameConflicts, formatCents, formatToPar, gamesRequest, GAMES, joinLink, looksLikeEmail, MAX_STAKE_CENTS,
   nameMap, normalizeOutingCode, parseDollarsToCents, routeFromPath, SCORING_BASIS_LABEL, scoreGrid, spacedCode, transferSentences,
 } from "../../web/lib.js";
 
@@ -112,9 +112,10 @@ describe("web/lib.js outing helpers", () => {
     assert.deepEqual(drafts.skins, { enabled: true, stake: "5.50", skinsCarryover: false, nassauAutoPress: false });
     assert.equal(drafts.wolf?.enabled, false);
     drafts.nassau = { enabled: true, stake: "$10", skinsCarryover: true, nassauAutoPress: true };
-    const r = gamesRequest(drafts);
+    const r = gamesRequest(drafts, "v1");
     assert.ok(r.ok);
     if (r.ok) {
+      assert.equal(r.body.baseVersion, "v1");
       const games = r.body.games as Record<string, unknown>[];
       assert.equal(games.length, 6);
       assert.deepEqual(games[0], { gameKind: "nassau", stakeCents: 1000, enabled: true, nassauAutoPress: true });
@@ -126,7 +127,7 @@ describe("web/lib.js outing helpers", () => {
   it("names the game whose stake is not a valid amount", () => {
     const drafts = draftsFromGames([]);
     drafts.matchPlay = { enabled: true, stake: "1000.01", skinsCarryover: true, nassauAutoPress: false };
-    const r = gamesRequest(drafts);
+    const r = gamesRequest(drafts, "v1");
     assert.equal(r.ok, false);
     if (!r.ok) {
       assert.equal(r.kind, "matchPlay");
@@ -190,6 +191,34 @@ describe("web/lib.js view clock (polls never overwrite newer data)", () => {
   });
 });
 
+describe("web/lib.js outing request guard", () => {
+  it("accepts only the response for the outing that started the request", () => {
+    const guard = createOutingRequestGuard();
+    guard.open("AAAA23");
+    const a = guard.current("AAAA23");
+    assert.equal(guard.accepts(a, "AAAA23", "AAAA23"), true);
+    assert.equal(guard.accepts(a, "AAAA23", "BBBB34"), false, "never apply the wrong outing body");
+  });
+
+  it("opening another outing invalidates a delayed read or write from the first", () => {
+    const guard = createOutingRequestGuard();
+    guard.open("AAAA23");
+    const a = guard.current("AAAA23");
+    guard.open("BBBB34");
+    assert.equal(guard.isCurrent(a, "BBBB34"), false);
+    assert.equal(guard.accepts(a, "BBBB34", "AAAA23"), false);
+    assert.equal(guard.accepts(guard.current("BBBB34"), "BBBB34", "BBBB34"), true);
+  });
+
+  it("going home or signing out invalidates a request still on the wire", () => {
+    const guard = createOutingRequestGuard();
+    guard.open("AAAA23");
+    const a = guard.current("AAAA23");
+    guard.invalidate();
+    assert.equal(guard.isCurrent(a, "AAAA23"), false);
+  });
+});
+
 describe("web/lib.js games form plan", () => {
   it("redraws when the form is clean", () => assert.deepEqual(gamesFormPlan({ final: false, dirty: false, focused: false }), { action: "redraw" }));
   it("keeps edits while the outing is open and the golfer is typing", () => {
@@ -199,6 +228,10 @@ describe("web/lib.js games form plan", () => {
   it("always locks on a finished outing, and flags discarded edits", () => {
     assert.equal(gamesFormPlan({ final: true, dirty: false, focused: true }).action, "redraw");
     assert.equal(gamesFormPlan({ final: true, dirty: true, focused: true }).action, "discard-edits");
+  });
+  it("locks the form when the first score has locked the games", () => {
+    assert.equal(gamesFormPlan({ final: false, locked: true, dirty: false, focused: true }).action, "redraw");
+    assert.equal(gamesFormPlan({ final: false, locked: true, dirty: true, focused: false }).action, "discard-edits");
   });
   it("status line shows the server status, or a hint before the game exists", () => {
     assert.deepEqual(gameStatusLine(undefined, false), { className: "quiet small", text: "Off" });
@@ -252,7 +285,7 @@ describe("web/lib.js someone else changed the stakes", () => {
     assert.equal(mine.drafts.skins!.stake, "7");
     assert.equal(reconcileGameDrafts(mine.base, mine.drafts, server).conflicts.length, 0);
     // The request after "mine" still carries integer cents.
-    const req = gamesRequest(mine.drafts);
+    const req = gamesRequest(mine.drafts, "v1");
     assert.ok(req.ok && req.body.games.some((g: any) => g.gameKind === "skins" && g.stakeCents === 700));
   });
 });
@@ -261,13 +294,13 @@ describe("web/lib.js a save refused because the games changed in between (T5)", 
   const game = (kind: string, stakeCents: number) => ({ gameKind: kind, stakeCents, enabled: true, skinsCarryover: true, nassauAutoPress: false });
   const seen = [game("skins", 500), game("nassau", 1000)];
 
-  it("the save request carries the version the draft is based on, and omits it when there is none", () => {
+  it("the save request always carries the version the draft is based on, and is not built without one", () => {
     const withVersion = gamesRequest(draftsFromGames(seen), "abc123");
     assert.ok(withVersion.ok && withVersion.body.baseVersion === "abc123");
     const without = gamesRequest(draftsFromGames(seen));
-    assert.ok(without.ok && !("baseVersion" in without.body));
+    assert.equal(without.ok, false);
     const empty = gamesRequest(draftsFromGames(seen), "");
-    assert.ok(empty.ok && !("baseVersion" in empty.body));
+    assert.equal(empty.ok, false);
   });
 
   it("a refusal carrying a stake both sides changed raises the same choice a poll would, and holds the old version back", () => {

@@ -32,4 +32,11 @@ struct SpokaneAPIConfiguration: Equatable, Sendable {
     func url(for path: String) -> URL? {
         URL(string: baseURL.absoluteString + path)
     }
+
+    /// The link friends open to join an outing: the server address, /join/, and the code. The web page served
+    /// there reads the code from the address and walks them in, so the same link works on any phone, app or no app.
+    /// (The Android app builds the identical link.)
+    func joinLink(forCode code: String) -> URL? {
+        url(for: "/join/\(code)")
+    }
 }

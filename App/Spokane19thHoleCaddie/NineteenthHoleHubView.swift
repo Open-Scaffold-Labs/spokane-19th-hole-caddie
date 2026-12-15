@@ -2,20 +2,26 @@ import SpokaneGolfCore
 import SwiftUI
 
 enum NineteenthMode: Hashable {
-    case myRound, sample
+    case myRound, shared, sample
 }
 
-/// The 19th Hole tab: the golfer's own games and tab for the live round, plus the fictional sample rounds from v1.
+/// The 19th Hole tab: the golfer's own games and tab for the live round, the shared outing with friends (in builds
+/// that talk to a server), plus the fictional sample rounds from v1.
 struct NineteenthHoleHubView: View {
     @Environment(AppSessionModel.self) private var model
     @Environment(GolferSession.self) private var session
+    @Environment(SharedOutingModel.self) private var shared
 
     var body: some View {
         @Bindable var session = session
+        // The Shared tab only exists when this build can reach a server; the shipped local app never shows it.
+        let tabs: [(NineteenthMode, String)] = shared.isAvailable
+            ? [(.myRound, "My round"), (.shared, "Shared"), (.sample, "Sample rounds")]
+            : [(.myRound, "My round"), (.sample, "Sample rounds")]
         VStack(spacing: 0) {
             UnderlineTabs(
                 label: "19th Hole view",
-                options: [(NineteenthMode.myRound, "My round"), (NineteenthMode.sample, "Sample rounds")],
+                options: tabs,
                 selection: $session.nineteenthMode
             )
             .padding(.horizontal, 16)
@@ -23,6 +29,12 @@ struct NineteenthHoleHubView: View {
             switch session.nineteenthMode {
             case .myRound:
                 MyRoundGamesView()
+            case .shared:
+                if shared.isAvailable {
+                    SharedOutingView()
+                } else {
+                    MyRoundGamesView()
+                }
             case .sample:
                 VStack(alignment: .leading, spacing: 4) {
                     SpokaneCoursePicker()
@@ -45,6 +57,11 @@ struct MyRoundGamesView: View {
     @Environment(GolferSession.self) private var session
     @State private var newPlayerName = ""
     @State private var outingEntry = ""
+    @State private var playerPendingRemovalID: String?
+    @State private var playerPendingRemovalName = ""
+    @State private var scorePendingClearID: String?
+    @State private var scorePendingClearName = ""
+    @State private var scorePendingClearHole: Int?
 
     var body: some View {
         ScrollView {
@@ -91,7 +108,8 @@ struct MyRoundGamesView: View {
                     Spacer(minLength: 0)
                     if player.id != LiveRound.golferID {
                         IconButton(systemName: "xmark", label: "Remove \(player.name)", identifier: "nineteenth.removePlayer.\(player.id)") {
-                            session.mutateRound { $0.removePlayer(id: player.id) }
+                            playerPendingRemovalID = player.id
+                            playerPendingRemovalName = player.name
                         }
                     } else {
                         Text("You")
@@ -99,6 +117,35 @@ struct MyRoundGamesView: View {
                             .foregroundStyle(YardageBook.quietInk)
                     }
                 }
+            }
+            if let id = playerPendingRemovalID {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Remove \(playerPendingRemovalName)?")
+                        .font(YardageBook.text(.subheadline, weight: .semibold))
+                        .foregroundStyle(YardageBook.ink)
+                    Text("Their scores and any Wolf picks with them are removed, and the tab is recalculated.")
+                        .font(YardageBook.caption)
+                        .foregroundStyle(YardageBook.quietInk)
+                    HStack(spacing: 8) {
+                        Button("Remove player") {
+                            session.mutateRound { $0.removePlayer(id: id) }
+                            playerPendingRemovalID = nil
+                            playerPendingRemovalName = ""
+                        }
+                        .buttonStyle(.yardage(.destructive))
+                        .accessibilityIdentifier("nineteenth.confirmRemovePlayer")
+                        Button("Keep player") {
+                            playerPendingRemovalID = nil
+                            playerPendingRemovalName = ""
+                        }
+                        .buttonStyle(.yardage(.secondary))
+                        .accessibilityIdentifier("nineteenth.keepPlayer")
+                    }
+                }
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) { Rectangle().fill(YardageBook.now).frame(width: 3) }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("nineteenth.removePlayerConfirmation")
             }
             if round.canAddPlayer {
                 HStack(spacing: 8) {
@@ -165,7 +212,45 @@ struct MyRoundGamesView: View {
                     IconButton(systemName: "plus", label: "More strokes for \(player.name)", enabled: (strokes ?? 0) < ScoreRules.strokeRange.upperBound, identifier: "nineteenth.score.\(player.id).more") {
                         session.adjustScore(player: player.id, hole: hole, delta: 1)
                     }
+                    if player.id != LiveRound.golferID {
+                        IconButton(systemName: "xmark", label: "Clear \(player.name)'s score", enabled: strokes != nil, identifier: "nineteenth.score.\(player.id).clear") {
+                            scorePendingClearID = player.id
+                            scorePendingClearName = player.name
+                            scorePendingClearHole = hole
+                        }
+                    }
                 }
+            }
+            if let id = scorePendingClearID, let pendingHole = scorePendingClearHole {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Clear \(scorePendingClearName)'s hole \(pendingHole) score?")
+                        .font(YardageBook.text(.subheadline, weight: .semibold))
+                        .foregroundStyle(YardageBook.ink)
+                    Text("The hole goes back to no score and the games recalculate.")
+                        .font(YardageBook.caption)
+                        .foregroundStyle(YardageBook.quietInk)
+                    HStack(spacing: 8) {
+                        Button("Clear score") {
+                            session.clearScore(player: id, hole: pendingHole)
+                            scorePendingClearID = nil
+                            scorePendingClearName = ""
+                            scorePendingClearHole = nil
+                        }
+                        .buttonStyle(.yardage(.destructive))
+                        .accessibilityIdentifier("nineteenth.confirmClearScore")
+                        Button("Keep score") {
+                            scorePendingClearID = nil
+                            scorePendingClearName = ""
+                            scorePendingClearHole = nil
+                        }
+                        .buttonStyle(.yardage(.secondary))
+                        .accessibilityIdentifier("nineteenth.keepScore")
+                    }
+                }
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) { Rectangle().fill(YardageBook.now).frame(width: 3) }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("nineteenth.clearScoreConfirmation")
             }
             Text("Your score here and your voice scores share one history, so Undo works on both.")
                 .font(YardageBook.caption)

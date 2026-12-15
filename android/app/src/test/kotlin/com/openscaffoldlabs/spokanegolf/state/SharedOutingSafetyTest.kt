@@ -1,6 +1,12 @@
 package com.openscaffoldlabs.spokanegolf.state
 
+import com.openscaffoldlabs.spokanegolf.core.GameConfig
+import com.openscaffoldlabs.spokanegolf.core.GameKind
+import com.openscaffoldlabs.spokanegolf.core.api.ApiJson
+import com.openscaffoldlabs.spokanegolf.core.api.Envelope
+import com.openscaffoldlabs.spokanegolf.core.api.OutingView
 import com.openscaffoldlabs.spokanegolf.core.api.StoredSession
+import kotlinx.serialization.encodeToString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -18,6 +24,19 @@ class SharedOutingSafetyTest {
 
     /** The fixture outing, but with the signed-in golfer standing in for its first player (so they have holes 1 to 3 on the server). */
     private val outingWithMyScores = Fixtures.read("outing-view.json").replace("11111111-1111-4111-8111-111111111111", me)
+
+    /** The fixture outing as my own, before any score: I am the creator and the games are not locked yet. */
+    private val outingMineUnlocked = transform(outingWithMyScores) {
+        it.copy(outing = it.outing.copy(gamesLocked = false, gamesLockedAt = null), scores = emptyList())
+    }
+
+    private companion object {
+        /** Rewrites a fixture envelope through the wire models, so a test can show the server answering with a changed view. */
+        fun transform(outingJson: String, change: (OutingView) -> OutingView): String {
+            val parsed = ApiJson.json.decodeFromString(Envelope.serializer(OutingView.serializer()), outingJson)
+            return ApiJson.json.encodeToString(Envelope.serializer(OutingView.serializer()), parsed.copy(data = change(parsed.data)))
+        }
+    }
 
     private fun server(outing: String = Fixtures.read("outing-view.json")) = FakeServer { r ->
         when {
@@ -125,19 +144,65 @@ class SharedOutingSafetyTest {
         assertTrue(scorePuts(h).isEmpty()) // the cleared score is never sent later
     }
 
-    @Test fun s2_aScoreTheGroupAlreadyHasCannotBeClearedAndSaysWhy() {
+    @Test fun s2_aScoreTheGroupHasIsClearedOnTheServerAndTheCardFollows() {
         val (h, c) = joined(server(outingWithMyScores))
         assertTrue(c.state.value.sharedScoreSent(1))
+        c.setOwnScore(1, 4) // the card carries the same score
+        h.server.requests.clear()
+        // The server answers the clear with a view that no longer counts the score (a tombstone, not a delete).
+        val reachable = h.server.route
+        h.server.route = { r ->
+            if (r.method == "DELETE" && r.url.endsWith("/scores")) {
+                200 to transform(outingWithMyScores) { v -> v.copy(scores = v.scores.filterNot { it.golferId == me && it.hole == 1 }) }
+            } else {
+                reachable(r)
+            }
+        }
+        c.clearSharedScore(1)
+        val delete = h.server.requests.single { it.method == "DELETE" }
+        assertEquals("http://api.test/api/v1/outings/K7M2PQ/scores", delete.url)
+        assertEquals("""{"hole":1}""", delete.body!!.toString(Charsets.UTF_8))
+        assertNull(c.state.value.round.scores[1]) // the card cleared only after the server confirmed
+        assertFalse(c.state.value.sharedScoreSent(1))
+        assertEquals(AppController.SHARED_SCORE_CLEARED_MESSAGE, c.state.value.notice)
+        // And the hole can simply be played again: the re-entered score restores it on the server.
+        c.setOwnScore(1, 5)
+        c.flushPending()
+        assertEquals("""{"hole":1,"strokes":5}""", scorePuts(h).last().body!!.toString(Charsets.UTF_8))
+    }
+
+    @Test fun s2_aClearTheServerCannotConfirmKeepsTheCardAndSaysWhy() {
+        val (h, c) = joined(server(outingWithMyScores))
         c.setOwnScore(1, 4)
         c.flushPending()
-        c.setOwnScore(1, null)
-        assertEquals(4, c.state.value.round.scores[1]) // card and server stay consistent
-        assertEquals(AppController.SHARED_SCORE_STAYS_MESSAGE, c.state.value.notice)
-        assertTrue(AppController.SHARED_SCORE_STAYS_MESSAGE.contains("cannot be removed"))
-        // A hole the server does not have yet can still be cleared.
+        h.server.route = { null } // offline: nothing can be confirmed
+        c.clearSharedScore(1)
+        assertEquals(4, c.state.value.round.scores[1])
+        assertTrue(c.state.value.sharedScoreSent(1))
+        assertTrue(c.state.value.notice.orEmpty().contains("No connection"))
+    }
+
+    @Test fun s2_aClearOfAHoleTheServerDoesNotHaveNeverTouchesTheNetwork() {
+        val (h, c) = joined(server(outingWithMyScores))
+        h.server.requests.clear()
+        c.clearSharedScore(9)
+        assertTrue(h.server.requests.isEmpty())
+        // Locally, a hole the group does not have still clears the usual way.
         c.setOwnScore(9, 5)
         c.setOwnScore(9, null)
         assertNull(c.state.value.round.scores[9])
+    }
+
+    @Test fun s2_aProgrammaticClearOfASharedScorePointsAtTheConfirmedClear() {
+        val (h, c) = joined(server(outingWithMyScores))
+        c.setOwnScore(1, 4)
+        c.flushPending()
+        h.server.requests.clear()
+        val result = c.changeOwnScore(1, null)
+        assertFalse(result.applied)
+        assertEquals(4, c.state.value.round.scores[1]) // card and server stay consistent
+        assertEquals(AppController.SHARED_SCORE_CLEAR_MESSAGE, c.state.value.notice)
+        assertTrue(h.server.requests.none { it.method == "DELETE" })
     }
 
     @Test fun s2_4_aClearDuringAnInFlightSendIsRefusedSoCardAndServerAgree() {
@@ -274,5 +339,39 @@ class SharedOutingSafetyTest {
         assertEquals(4, c.state.value.round.scores[8])
         assertEquals(AppController.SHARED_SCORE_STAYS_MESSAGE, c.state.value.notice)
         assertEquals(1, c.state.value.pendingScores) // still queued; the next send settles it
+    }
+
+    // ---- Games terms: the creator sets them, they lock at the first score ---------------------------------------------
+
+    @Test fun games_theCreatorEditsUntilTheFirstScoreAndTheSaveCarriesTheBaseVersion() {
+        val (h, c) = joined(server(outingMineUnlocked))
+        assertNull(c.state.value.sharedGamesEditBlock)
+        h.server.requests.clear()
+        c.saveSharedGames(listOf(GameConfig(GameKind.SKINS, 100)))
+        val put = h.server.requests.single { it.url.endsWith("/games") }
+        assertEquals("PUT", put.method)
+        assertTrue(put.body!!.toString(Charsets.UTF_8).contains(""""baseVersion":"dadf4a38798cf0d03932f127c080014a""""))
+    }
+
+    @Test fun games_aPlayerWhoIsNotTheCreatorIsRefusedBeforeTheNetwork() {
+        val (h, c) = joined() // the fixture outing was started by Ana; the signed-in golfer is not her
+        assertEquals(
+            "Only the person who started the outing can set its games. Everyone sees the same terms.",
+            c.state.value.sharedGamesEditBlock,
+        )
+        h.server.requests.clear()
+        c.saveSharedGames(listOf(GameConfig(GameKind.SKINS, 100)))
+        assertTrue(h.server.requests.none { it.url.endsWith("/games") })
+    }
+
+    @Test fun games_theFirstScoreLocksThemForTheCreatorToo() {
+        val (h, c) = joined(server(outingWithMyScores)) // my outing, but the fixture already has scores
+        assertEquals(
+            "The games locked when the first score was posted. Everyone is playing the terms shown here.",
+            c.state.value.sharedGamesEditBlock,
+        )
+        h.server.requests.clear()
+        c.saveSharedGames(listOf(GameConfig(GameKind.SKINS, 100)))
+        assertTrue(h.server.requests.none { it.url.endsWith("/games") })
     }
 }

@@ -186,13 +186,16 @@ export function draftsFromGames(games) {
 /**
  * The PUT /games body from the form, or a plain message for the first stake that is not a valid amount.
  * A blank stake is $0.
- * When [baseVersion] (the view's gamesVersion the draft is based on) is given it is sent along, so the server can refuse the
- * save if someone else changed the games since.
+ * [baseVersion] (the view's gamesVersion the draft is based on) is required and always sent, so the server can refuse the
+ * save if someone else changed the games since. Without one the request is not built (the server would answer 400).
  * @param {Record<string, GameDraft>} drafts
  * @param {string} [baseVersion]
- * @returns {{ ok: true, body: { games: object[], baseVersion?: string } } | { ok: false, message: string, kind: string }}
+ * @returns {{ ok: true, body: { games: object[], baseVersion: string } } | { ok: false, message: string, kind: string }}
  */
 export function gamesRequest(drafts, baseVersion) {
+  if (typeof baseVersion !== "string" || baseVersion === "") {
+    return { ok: false, message: "These games need a refresh before they can be saved. Reload the outing and try again.", kind: "version" };
+  }
   const games = [];
   for (const g of GAMES) {
     const d = drafts[g.kind];
@@ -210,7 +213,7 @@ export function gamesRequest(drafts, baseVersion) {
     if (g.kind === "nassau") entry.nassauAutoPress = d.nassauAutoPress;
     games.push(entry);
   }
-  return { ok: true, body: typeof baseVersion === "string" && baseVersion !== "" ? { games, baseVersion } : { games } };
+  return { ok: true, body: { games, baseVersion } };
 }
 
 // ---- someone else changed the stakes -------------------------------------------------------------------------------
@@ -336,14 +339,49 @@ export function createViewClock() {
 }
 
 /**
+ * Binds an asynchronous outing request to the outing that was open when it started. Opening another outing, going home,
+ * or signing out invalidates every older request, so a delayed answer cannot redraw one outing while later edits target
+ * another. The response's own code must agree too: the ticket alone cannot catch a wrong response body.
+ * @returns {{
+ *   open: (code: string) => { code: string, generation: number },
+ *   current: (code: string) => { code: string, generation: number },
+ *   invalidate: () => void,
+ *   isCurrent: (ticket: { code: string, generation: number } | null, activeCode: string | null) => boolean,
+ *   accepts: (ticket: { code: string, generation: number } | null, activeCode: string | null, responseCode: string | undefined) => boolean
+ * }}
+ */
+export function createOutingRequestGuard() {
+  let generation = 0;
+  return {
+    open(code) {
+      generation += 1;
+      return { code, generation };
+    },
+    current(code) {
+      return { code, generation };
+    },
+    invalidate() {
+      generation += 1;
+    },
+    isCurrent(ticket, activeCode) {
+      return ticket !== null && ticket.generation === generation && activeCode === ticket.code;
+    },
+    accepts(ticket, activeCode, responseCode) {
+      return ticket !== null && ticket.generation === generation && activeCode === ticket.code && responseCode === ticket.code;
+    },
+  };
+}
+
+/**
  * What the games form does when a fresh view arrives.
- * "redraw": nothing to protect. "keep-edits": open outing, golfer is mid-edit, so leave the inputs and refresh only the
- * status lines. "discard-edits": the outing was finished, so the form locks and unsaved edits are dropped (and said so).
- * @param {{ final: boolean, dirty: boolean, focused: boolean }} s
+ * "redraw": nothing to protect. "keep-edits": open, unlocked outing and the golfer is mid-edit, so leave the inputs and
+ * refresh only the status lines. "discard-edits": the outing finished or the first score locked the games, so the form
+ * locks and unsaved edits are dropped (and said so).
+ * @param {{ final: boolean, locked?: boolean, dirty: boolean, focused: boolean }} s
  * @returns {{ action: "redraw" | "keep-edits" | "discard-edits" }}
  */
-export function gamesFormPlan({ final, dirty, focused }) {
-  if (final) return { action: dirty ? "discard-edits" : "redraw" };
+export function gamesFormPlan({ final, locked = false, dirty, focused }) {
+  if (final || locked) return { action: dirty ? "discard-edits" : "redraw" };
   return { action: dirty || focused ? "keep-edits" : "redraw" };
 }
 

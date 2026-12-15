@@ -57,6 +57,15 @@ final class LiveRoundTests: XCTestCase {
         XCTAssertEqual(r.golferHolesPlayed, 2)
     }
 
+    func testHasAnyScoresIncludesOtherPlayers() throws {
+        var r = round()
+        XCTAssertFalse(r.hasAnyScores)
+        try r.setScore(player: r.players[1].id, hole: 1, strokes: 5)
+        XCTAssertTrue(r.hasAnyScores, "a group-only score still counts as round data")
+        r.clearScore(player: r.players[1].id, hole: 1)
+        XCTAssertFalse(r.hasAnyScores)
+    }
+
     func testRequirementMessages() {
         XCTAssertNil(round().requirementMessage(for: .nassau))
         XCTAssertEqual(round(players: ["A", "B"]).requirementMessage(for: .nassau), "Nassau needs 2 players, or 4 as two teams. You have 3.")

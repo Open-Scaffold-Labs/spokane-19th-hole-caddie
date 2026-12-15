@@ -103,6 +103,7 @@ export function createApp(config: Config, pool: Pool): Server {
     { method: "GET", pattern: /^\/api\/v1\/outings\/(?<code>[^/]+)$/, auth: true, hasBody: false, run: (c) => getOuting(authed(c), c.ip, c.params.code!) },
     { method: "POST", pattern: /^\/api\/v1\/outings\/(?<code>[^/]+)\/join$/, auth: true, hasBody: false, run: (c) => join(authed(c), c.ip, c.params.code!) },
     { method: "PUT", pattern: /^\/api\/v1\/outings\/(?<code>[^/]+)\/scores$/, auth: true, hasBody: true, run: (c) => putScore(authed(c), c.ip, c.params.code!, c.body) },
+    { method: "DELETE", pattern: /^\/api\/v1\/outings\/(?<code>[^/]+)\/scores$/, auth: true, hasBody: true, run: (c) => clearScore(authed(c), c.ip, c.params.code!, c.body) },
     { method: "PUT", pattern: /^\/api\/v1\/outings\/(?<code>[^/]+)\/games$/, auth: true, hasBody: true, run: (c) => putGames(authed(c), c.ip, c.params.code!, c.body) },
     { method: "POST", pattern: /^\/api\/v1\/outings\/(?<code>[^/]+)\/finalize$/, auth: true, hasBody: true, bodyOptional: true, run: (c) => finalize(authed(c), c.ip, c.params.code!, c.body) },
   ];
@@ -368,16 +369,21 @@ export function createApp(config: Config, pool: Pool): Server {
     });
   }
 
-  async function putScore(s: Session, ip: string, rawCode: string, raw: unknown) {
-    const body = expectObject(raw);
-    strictKeys(body, ["hole", "strokes", "golferId"]);
+  function scoreTarget(body: Body, s: Session): { hole: number; golferId: string } {
     const hole = requireInt(body, "hole", "The hole", 1, 18, "Pick a hole from 1 to 18.");
-    const strokes = requireInt(body, "strokes", "The strokes", 1, 20, "Enter strokes from 1 to 20.");
     let golferId = s.golferId;
     if (body.golferId !== undefined) {
       if (!isUuid(body.golferId)) throw badRequest("That golfer is not valid.");
       golferId = body.golferId;
     }
+    return { hole, golferId };
+  }
+
+  async function putScore(s: Session, ip: string, rawCode: string, raw: unknown) {
+    const body = expectObject(raw);
+    strictKeys(body, ["hole", "strokes", "golferId"]);
+    const { hole, golferId } = scoreTarget(body, s);
+    const strokes = requireInt(body, "strokes", "The strokes", 1, 20, "Enter strokes from 1 to 20.");
     return withTx(pool, T, s.golferId, async (c) => {
       const found = await findMemberOuting(c, s, ip, rawCode);
       await requireOpenOuting(c, found);
@@ -390,10 +396,38 @@ export function createApp(config: Config, pool: Pool): Server {
     });
   }
 
-  function parseGames(raw: unknown): { games: repo.GameInput[]; baseVersion: string | undefined } {
+  async function clearScore(s: Session, ip: string, rawCode: string, raw: unknown) {
+    const body = expectObject(raw);
+    strictKeys(body, ["hole", "golferId"]);
+    const { hole, golferId } = scoreTarget(body, s);
+    return withTx(pool, T, s.golferId, async (c) => {
+      const found = await findMemberOuting(c, s, ip, rawCode);
+      await requireOpenOuting(c, found);
+      let cleared = false;
+      try {
+        cleared = await repo.clearScore(c, T, found.id, golferId, hole, s.golferId);
+      } catch (err) {
+        mapOutingWriteError(err);
+      }
+      // RLS hid the row or there was nothing to clear; the caller can see which it was.
+      if (!cleared) {
+        if (await repo.activeScoreExists(c, T, found.id, golferId, hole)) {
+          throw forbidden("Only the golfer or the person who started the outing can clear a score.", "cannot_clear_score");
+        }
+        throw notFound("There is no score on that hole to clear.");
+      }
+      return viewOf(c, found);
+    });
+  }
+
+  function parseGames(raw: unknown): { games: repo.GameInput[]; baseVersion: string } {
     const body = expectObject(raw);
     strictKeys(body, ["games", "baseVersion"]);
+    // Required: a save must name the games version it was based on, so a stale save can never overwrite newer terms.
     const baseVersion = optionalString(body, "baseVersion", "The version", 64);
+    if (baseVersion === undefined) {
+      throw badRequest("Send baseVersion, the games version this save was based on, so a stale save cannot overwrite newer terms.");
+    }
     if (!Array.isArray(body.games) || body.games.length === 0 || body.games.length > GAME_KINDS.length) {
       throw badRequest("Send a list of games, each kind at most once.");
     }
@@ -419,22 +453,46 @@ export function createApp(config: Config, pool: Pool): Server {
     return withTx(pool, T, s.golferId, async (c) => {
       const found = await findMemberOuting(c, s, ip, rawCode);
       await requireOpenOuting(c, found);
-      // Writers of one outing's games take turns, so the version check and the write below cannot interleave with
-      // another save. A client that says which settings it based its edit on is refused if they have changed since.
-      await repo.lockOutingGames(c, found.id);
-      if (baseVersion !== undefined) {
-        const current = await repo.loadGames(c, found.id);
-        const currentVersion = gamesVersion(current);
-        if (currentVersion !== baseVersion) {
-          const err = conflict("Someone changed the stakes while you were editing. Nothing was saved. Choose which values to keep, then save again.", "games_changed");
-          (err as ApiError & { games?: unknown; gamesVersion?: string }).games = current;
-          (err as ApiError & { games?: unknown; gamesVersion?: string }).gamesVersion = currentVersion;
-          throw err;
-        }
+      const before = await repo.loadOutingData(c, found.id);
+      if (!before) throw notFound(NO_OUTING);
+      if (before.outing.createdByGolferId !== s.golferId) {
+        throw forbidden("Only the person who started the outing can change its games.", "not_game_creator");
       }
+      if (before.outing.gamesLockedAt) {
+        const err = conflict("Games locked when the first score was posted. Nothing was saved.", "games_locked");
+        (err as ApiError & { games?: unknown; gamesVersion?: string }).games = before.games;
+        (err as ApiError & { games?: unknown; gamesVersion?: string }).gamesVersion = gamesVersion(before.games);
+        throw err;
+      }
+      // The creator can hold more than one session, and the database lock is the final guard. Writers of one outing's
+      // games take turns, so the version check and the write below cannot interleave with another save.
+      await repo.lockOutingGames(c, found.id);
+      const current = await repo.loadGames(c, found.id);
+      const currentVersion = gamesVersion(current);
+      if (currentVersion !== baseVersion) {
+        const err = conflict("Someone changed the stakes while you were editing. Nothing was saved. Choose which values to keep, then save again.", "games_changed");
+        (err as ApiError & { games?: unknown; gamesVersion?: string }).games = current;
+        (err as ApiError & { games?: unknown; gamesVersion?: string }).gamesVersion = currentVersion;
+        throw err;
+      }
+      // A first score can lock the games between the check above and the write below; the database trigger then raises
+      // 55000 and aborts the transaction. The savepoint lets this request roll back just the failed write and still read
+      // the games to answer with a 409 games_locked, instead of a 500 from a query inside an aborted transaction.
+      await c.query("SAVEPOINT save_games");
       try {
         for (const g of games) await repo.upsertGame(c, T, found.id, g, s.golferId);
       } catch (err) {
+        const code = pgCode(err);
+        const message = err instanceof Error ? err.message : "";
+        if (code === "55000" && /games are locked/.test(message)) {
+          await c.query("ROLLBACK TO SAVEPOINT save_games");
+          const current = await repo.loadGames(c, found.id);
+          const locked = conflict("Games locked when the first score was posted. Nothing was saved.", "games_locked");
+          (locked as ApiError & { games?: unknown; gamesVersion?: string }).games = current;
+          (locked as ApiError & { games?: unknown; gamesVersion?: string }).gamesVersion = gamesVersion(current);
+          throw locked;
+        }
+        if (code === "42501") throw forbidden("Only the person who started the outing can change its games.", "not_game_creator");
         mapOutingWriteError(err);
       }
       return viewOf(c, found);

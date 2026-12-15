@@ -138,7 +138,7 @@ struct ProfileView: View {
     private var voiceCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             CardTitle(text: "Voice Caddie")
-            Text("Speech is turned into text on your iPhone. Nothing you say is recorded or sent anywhere.")
+            Text("Speech is turned into text on your iPhone. Audio is not recorded or uploaded; recognized text is saved in the shot log on this phone.")
                 .font(YardageBook.caption)
                 .foregroundStyle(YardageBook.quietInk)
             SwitchRow(

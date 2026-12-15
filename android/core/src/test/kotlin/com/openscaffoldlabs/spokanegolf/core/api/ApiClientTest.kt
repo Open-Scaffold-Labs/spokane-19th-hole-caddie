@@ -137,6 +137,10 @@ class ApiClientTest {
         assertEquals(11, view.scores.size)
         assertEquals(GameKind.SKINS, view.games.first().gameKind)
         assertFalse(view.outing.isFinal)
+        assertTrue("the fixture outing has scores, so its games are locked", view.outing.gamesLocked)
+        assertEquals("2026-12-13T18:11:00Z", view.outing.gamesLockedAt)
+        assertEquals("dadf4a38798cf0d03932f127c080014a", view.gamesVersion)
+        assertTrue(view.scoreEvents.isEmpty())
     }
 
     @Test fun scoreAndGameBodiesMatchTheServerShape() {
@@ -145,19 +149,30 @@ class ApiClientTest {
         val code = OutingCode.parse("K7M2PQ")!!
         client().putScore(code, ScoreRequest(3, 5))
         client().putScore(code, ScoreRequest(4, 6, "22222222-2222-4222-8222-222222222222"))
-        client().putGames(code, listOf(GameConfig(GameKind.SKINS, 200), GameConfig(GameKind.NASSAU, 500, nassauAutoPress = true)))
+        client().putGames(code, listOf(GameConfig(GameKind.SKINS, 200), GameConfig(GameKind.NASSAU, 500, nassauAutoPress = true)), baseVersion = "v-first")
         client().createOuting("downriver")
         client().finalize(code, listOf(GameKind.WOLF))
+        client().clearScore(code, 3)
+        client().clearScore(code, 4, "22222222-2222-4222-8222-222222222222")
+        client().putGames(code, listOf(GameConfig(GameKind.SKINS, 250)), baseVersion = "v-prev")
         assertEquals("""{"hole":3,"strokes":5}""", seen[0].body)
         assertEquals("""{"hole":4,"strokes":6,"golferId":"22222222-2222-4222-8222-222222222222"}""", seen[1].body)
         assertEquals("PUT", seen[2].method)
         assertEquals(
             """{"games":[{"gameKind":"skins","stakeCents":200,"enabled":true,"skinsCarryover":true,"nassauAutoPress":false},""" +
-                """{"gameKind":"nassau","stakeCents":500,"enabled":true,"skinsCarryover":true,"nassauAutoPress":true}]}""",
+                """{"gameKind":"nassau","stakeCents":500,"enabled":true,"skinsCarryover":true,"nassauAutoPress":true}],"baseVersion":"v-first"}""",
             seen[2].body,
         )
         assertEquals("""{"courseSlug":"downriver"}""", seen[3].body)
         assertEquals("""{"voidGames":["wolf"]}""", seen[4].body)
+        assertEquals("DELETE", seen[5].method)
+        assertEquals("/api/v1/outings/K7M2PQ/scores", seen[5].path)
+        assertEquals("""{"hole":3}""", seen[5].body)
+        assertEquals("""{"hole":4,"golferId":"22222222-2222-4222-8222-222222222222"}""", seen[6].body)
+        assertEquals(
+            """{"games":[{"gameKind":"skins","stakeCents":250,"enabled":true,"skinsCarryover":true,"nassauAutoPress":false}],"baseVersion":"v-prev"}""",
+            seen[7].body,
+        )
     }
 
     @Test fun profileRoundTripKeepsTheBag() {

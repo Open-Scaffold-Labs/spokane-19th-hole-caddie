@@ -64,9 +64,31 @@ struct PlayView: View {
                             .foregroundStyle(YardageBook.quietInk)
                     }
                     Spacer(minLength: 0)
-                    Button("End round") { session.endRound() }
+                    Button("End round") { session.requestEndRound() }
                         .buttonStyle(.yardage(.secondary))
                         .accessibilityIdentifier("play.endRound")
+                }
+                if session.isConfirmingEndRound {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("End and lock this round?")
+                            .font(YardageBook.text(.subheadline, weight: .semibold))
+                            .foregroundStyle(YardageBook.ink)
+                        Text("Your full scorecard and games stay in round history. Scores cannot be changed after this.")
+                            .font(YardageBook.caption)
+                            .foregroundStyle(YardageBook.quietInk)
+                        HStack(spacing: 8) {
+                            Button("End round") { session.confirmEndRound() }
+                                .buttonStyle(.yardage(.destructive))
+                                .accessibilityIdentifier("play.confirmEndRound")
+                            Button("Keep playing") { session.cancelEndRound() }
+                                .buttonStyle(.yardage(.secondary))
+                                .accessibilityIdentifier("play.keepPlaying")
+                        }
+                    }
+                    .padding(.leading, 12)
+                    .overlay(alignment: .leading) { Rectangle().fill(YardageBook.now).frame(width: 3) }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("play.endRoundConfirmation")
                 }
             } else {
                 SpokaneCoursePicker()

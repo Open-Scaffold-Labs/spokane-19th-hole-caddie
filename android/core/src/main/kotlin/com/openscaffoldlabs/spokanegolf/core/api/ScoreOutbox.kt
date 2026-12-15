@@ -165,6 +165,16 @@ class ScoreOutbox(
     }
 
     /**
+     * Forgets the delivery record for one hole after the server itself was told to clear that score: the record's only
+     * job is to refuse a clear of a score the group already has, and the clear has now happened deliberately. Returns
+     * true when there was a record to forget.
+     */
+    fun forgetDelivered(outingCode: String, hole: Int, golferId: String?, authorGolferId: String, tenantId: String, serverUrl: String): Boolean {
+        val code = OutingCode.normalizeForServer(outingCode) ?: return false
+        return delivered.removeAll { it.matches(code, hole, golferId, authorGolferId, tenantId, serverUrl) }
+    }
+
+    /**
      * Forgets the delivery records that [view]'s scores prove (same outing, golfer, hole and strokes). Once a saved view
      * shows the score, the view itself keeps the card from clearing it. Returns how many were forgotten.
      */

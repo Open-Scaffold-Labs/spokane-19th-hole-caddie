@@ -3,7 +3,7 @@ import { after, before, describe, it } from "node:test";
 import pg from "pg";
 import { createPool, withTx } from "../src/db.ts";
 import { asApp, CITY_TENANT, INTEGRATION_SKIPPED, ownerQuery, OTHER_TENANT, startCluster, type TestCluster } from "./helpers/postgres.ts";
-import { call, registerGolfer, startApi, type Golfer, type RunningApi } from "./helpers/http.ts";
+import { call, putGames, registerGolfer, startApi, type Golfer, type RunningApi } from "./helpers/http.ts";
 
 // CTO STD-63 round 1 (migration 0004): the single locked finalize function, serialization under two connections,
 // authorization-first guards, and request context that does not leak across a reused pooled connection.
@@ -35,7 +35,7 @@ describe("finalize, guard order and request context against a live Postgres 17",
       await call(api, "POST", `/api/v1/outings/${code}/join`, { token: g.token });
       players.push(g);
     }
-    await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: host.token, body: { games: [{ gameKind: "nassau", stakeCents: 500 }, { gameKind: "skins", stakeCents: 200 }] } });
+    await putGames(api, code, host.token, [{ gameKind: "nassau", stakeCents: 500 }, { gameKind: "skins", stakeCents: 200 }]);
     const [row] = await ownerQuery<{ id: string }>(cluster, `SELECT id FROM ${S}.outings WHERE outing_code = $1 AND tenant_id = $2`, [code, CITY_TENANT]);
     return { host, players, code, id: row!.id };
   }
@@ -181,7 +181,7 @@ describe("finalize, guard order and request context against a live Postgres 17",
     it("direct SQL cannot make an outing final without a snapshot, and an outing with no enabled game finalizes with none of its lines", async () => {
       const o = await outing(0);
       await assert.rejects(ownerQuery(cluster, `UPDATE ${S}.outings SET status = 'final' WHERE id = $1`, [o.id]), (e: any) => e.code === "23514" && /needs its settlement snapshot/.test(e.message));
-      await call(api, "PUT", `/api/v1/outings/${o.code}/games`, { token: o.host.token, body: { games: [{ gameKind: "nassau", stakeCents: 500, enabled: false }, { gameKind: "skins", stakeCents: 200, enabled: false }] } });
+      await putGames(api, o.code, o.host.token, [{ gameKind: "nassau", stakeCents: 500, enabled: false }, { gameKind: "skins", stakeCents: 200, enabled: false }]);
       const done = await call(api, "POST", `/api/v1/outings/${o.code}/finalize`, { token: o.host.token });
       assert.equal(done.status, 200, done.raw);
       const [r] = await ownerQuery<{ status: string; snaps: string; lines: string }>(cluster, `SELECT status, (SELECT count(*) FROM ${S}.outing_settlement_snapshots WHERE outing_id = $1)::text AS snaps, (SELECT count(*) FROM ${S}.outing_settlement_lines WHERE outing_id = $1)::text AS lines FROM ${S}.outings WHERE id = $1`, [o.id]);

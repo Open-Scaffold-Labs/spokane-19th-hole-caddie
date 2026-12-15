@@ -35,9 +35,11 @@ import com.openscaffoldlabs.spokanegolf.core.Scoring
 import com.openscaffoldlabs.spokanegolf.core.SpokaneCourses
 import com.openscaffoldlabs.spokanegolf.core.StakeParse
 import com.openscaffoldlabs.spokanegolf.core.api.ApiBaseUrl
+import com.openscaffoldlabs.spokanegolf.core.api.sentence
 import com.openscaffoldlabs.spokanegolf.data.WolfPick
 import com.openscaffoldlabs.spokanegolf.state.AppState
 import com.openscaffoldlabs.spokanegolf.state.AppViewModel
+import com.openscaffoldlabs.spokanegolf.state.DisplayPlayer
 import com.openscaffoldlabs.spokanegolf.state.OutingDisplay
 import com.openscaffoldlabs.spokanegolf.ui.components.Body
 import com.openscaffoldlabs.spokanegolf.ui.components.ConfirmDialog
@@ -97,6 +99,7 @@ fun NineteenthHoleScreen(viewModel: AppViewModel, state: AppState) {
                 LeaderboardCard(display, state.signedIn || !display.isShared)
                 GamesCard(viewModel, state, display)
                 SettleCard(display)
+                if (display.isShared) HistoryCard(display)
             }
         },
     )
@@ -203,6 +206,7 @@ private fun ScoreEntryCard(viewModel: AppViewModel, state: AppState, d: OutingDi
     val hole = state.round.hole
     val par = SpokaneCourses.bySlug(d.courseSlug)?.hole(hole)?.par
     val me = state.account?.golferId
+    var clearTarget by remember { mutableStateOf<DisplayPlayer?>(null) }
     YbCard {
         Heading("Scores for hole $hole")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -214,7 +218,8 @@ private fun ScoreEntryCard(viewModel: AppViewModel, state: AppState, d: OutingDi
             Quiet("Scores are locked.")
             return@YbCard
         }
-        val editable = if (d.isShared) d.players.filter { it.id == me } else d.players
+        // Your own card, or anyone's when you started the outing — the same rule the web and the iPhone show.
+        val editable = if (d.isShared) d.players.filter { state.canEditSharedScore(it.id) } else d.players
         if (d.isShared && editable.isEmpty()) Quiet("Sign in to enter your own score.")
         for (p in editable) {
             Rule()
@@ -223,13 +228,33 @@ private fun ScoreEntryCard(viewModel: AppViewModel, state: AppState, d: OutingDi
             Stepper(
                 value = strokes, min = Scoring.STROKES.first, max = Scoring.STROKES.last, start = par ?: 4,
                 onChange = { s ->
-                    if (d.isShared) viewModel.localThenNet({ setOwnScore(hole, s) }, { flushPending() })
-                    else viewModel.local { setLocalScore(p.id, hole, s) }
+                    if (d.isShared) {
+                        if (p.id == me) viewModel.localThenNet({ setOwnScore(hole, s) }, { flushPending() })
+                        else viewModel.localThenNet({ setSharedScore(p.id, hole, s) }, { flushPending() })
+                    } else {
+                        viewModel.local { setLocalScore(p.id, hole, s) }
+                    }
                 },
             )
+            if (d.isShared && strokes != null) {
+                YbOutlineButton("Clear ${p.name}'s score", { clearTarget = p })
+            }
         }
         if (d.isShared && state.sharedCourseMismatch) Quiet("Your Play card is for a different course than this outing, so scores entered there are not sent to it.")
         if (d.isShared && state.pendingScores > 0) Quiet("${state.pendingScores} scores waiting to send. They go up when you are back online.")
+    }
+    clearTarget?.let { target ->
+        ConfirmDialog(
+            "Clear ${target.name}'s score for hole $hole?",
+            "It no longer counts, the clear is recorded in the outing's score history, and re-entering the hole brings the score back.",
+            "Clear score",
+            dismissText = "Keep it",
+            onConfirm = {
+                clearTarget = null
+                viewModel.net { clearSharedScore(hole, target.id.takeIf { it != me }) }
+            },
+            onDismiss = { clearTarget = null },
+        )
     }
 }
 
@@ -278,21 +303,24 @@ private fun GamesCard(viewModel: AppViewModel, state: AppState, d: OutingDisplay
         }
     }
     var error by remember(d.games) { mutableStateOf<String?>(null) }
-    val locked = d.isFinal || (d.isShared && !state.signedIn)
+    // Shared terms belong to the outing's creator and lock at the first score; until then everyone sees the same terms.
+    val editBlock = if (d.isShared) state.sharedGamesEditBlock else null
+    val locked = d.isFinal || editBlock != null
     YbCard {
         Heading("Games")
         Quiet("Stakes are in dollars, up to \$1,000.00 per game. ${Scoring.BASIS_LABEL}.")
+        editBlock?.let { Quiet(it) }
         for (draft in drafts) {
             Rule()
             ToggleRow(draft.kind.displayName, draft.enabled, { if (!locked) draft.enabled = it }, detail = draft.kind.blurb)
             if (draft.enabled) {
                 Field(
-                    draft.stake, { draft.stake = it.take(10) },
+                    draft.stake, { if (!locked) draft.stake = it.take(10) },
                     if (draft.kind == GameKind.WOLF) "Dollars per point" else "Dollars per bet",
                     keyboard = KeyboardType.Decimal,
                 )
-                if (draft.kind == GameKind.SKINS) ToggleRow("Carry ties to the next hole", draft.carry, { draft.carry = it })
-                if (draft.kind == GameKind.NASSAU) ToggleRow("Auto press when 2 down", draft.press, { draft.press = it })
+                if (draft.kind == GameKind.SKINS) ToggleRow("Carry ties to the next hole", draft.carry, { if (!locked) draft.carry = it })
+                if (draft.kind == GameKind.NASSAU) ToggleRow("Auto press when 2 down", draft.press, { if (!locked) draft.press = it })
                 if (draft.kind == GameKind.WOLF && d.isShared) Quiet("Wolf needs a partner pick on every hole, which a live outing does not keep yet. Use a scorecard on this phone to play Wolf.")
             }
         }
@@ -384,4 +412,24 @@ private fun statusText(s: GameStatus) = when (s) {
     GameStatus.IN_PROGRESS -> "in progress"
     GameStatus.NEEDS_SETUP -> "needs setup"
     GameStatus.VOIDED -> "voided"
+}
+
+// ---- Score history ---------------------------------------------------------------------------------------------------
+
+@Composable
+private fun HistoryCard(d: OutingDisplay) {
+    YbCard {
+        Heading("Score history")
+        if (d.scoreEvents.isEmpty()) {
+            Quiet("Every entry, correction, clear and restore lands here. Nobody can change or delete the record.")
+        } else {
+            for (e in d.scoreEvents.takeLast(10).reversed()) {
+                Rule()
+                Body(e.sentence { d.nameOf(it) })
+                // The record's own timestamp, kept in the server's UTC rather than guessed into local time.
+                Quiet(e.createdAt.take(16).replace('T', ' ') + " UTC")
+            }
+            Quiet("The newest ten. Nobody can change or delete the record.")
+        }
+    }
 }

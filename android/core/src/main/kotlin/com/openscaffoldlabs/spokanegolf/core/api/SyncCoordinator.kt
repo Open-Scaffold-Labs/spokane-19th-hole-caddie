@@ -135,9 +135,10 @@ class SyncCoordinator(
 
     /**
      * Drops the signed-in golfer's own waiting score for a hole so it is never sent. This cannot recall a score the
-     * server already has or is receiving right now; the API has no way to delete one, so that case is reported as
-     * [CancelResult.ALREADY_SENT] and nothing is changed. The check and the removal happen under one lock, and a send
-     * claims its score under the same lock, so a score is either cancelled before it leaves or refused, never both.
+     * server already has or is receiving right now (that needs an explicit server-side clear, which the UI offers
+     * separately), so that case is reported as [CancelResult.ALREADY_SENT] and nothing is changed. The check and the
+     * removal happen under one lock, and a send claims its score under the same lock, so a score is either cancelled
+     * before it leaves or refused, never both.
      */
     fun cancelQueued(outingCode: String, hole: Int, golferId: String? = null): CancelResult {
         val session = client?.currentSession() ?: return CancelResult.NOTHING_WAITING
@@ -304,6 +305,25 @@ class SyncCoordinator(
         synchronized(lock) {
             outbox.markDelivered(post)
             runCatching { store.save(outbox) }
+        }
+    }
+
+    /**
+     * Forgets the delivery record for one hole after the golfer deliberately cleared that score on the server, so a
+     * later waiting write for the same hole is a fresh score, not a "possibly already sent" one. Call it only after
+     * the clear's view is saved.
+     */
+    fun forgetDelivered(outingCode: String, hole: Int, golferId: String? = null) {
+        val session = client?.currentSession() ?: return
+        val server = serverUrl() ?: return
+        synchronized(lock) {
+            val before = outbox.snapshot()
+            if (!outbox.forgetDelivered(outingCode, hole, golferId, session.golferId, session.tenantId, server)) return
+            try {
+                store.save(outbox)
+            } catch (e: Exception) {
+                outbox = before // the record stays, which only keeps clears refused
+            }
         }
     }
 

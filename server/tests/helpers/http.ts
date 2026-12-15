@@ -46,6 +46,17 @@ export async function call(api: RunningApi, method: string, path: string, opts: 
   return { status: res.status, body, raw };
 }
 
+/**
+ * PUT /games the way a current client does: reads the outing's games version first and sends it as baseVersion (the server
+ * requires one). A caller who cannot read the outing (not a member, rate limited) sends a placeholder, so the answer
+ * under test is the one the server gives that caller.
+ */
+export async function putGames(api: RunningApi, code: string, token: string, games: unknown): Promise<Reply> {
+  const read = await call(api, "GET", `/api/v1/outings/${code}`, { token });
+  const baseVersion = typeof read.body?.data?.gamesVersion === "string" ? read.body.data.gamesVersion : "unknown";
+  return call(api, "PUT", `/api/v1/outings/${code}/games`, { token, body: { games, baseVersion } });
+}
+
 export interface Golfer {
   token: string;
   golferId: string;

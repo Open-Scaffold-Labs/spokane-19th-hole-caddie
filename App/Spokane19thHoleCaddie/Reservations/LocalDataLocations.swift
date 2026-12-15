@@ -10,4 +10,6 @@ enum LocalDataLocations {
 
     static var teeTimesURL: URL { folder.appendingPathComponent("tee-times.json") }
     static var feedbackURL: URL { folder.appendingPathComponent("feedback.json") }
+    /// Scores entered for a shared outing while offline, waiting to go up. Same folder as the rest of the local data.
+    static var scoreOutboxURL: URL { folder.appendingPathComponent("score-outbox.json") }
 }

@@ -76,8 +76,12 @@ data class CreateOutingRequest(val courseSlug: String)
 @Serializable
 data class ScoreRequest(val hole: Int, val strokes: Int, val golferId: String? = null)
 
+/** Clearing a score: the server keeps it as a tombstone on the outing's record and stops counting it. */
 @Serializable
-data class GamesRequest(val games: List<GameConfig>)
+data class ClearScoreRequest(val hole: Int, val golferId: String? = null)
+
+@Serializable
+data class GamesRequest(val games: List<GameConfig>, val baseVersion: String)
 
 @Serializable
 data class FinalizeRequest(val voidGames: List<GameKind>? = null)
@@ -93,6 +97,10 @@ data class OutingInfo(
     val createdByGolferId: String,
     val createdAt: String,
     val finalizedAt: String? = null,
+    /** True once the first score is posted: the games can no longer change. Absent (false) on older servers. */
+    val gamesLocked: Boolean = false,
+    /** When the games locked. Present only once they have. */
+    val gamesLockedAt: String? = null,
 ) {
     val isFinal: Boolean get() = status == "final"
 }
@@ -102,6 +110,22 @@ data class OutingPlayer(val golferId: String, val name: String, val joinedAt: St
 
 @Serializable
 data class OutingScore(val golferId: String, val hole: Int, val strokes: Int, val enteredByGolferId: String, val enteredAt: String)
+
+/**
+ * One entry in the outing's append-only score record: "entered", "corrected", "cleared" or "restored", oldest first.
+ * A clear carries no strokes. The server writes these; nobody can change or delete them.
+ */
+@Serializable
+data class ScoreEvent(
+    val golferId: String,
+    val hole: Int,
+    val kind: String,
+    val actorGolferId: String,
+    val createdAt: String,
+    val strokes: Int? = null,
+) {
+    val isClear: Boolean get() = kind == "cleared"
+}
 
 @Serializable
 data class LeaderboardEntry(
@@ -143,8 +167,13 @@ data class SettlementView(
 data class OutingView(
     val outing: OutingInfo,
     val players: List<OutingPlayer>,
+    /** Active scores only; a cleared score stays on the server's record but is not settled or ranked. */
     val scores: List<OutingScore>,
     val games: List<GameConfig>,
     val leaderboard: List<LeaderboardEntry>,
     val settlement: SettlementView,
+    /** The append-only score record, oldest first. Empty on older servers. */
+    val scoreEvents: List<ScoreEvent> = emptyList(),
+    /** Fingerprint of the game settings; sent back as baseVersion so the server can refuse a stale save. */
+    val gamesVersion: String? = null,
 )

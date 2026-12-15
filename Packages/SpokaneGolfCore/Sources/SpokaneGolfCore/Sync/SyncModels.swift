@@ -225,6 +225,18 @@ public struct SyncScoreRequest: Codable, Equatable, Sendable {
     }
 }
 
+/// Clearing a score. The score stays as a tombstone on the outing's record and stops counting on the leaderboard and
+/// the tab; re-entering the hole restores it. `golferId` is only for the creator clearing another player's score.
+public struct SyncScoreClearRequest: Codable, Equatable, Sendable {
+    public var hole: Int
+    public var golferId: String?
+
+    public init(hole: Int, golferId: String? = nil) {
+        self.hole = hole
+        self.golferId = golferId
+    }
+}
+
 public struct SyncGameInput: Codable, Equatable, Sendable {
     public var gameKind: GameKind
     public var stakeCents: Cents
@@ -243,9 +255,12 @@ public struct SyncGameInput: Codable, Equatable, Sendable {
 
 public struct SyncGamesRequest: Codable, Equatable, Sendable {
     public var games: [SyncGameInput]
+    /// The `gamesVersion` the edit was based on. Required: the server refuses a save without one (400) and a stale one with 409 `games_changed`.
+    public var baseVersion: String
 
-    public init(games: [SyncGameInput]) {
+    public init(games: [SyncGameInput], baseVersion: String) {
         self.games = games
+        self.baseVersion = baseVersion
     }
 }
 
@@ -278,6 +293,10 @@ public struct SyncOuting: Codable, Equatable, Sendable {
     public let createdByGolferId: String
     public let createdAt: Date
     public let finalizedAt: Date?
+    /// True once the first score is posted: the games can no longer change. Optional: older servers omit it.
+    public var gamesLocked: Bool? = nil
+    /// When the games locked. Present only once they have.
+    public var gamesLockedAt: Date? = nil
 }
 
 public struct SyncOutingPlayer: Codable, Equatable, Sendable, Identifiable {
@@ -293,6 +312,27 @@ public struct SyncOutingScore: Codable, Equatable, Sendable {
     public let strokes: Int
     public let enteredByGolferId: String
     public let enteredAt: Date
+}
+
+/// What happened to a score, in the outing's append-only record. A `cleared` event carries no strokes; every other
+/// kind does. The server writes these; nobody can change or delete them.
+public enum SyncScoreEventKind: String, Codable, Equatable, Sendable {
+    case entered
+    case corrected
+    case cleared
+    case restored
+}
+
+public struct SyncScoreEvent: Codable, Equatable, Sendable {
+    /// Whose score this is about.
+    public let golferId: String
+    public let hole: Int
+    public let kind: SyncScoreEventKind
+    /// The strokes after the event; absent on a clear.
+    public let strokes: Int?
+    /// Who did it (the creator can act on another player's score).
+    public let actorGolferId: String
+    public let createdAt: Date
 }
 
 public struct SyncOutingGame: Codable, Equatable, Sendable {
@@ -360,7 +400,10 @@ public struct SyncSettlement: Codable, Equatable, Sendable {
 public struct SyncOutingView: Codable, Equatable, Sendable {
     public let outing: SyncOuting
     public let players: [SyncOutingPlayer]
+    /// Active scores only; a cleared score stays on the server's record but is not settled or ranked.
     public let scores: [SyncOutingScore]
+    /// The append-only score record, oldest first. Optional: older servers omit it.
+    public var scoreEvents: [SyncScoreEvent]? = nil
     public let games: [SyncOutingGame]
     public let leaderboard: [SyncLeaderboardRow]
     public let settlement: SyncSettlement
