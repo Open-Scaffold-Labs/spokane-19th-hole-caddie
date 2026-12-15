@@ -746,11 +746,15 @@ set +e; OUT="$(probe probe_0005_clean -f "${MIG5}" 2>&1)"; RC=${?}; set -e
 if [ "${RC}" -eq 0 ]; then ok "0005 is a check only: applying it again succeeds"; else bad "0005 is a check only: applying it again succeeds" "exit ${RC}: ${OUT}"; fi
 
 # ---------------------------------------------------------------- 0006: game locks and score tombstones
-echo "-- 0006: forward-only, and it upgrades a database with 0003-era shared outings"
+echo "-- 0006: re-runnable (a second apply changes nothing), and it upgrades a database with 0003-era shared outings"
 MIG6="${ROOT}/db/migrations/0006_game_locks_and_score_tombstones.sql"
-set +e; OUT="$("$PSQL_BIN" -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -h "$TMP" -p "$PORT" -U owner -d postgres -f "$MIG6" 2>&1)"; RC=$?; set -e
-if [ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -qF 'ERROR:  '; then ok "0006 is forward-only: a second apply fails and rolls back"; else bad "0006 is forward-only: a second apply fails and rolls back" "exit $RC: $OUT"; fi
-expect "0006 failed re-apply rolled back completely (still 22 tables, 37 definer functions)" owner UNSET UNSET "SELECT (SELECT count(*) FROM pg_tables WHERE schemaname='$S')||':'||(SELECT count(*) FROM pg_proc WHERE pronamespace='$S'::regnamespace AND prosecdef)" "22:37"
+SNAP6="SELECT (SELECT count(*) FROM $S.outing_score_events)||':'||(SELECT count(*) FROM pg_trigger WHERE tgrelid IN ('$S.outing_hole_scores'::regclass,'$S.outing_score_events'::regclass,'$S.outing_games'::regclass) AND NOT tgisinternal)||':'||(SELECT count(*) FROM pg_policies WHERE schemaname='$S' AND tablename IN ('outing_games','outing_hole_scores','outing_score_events'))||':'||(SELECT count(*) FROM pg_constraint WHERE conrelid='$S.outing_hole_scores'::regclass)||':'||(SELECT count(*) FROM pg_indexes WHERE schemaname='$S' AND tablename IN ('outing_hole_scores','outing_score_events'))||':'||(SELECT count(*) FROM $S.outings WHERE games_locked_at IS NOT NULL)"
+BEFORE6="$("${PSQL[@]}" -tA -c "$SNAP6")"
+set +e; OUT="$("$PSQL_BIN" -X -q -v ON_ERROR_STOP=1 -h "$TMP" -p "$PORT" -U owner -d postgres -f "$MIG6" 2>&1)"; RC=$?; set -e
+if [ "$RC" -eq 0 ]; then ok "0006 is re-runnable: a second apply succeeds"; else bad "0006 is re-runnable: a second apply succeeds" "exit $RC: $OUT"; fi
+AFTER6="$("${PSQL[@]}" -tA -c "$SNAP6")"
+if [ "$BEFORE6" = "$AFTER6" ]; then ok "0006 re-apply changed nothing (events:triggers:policies:constraints:indexes:locked outings = $AFTER6)"; else bad "0006 re-apply changed nothing" "before $BEFORE6, after $AFTER6"; fi
+expect "0006 re-apply keeps the schema (still 22 tables, 37 definer functions)" owner UNSET UNSET "SELECT (SELECT count(*) FROM pg_tables WHERE schemaname='$S')||':'||(SELECT count(*) FROM pg_proc WHERE pronamespace='$S'::regnamespace AND prosecdef)" "22:37"
 
 make_probe probe_0006_upg
 probe probe_0006_upg -f "${MIG4}" >/dev/null

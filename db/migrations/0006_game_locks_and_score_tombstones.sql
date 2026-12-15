@@ -1,5 +1,5 @@
 -- 0006_game_locks_and_score_tombstones.sql
--- Spokane 19th Hole & Caddie: shared-play trust rules (forward-only, applied after 0005).
+-- Spokane 19th Hole & Caddie: shared-play trust rules (forward-only, applied after 0005; no down migration).
 --
 -- Agreed product rule: "Games are open until the first score. After that, the setup is locked. Scores can be corrected
 -- until the round is finalized, but corrections are recorded. Final settlement is permanent."
@@ -14,7 +14,8 @@
 --   * outing_score_events is an append-only audit trail: entered, corrected, cleared and restored. Players of the outing
 --     can read it; nobody can update or delete it; the app role cannot insert it directly.
 --
--- Not re-runnable: like 0003 and 0004, a second apply fails on the first ADD COLUMN / CREATE TABLE and rolls back.
+-- Safe to run again: every statement is IF NOT EXISTS, OR REPLACE, DROP ... IF EXISTS before CREATE, or guarded by a
+-- NOT EXISTS / IS NULL check, so a second apply changes nothing (verify-migrations.sh applies it twice and compares).
 
 BEGIN;
 
@@ -33,10 +34,13 @@ END $$;
 
 -- ---------------------------------------------------------------- game lock state
 ALTER TABLE spokane_golf.outings
-  ADD COLUMN games_locked_at timestamptz;
+  ADD COLUMN IF NOT EXISTS games_locked_at timestamptz;
 
--- Existing shared outings already have scores, so their games are already locked. The first entered score is the lock
--- moment; entered_at is immutable for those existing rows.
+-- Existing shared outings already have scores, so their games are already locked. The backfilled lock time is
+-- APPROXIMATE: before this migration a correction overwrote entered_at (the old upsert set entered_at = now()), so
+-- min(entered_at) is the time of the earliest surviving write, which can be later than the real first score. The outing
+-- is locked either way; only the displayed "locked at" moment can be late for outings that had corrections. Outings
+-- locked after this migration get an exact time from the score trigger below.
 UPDATE spokane_golf.outings o
    SET games_locked_at = s.first_score_at
   FROM (
@@ -50,17 +54,21 @@ UPDATE spokane_golf.outings o
 
 -- ---------------------------------------------------------------- score tombstones
 ALTER TABLE spokane_golf.outing_hole_scores
-  ADD COLUMN cleared_at timestamptz,
-  ADD COLUMN cleared_by_golfer_id uuid,
+  ADD COLUMN IF NOT EXISTS cleared_at timestamptz,
+  ADD COLUMN IF NOT EXISTS cleared_by_golfer_id uuid;
+ALTER TABLE spokane_golf.outing_hole_scores
+  DROP CONSTRAINT IF EXISTS outing_hole_scores_cleared_by_fkey,
+  DROP CONSTRAINT IF EXISTS outing_hole_scores_clear_consistent;
+ALTER TABLE spokane_golf.outing_hole_scores
   ADD CONSTRAINT outing_hole_scores_cleared_by_fkey FOREIGN KEY (tenant_id, cleared_by_golfer_id)
     REFERENCES spokane_golf.golfer_profiles(tenant_id, id),
   ADD CONSTRAINT outing_hole_scores_clear_consistent CHECK ((cleared_at IS NULL) = (cleared_by_golfer_id IS NULL));
 
-CREATE INDEX outing_hole_scores_active_idx ON spokane_golf.outing_hole_scores (tenant_id, outing_id, golfer_id)
+CREATE INDEX IF NOT EXISTS outing_hole_scores_active_idx ON spokane_golf.outing_hole_scores (tenant_id, outing_id, golfer_id)
   WHERE cleared_at IS NULL;
 
 -- ---------------------------------------------------------------- append-only score audit
-CREATE TABLE spokane_golf.outing_score_events (
+CREATE TABLE IF NOT EXISTS spokane_golf.outing_score_events (
   id                   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id            uuid NOT NULL,
   outing_id            uuid NOT NULL,
@@ -78,14 +86,19 @@ CREATE TABLE spokane_golf.outing_score_events (
   FOREIGN KEY (tenant_id, actor_golfer_id) REFERENCES spokane_golf.golfer_profiles(tenant_id, id)
 );
 
-CREATE INDEX outing_score_events_outing_idx ON spokane_golf.outing_score_events (tenant_id, outing_id, created_at, id);
-CREATE INDEX outing_score_events_golfer_idx ON spokane_golf.outing_score_events (tenant_id, golfer_id);
+CREATE INDEX IF NOT EXISTS outing_score_events_outing_idx ON spokane_golf.outing_score_events (tenant_id, outing_id, created_at, id);
+CREATE INDEX IF NOT EXISTS outing_score_events_golfer_idx ON spokane_golf.outing_score_events (tenant_id, golfer_id);
 
 -- Every pre-0006 score gets the one event the old schema can prove: who entered it, when, and for how many strokes.
+-- (Earlier corrections cannot be recovered: entered_at and strokes were overwritten in place.) A score that already has
+-- any event is skipped, so a second run adds nothing.
 INSERT INTO spokane_golf.outing_score_events
   (tenant_id, outing_id, golfer_id, hole_number, event_kind, strokes, actor_golfer_id, created_at)
-SELECT tenant_id, outing_id, golfer_id, hole_number, 'entered', strokes, entered_by_golfer_id, entered_at
-  FROM spokane_golf.outing_hole_scores;
+SELECT s.tenant_id, s.outing_id, s.golfer_id, s.hole_number, 'entered', s.strokes, s.entered_by_golfer_id, s.entered_at
+  FROM spokane_golf.outing_hole_scores s
+ WHERE NOT EXISTS (
+   SELECT 1 FROM spokane_golf.outing_score_events e
+    WHERE e.tenant_id = s.tenant_id AND e.outing_id = s.outing_id AND e.golfer_id = s.golfer_id AND e.hole_number = s.hole_number);
 
 -- ---------------------------------------------------------------- guards
 -- BEFORE UPDATE: identity columns cannot move; clearing changes only the clear fields; a correction or restore is
@@ -116,7 +129,7 @@ CREATE OR REPLACE FUNCTION spokane_golf.outing_hole_scores_guard() RETURNS trigg
 
 -- AFTER INSERT OR UPDATE: record the event and stamp the game lock. Runs after the RLS check and after the open/final
 -- state guard; a refused write rolls back its event and lock attempt too.
-CREATE FUNCTION spokane_golf.outing_hole_scores_audit_and_game_lock() RETURNS trigger
+CREATE OR REPLACE FUNCTION spokane_golf.outing_hole_scores_audit_and_game_lock() RETURNS trigger
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
   AS $fn$
   DECLARE v_kind text; v_actor uuid; v_strokes integer;
@@ -157,6 +170,7 @@ CREATE FUNCTION spokane_golf.outing_hole_scores_audit_and_game_lock() RETURNS tr
     RETURN NULL;
   END
   $fn$;
+DROP TRIGGER IF EXISTS outing_hole_scores_audit_and_game_lock ON spokane_golf.outing_hole_scores;
 CREATE TRIGGER outing_hole_scores_audit_and_game_lock AFTER INSERT OR UPDATE ON spokane_golf.outing_hole_scores
   FOR EACH ROW EXECUTE FUNCTION spokane_golf.outing_hole_scores_audit_and_game_lock();
 
@@ -183,13 +197,14 @@ CREATE OR REPLACE FUNCTION spokane_golf.outing_games_state_guard() RETURNS trigg
   $fn$;
 
 -- The audit table is append-only, even for a role that bypasses RLS.
-CREATE FUNCTION spokane_golf.outing_score_events_guard() RETURNS trigger
+CREATE OR REPLACE FUNCTION spokane_golf.outing_score_events_guard() RETURNS trigger
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
   AS $fn$
   BEGIN
     RAISE EXCEPTION 'score audit events cannot be changed or deleted' USING ERRCODE = 'object_not_in_prerequisite_state';
   END
   $fn$;
+DROP TRIGGER IF EXISTS outing_score_events_guard ON spokane_golf.outing_score_events;
 CREATE TRIGGER outing_score_events_guard BEFORE UPDATE OR DELETE ON spokane_golf.outing_score_events
   FOR EACH ROW EXECUTE FUNCTION spokane_golf.outing_score_events_guard();
 
@@ -199,11 +214,11 @@ ALTER TABLE spokane_golf.outing_score_events FORCE ROW LEVEL SECURITY;
 
 -- Games: players read; only the creator configures, and only before the first score (the trigger above enforces the
 -- lock atomically; this policy is the authorization boundary).
-DROP POLICY outing_game_insert ON spokane_golf.outing_games;
+DROP POLICY IF EXISTS outing_game_insert ON spokane_golf.outing_games;
 CREATE POLICY outing_game_insert ON spokane_golf.outing_games FOR INSERT
   WITH CHECK (tenant_id = spokane_golf.app_tenant_id() AND updated_by_golfer_id = spokane_golf.app_golfer_id()
               AND spokane_golf.is_outing_creator(tenant_id, outing_id) AND spokane_golf.is_outing_open(tenant_id, outing_id));
-DROP POLICY outing_game_update ON spokane_golf.outing_games;
+DROP POLICY IF EXISTS outing_game_update ON spokane_golf.outing_games;
 CREATE POLICY outing_game_update ON spokane_golf.outing_games FOR UPDATE
   USING (tenant_id = spokane_golf.app_tenant_id()
          AND spokane_golf.is_outing_creator(tenant_id, outing_id) AND spokane_golf.is_outing_open(tenant_id, outing_id))
@@ -213,7 +228,7 @@ CREATE POLICY outing_game_update ON spokane_golf.outing_games FOR UPDATE
 -- Scores: the update policy now has two lawful shapes. A correction keeps the row active and attributes entered_by to
 -- the caller. A clear keeps the original entered_by/entered_at (the BEFORE trigger requires that) and attributes
 -- cleared_by to the caller. DELETE remains forbidden: clearing is the tombstone.
-DROP POLICY outing_score_insert ON spokane_golf.outing_hole_scores;
+DROP POLICY IF EXISTS outing_score_insert ON spokane_golf.outing_hole_scores;
 CREATE POLICY outing_score_insert ON spokane_golf.outing_hole_scores FOR INSERT
   WITH CHECK (tenant_id = spokane_golf.app_tenant_id()
               AND cleared_at IS NULL
@@ -221,7 +236,7 @@ CREATE POLICY outing_score_insert ON spokane_golf.outing_hole_scores FOR INSERT
               AND ((golfer_id = spokane_golf.app_golfer_id() AND spokane_golf.is_outing_player(tenant_id, outing_id))
                    OR spokane_golf.is_outing_creator(tenant_id, outing_id))
               AND spokane_golf.is_outing_open(tenant_id, outing_id));
-DROP POLICY outing_score_update ON spokane_golf.outing_hole_scores;
+DROP POLICY IF EXISTS outing_score_update ON spokane_golf.outing_hole_scores;
 CREATE POLICY outing_score_update ON spokane_golf.outing_hole_scores FOR UPDATE
   USING (tenant_id = spokane_golf.app_tenant_id()
          AND ((golfer_id = spokane_golf.app_golfer_id() AND spokane_golf.is_outing_player(tenant_id, outing_id))
@@ -235,11 +250,15 @@ CREATE POLICY outing_score_update ON spokane_golf.outing_hole_scores FOR UPDATE
                    OR (cleared_at IS NOT NULL AND cleared_by_golfer_id = spokane_golf.app_golfer_id())));
 
 -- Audit events: the outing's players and creator read them. The score trigger writes them; nobody writes them directly.
+DROP POLICY IF EXISTS outing_score_event_read ON spokane_golf.outing_score_events;
 CREATE POLICY outing_score_event_read ON spokane_golf.outing_score_events FOR SELECT
   USING (tenant_id = spokane_golf.app_tenant_id()
          AND (spokane_golf.is_outing_creator(tenant_id, outing_id) OR spokane_golf.is_outing_player(tenant_id, outing_id)));
+DROP POLICY IF EXISTS outing_score_event_insert ON spokane_golf.outing_score_events;
 CREATE POLICY outing_score_event_insert ON spokane_golf.outing_score_events FOR INSERT WITH CHECK (false);
+DROP POLICY IF EXISTS outing_score_event_update ON spokane_golf.outing_score_events;
 CREATE POLICY outing_score_event_update ON spokane_golf.outing_score_events FOR UPDATE USING (false) WITH CHECK (false);
+DROP POLICY IF EXISTS outing_score_event_delete ON spokane_golf.outing_score_events;
 CREATE POLICY outing_score_event_delete ON spokane_golf.outing_score_events FOR DELETE USING (false);
 
 GRANT UPDATE (cleared_at, cleared_by_golfer_id) ON spokane_golf.outing_hole_scores TO spokane_golf_app;
