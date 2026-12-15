@@ -420,10 +420,14 @@ export function createApp(config: Config, pool: Pool): Server {
     });
   }
 
-  function parseGames(raw: unknown): { games: repo.GameInput[]; baseVersion: string | undefined } {
+  function parseGames(raw: unknown): { games: repo.GameInput[]; baseVersion: string } {
     const body = expectObject(raw);
     strictKeys(body, ["games", "baseVersion"]);
+    // Required: a save must name the games version it was based on, so a stale save can never overwrite newer terms.
     const baseVersion = optionalString(body, "baseVersion", "The version", 64);
+    if (baseVersion === undefined) {
+      throw badRequest("Send baseVersion, the games version this save was based on, so a stale save cannot overwrite newer terms.");
+    }
     if (!Array.isArray(body.games) || body.games.length === 0 || body.games.length > GAME_KINDS.length) {
       throw badRequest("Send a list of games, each kind at most once.");
     }
@@ -463,22 +467,25 @@ export function createApp(config: Config, pool: Pool): Server {
       // The creator can hold more than one session, and the database lock is the final guard. Writers of one outing's
       // games take turns, so the version check and the write below cannot interleave with another save.
       await repo.lockOutingGames(c, found.id);
-      if (baseVersion !== undefined) {
-        const current = await repo.loadGames(c, found.id);
-        const currentVersion = gamesVersion(current);
-        if (currentVersion !== baseVersion) {
-          const err = conflict("Someone changed the stakes while you were editing. Nothing was saved. Choose which values to keep, then save again.", "games_changed");
-          (err as ApiError & { games?: unknown; gamesVersion?: string }).games = current;
-          (err as ApiError & { games?: unknown; gamesVersion?: string }).gamesVersion = currentVersion;
-          throw err;
-        }
+      const current = await repo.loadGames(c, found.id);
+      const currentVersion = gamesVersion(current);
+      if (currentVersion !== baseVersion) {
+        const err = conflict("Someone changed the stakes while you were editing. Nothing was saved. Choose which values to keep, then save again.", "games_changed");
+        (err as ApiError & { games?: unknown; gamesVersion?: string }).games = current;
+        (err as ApiError & { games?: unknown; gamesVersion?: string }).gamesVersion = currentVersion;
+        throw err;
       }
+      // A first score can lock the games between the check above and the write below; the database trigger then raises
+      // 55000 and aborts the transaction. The savepoint lets this request roll back just the failed write and still read
+      // the games to answer with a 409 games_locked, instead of a 500 from a query inside an aborted transaction.
+      await c.query("SAVEPOINT save_games");
       try {
         for (const g of games) await repo.upsertGame(c, T, found.id, g, s.golferId);
       } catch (err) {
         const code = pgCode(err);
         const message = err instanceof Error ? err.message : "";
         if (code === "55000" && /games are locked/.test(message)) {
+          await c.query("ROLLBACK TO SAVEPOINT save_games");
           const current = await repo.loadGames(c, found.id);
           const locked = conflict("Games locked when the first score was posted. Nothing was saved.", "games_locked");
           (locked as ApiError & { games?: unknown; gamesVersion?: string }).games = current;

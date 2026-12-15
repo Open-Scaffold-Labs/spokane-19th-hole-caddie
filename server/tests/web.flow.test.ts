@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { CITY_TENANT, INTEGRATION_SKIPPED, startCluster, type TestCluster } from "./helpers/postgres.ts";
-import { call, startApi, type RunningApi } from "./helpers/http.ts";
+import { call, putGames, startApi, type RunningApi } from "./helpers/http.ts";
 import { draftsFromGames, formatCents, gamesRequest, nameMap, normalizeOutingCode, parseDollarsToCents, reconcileRefusedSave, resolveGameConflicts, transferSentences } from "../../web/lib.js";
 
 // The exact API sequence the web client performs for two golfers, using the client's own helpers to build the requests
@@ -61,7 +61,7 @@ describe("web client flow for two golfers (live Postgres)", { skip }, () => {
     drafts.skins = { enabled: true, stake: "2.50", skinsCarryover: true, nassauAutoPress: false };
     drafts.nassau = { enabled: true, stake: "$10", skinsCarryover: true, nassauAutoPress: true };
     drafts.wolf = { enabled: true, stake: "1", skinsCarryover: true, nassauAutoPress: false };
-    const req = gamesRequest(drafts);
+    const req = gamesRequest(drafts, view0.gamesVersion);
     assert.ok(req.ok);
     if (!req.ok) return;
     assert.equal((req.body.games as any[]).length, 6);
@@ -74,7 +74,7 @@ describe("web client flow for two golfers (live Postgres)", { skip }, () => {
 
     // A stake over the cap is stopped by the form, and by the server (it validates the body before looking at who sent it).
     assert.equal(parseDollarsToCents("1000.01").ok, false);
-    const over = await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: benToken, body: { games: [{ gameKind: "skins", stakeCents: 100001 }] } });
+    const over = await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: benToken, body: { games: [{ gameKind: "skins", stakeCents: 100001 }], baseVersion: "x" } });
     assert.equal(over.status, 400);
 
     const saved = await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: anaToken, body: req.body });
@@ -178,7 +178,7 @@ describe("web client flow for two golfers (live Postgres)", { skip }, () => {
     const stamp = Date.now();
     const anaToken = (await call(api, "POST", "/api/v1/auth/register", { body: { name: "Ana", email: `anat5${stamp}@example.org`, password: "a long enough password" } })).body.data.token as string;
     const code = (await call(api, "POST", "/api/v1/outings", { token: anaToken, body: { courseSlug: "indian-canyon" } })).body.outingCode as string;
-    const first = (await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: anaToken, body: { games: [{ gameKind: "skins", stakeCents: 500 }] } })).body.data;
+    const first = (await putGames(api, code, anaToken, [{ gameKind: "skins", stakeCents: 500 }])).body.data;
 
     // The laptop loads the view and she starts editing the Skins stake to $7.
     const view = (await call(api, "GET", `/api/v1/outings/${code}`, { token: anaToken })).body.data;
@@ -188,7 +188,7 @@ describe("web client flow for two golfers (live Postgres)", { skip }, () => {
     assert.equal(view.gamesVersion, first.gamesVersion);
 
     // Her phone saves $10 after the laptop's last poll, before the laptop presses save.
-    assert.equal((await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: anaToken, body: { games: [{ gameKind: "skins", stakeCents: 1000 }] } })).status, 200);
+    assert.equal((await putGames(api, code, anaToken, [{ gameKind: "skins", stakeCents: 1000 }])).status, 200);
 
     const req = gamesRequest(drafts, view.gamesVersion);
     assert.ok(req.ok);

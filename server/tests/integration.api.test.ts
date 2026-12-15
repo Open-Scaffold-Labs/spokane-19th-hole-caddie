@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import pg from "pg";
 import { assertSafeRole, createPool } from "../src/db.ts";
 import { asApp, CITY_TENANT, INTEGRATION_SKIPPED, ownerQuery, OTHER_TENANT, startCluster, type TestCluster } from "./helpers/postgres.ts";
-import { call, registerGolfer, startApi, type Golfer, type RunningApi } from "./helpers/http.ts";
+import { call, putGames as putGamesFresh, registerGolfer, startApi, type Golfer, type RunningApi } from "./helpers/http.ts";
 import { readFixture, sameShape, shapeOf } from "./helpers/shape.ts";
 
 // Live Postgres integration tests. They run a throwaway Postgres cluster, apply every db/migrations file, start the
@@ -317,7 +317,7 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
       const r = await call(api, "GET", `/api/v1/outings/${code}`, { token: ben.token });
       assert.equal(r.status, 404);
       assert.equal((await call(api, "PUT", `/api/v1/outings/${code}/scores`, { token: ben.token, body: { hole: 1, strokes: 4 } })).status, 404);
-      assert.equal((await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ben.token, body: { games: [{ gameKind: "skins", stakeCents: 100 }] } })).status, 404);
+      assert.equal((await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ben.token, body: { games: [{ gameKind: "skins", stakeCents: 100 }], baseVersion: "x" } })).status, 404);
     });
 
     it("a second golfer in the same tenant joins by code, and joining twice is harmless", async () => {
@@ -330,7 +330,7 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
 
     // Games come before scores: only the creator can save them, and the first score locks them.
     it("rejects a stake above $1,000 and accepts exactly $1,000", async () => {
-      const put = (stakeCents: unknown) => call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ana.token, body: { games: [{ gameKind: "skins", stakeCents }] } });
+      const put = (stakeCents: unknown) => putGamesFresh(api, code, ana.token, [{ gameKind: "skins", stakeCents }]);
       const tooBig = await put(100_001);
       assert.equal(tooBig.status, 400);
       assert.match(tooBig.body.error.message, /\$1,000\.00/);
@@ -343,7 +343,7 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
     });
 
     it("rejects unknown games, duplicate kinds and options on the wrong game", async () => {
-      const put = async (games: unknown) => (await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ana.token, body: { games } })).status;
+      const put = async (games: unknown) => (await putGamesFresh(api, code, ana.token, games)).status;
       assert.equal(await put([{ gameKind: "scramble", stakeCents: 100 }]), 400);
       assert.equal(await put([{ gameKind: "skins", stakeCents: 100 }, { gameKind: "skins", stakeCents: 200 }]), 400);
       assert.equal(await put([{ gameKind: "nassau", stakeCents: 100, skinsCarryover: false }]), 400);
@@ -352,8 +352,11 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
     });
 
     describe("a games save names the settings it was based on (T5)", () => {
+      // Without an explicit baseVersion this saves on top of whatever the outing holds now.
       const putGames = (token: string, games: unknown[], baseVersion?: unknown) =>
-        call(api, "PUT", `/api/v1/outings/${code}/games`, { token, body: { games, ...(baseVersion === undefined ? {} : { baseVersion }) } });
+        baseVersion === undefined
+          ? putGamesFresh(api, code, token, games)
+          : call(api, "PUT", `/api/v1/outings/${code}/games`, { token, body: { games, baseVersion } });
       const skins = (stakeCents: number) => ({ gameKind: "skins", stakeCents });
 
       it("the view carries a version that changes exactly when a game setting changes", async () => {
@@ -383,7 +386,16 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
         assert.equal((await putGames(ana.token, [skins(999)], stale.body.error.gamesVersion)).status, 200);
       });
 
-      it("a save without a version still works, and a malformed version is a 400", async () => {
+      it("a save without a version is a 400 that saves nothing, and a malformed version is a 400", async () => {
+        const before = (await call(api, "GET", `/api/v1/outings/${code}`, { token: ana.token })).body.data;
+        const none = await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ana.token, body: { games: [skins(777)] } });
+        assert.equal(none.status, 400);
+        assert.match(none.body.error.message, /baseVersion/);
+        for (const empty of [null, "", "   "]) {
+          assert.equal((await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ana.token, body: { games: [skins(777)], baseVersion: empty } })).status, 400);
+        }
+        const after = (await call(api, "GET", `/api/v1/outings/${code}`, { token: ana.token })).body.data;
+        assert.equal(after.gamesVersion, before.gamesVersion, "the refused saves wrote nothing");
         assert.equal((await putGames(ana.token, [skins(500)])).status, 200);
         assert.equal((await putGames(ana.token, [skins(500)], 5)).status, 400);
         assert.equal((await putGames(ana.token, [skins(500)], "x".repeat(65))).status, 400);
@@ -403,7 +415,7 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
     });
 
     it("a player who did not start the outing cannot configure its games, at the API or the database", async () => {
-      const r = await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ben.token, body: { games: [{ gameKind: "skins", stakeCents: 100 }] } });
+      const r = await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ben.token, body: { games: [{ gameKind: "skins", stakeCents: 100 }], baseVersion: "x" } });
       assert.equal(r.status, 403);
       assert.equal(r.body.error.code, "not_game_creator");
       await assert.rejects(
@@ -417,7 +429,7 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
         { gameKind: "nassau", stakeCents: 500 }, { gameKind: "skins", stakeCents: 200 }, { gameKind: "matchPlay", stakeCents: 1000 },
         { gameKind: "stableford", stakeCents: 100 }, { gameKind: "bestBall", stakeCents: 300 }, { gameKind: "wolf", stakeCents: 100 },
       ];
-      const put = await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ana.token, body: { games } });
+      const put = await putGamesFresh(api, code, ana.token, games);
       assert.equal(put.status, 200);
       assert.deepEqual(put.body.data.games.map((g: any) => g.gameKind).sort(), games.map((g) => g.gameKind).sort());
       const s = put.body.data.settlement;
@@ -559,7 +571,7 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
       const put = await call(api, "PUT", `/api/v1/outings/${code}/scores`, { token: ana.token, body: { hole: 1, strokes: 9 } });
       assert.equal(put.status, 409);
       assert.equal(put.body.error.code, "outing_final");
-      assert.equal((await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ana.token, body: { games: [{ gameKind: "skins", stakeCents: 1 }] } })).status, 409);
+      assert.equal((await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ana.token, body: { games: [{ gameKind: "skins", stakeCents: 1 }], baseVersion: "x" } })).status, 409);
       const late = await registerGolfer(api, "Latecomer");
       const lateJoin = await call(api, "POST", `/api/v1/outings/${code}/join`, { token: late.token });
       assert.equal(lateJoin.status, 404, "a finished outing looks like a missing one to an outsider");
@@ -574,6 +586,59 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
   });
 
   // ---- finalize guards --------------------------------------------------------------------------------------------
+  describe("a score posted while a games save is in flight (race)", () => {
+    it("the save that loses the race gets 409 games_locked with the locked terms, not a 500, and saves nothing", async () => {
+      const ana = await registerGolfer(api, "Race Ana");
+      const created = await call(api, "POST", "/api/v1/outings", { token: ana.token, body: { courseSlug: "downriver" } });
+      const code: string = created.body.outingCode;
+      const seeded = await putGamesFresh(api, code, ana.token, [{ gameKind: "skins", stakeCents: 100 }]);
+      assert.equal(seeded.status, 200);
+      const seen = seeded.body.data.gamesVersion as string;
+
+      // A first score is being posted on another connection: its transaction has written the score (the trigger has stamped
+      // games_locked_at on the outing row) but has not committed yet.
+      const [{ id: outingId }] = (await ownerQuery<{ id: string }>(cluster, "SELECT id FROM spokane_golf.outings WHERE outing_code = $1", [code])) as [{ id: string }];
+      const poster = new pg.Client({ connectionString: cluster.apiUrl });
+      await poster.connect();
+      let committed = false;
+      try {
+        await poster.query("BEGIN");
+        await poster.query("SET LOCAL ROLE spokane_golf_app");
+        await poster.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.golfer_id', $2, true)", [CITY_TENANT, ana.golferId]);
+        await poster.query(
+          "INSERT INTO spokane_golf.outing_hole_scores (tenant_id, outing_id, golfer_id, hole_number, strokes, entered_by_golfer_id) VALUES ($1, $2, $3, 1, 4, $3)",
+          [CITY_TENANT, outingId, ana.golferId],
+        );
+
+        // The games save starts now. The API still sees an unlocked outing and the right version, so it passes both checks and
+        // is held by the database at the write, behind the uncommitted score.
+        const save = call(api, "PUT", `/api/v1/outings/${code}/games`, { token: ana.token, body: { games: [{ gameKind: "skins", stakeCents: 999 }], baseVersion: seen } });
+        let waiting = false;
+        for (let i = 0; i < 200 && !waiting; i++) {
+          const rows = await ownerQuery(cluster, "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%outing_games%'");
+          waiting = rows.length > 0;
+          if (!waiting) await new Promise((ok) => setTimeout(ok, 25));
+        }
+        assert.ok(waiting, "the games save is waiting on the score's lock");
+        await poster.query("COMMIT");
+        committed = true;
+
+        const r = await save;
+        assert.equal(r.status, 409, r.raw);
+        assert.equal(r.body.error.code, "games_locked");
+        assert.equal(r.body.error.games.find((g: any) => g.gameKind === "skins").stakeCents, 100, "the answer carries the terms that are locked");
+        assert.equal(r.body.error.gamesVersion, seen);
+      } finally {
+        if (!committed) await poster.query("ROLLBACK").catch(() => undefined);
+        await poster.end();
+      }
+      const after = (await call(api, "GET", `/api/v1/outings/${code}`, { token: ana.token })).body.data;
+      assert.equal(after.outing.gamesLocked, true);
+      assert.equal(after.games.find((g: any) => g.gameKind === "skins").stakeCents, 100, "the losing save wrote nothing");
+      assert.equal(after.scores.length, 1);
+    });
+  });
+
   describe("finalize refuses unresolved games unless they are explicitly voided", () => {
     async function twoPlayerOuting(course: string, games: unknown[]) {
       const host = await registerGolfer(api, "Fin Host");
@@ -581,7 +646,7 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
       const created = await call(api, "POST", "/api/v1/outings", { token: host.token, body: { courseSlug: course } });
       const code: string = created.body.outingCode;
       await call(api, "POST", `/api/v1/outings/${code}/join`, { token: guest.token });
-      await call(api, "PUT", `/api/v1/outings/${code}/games`, { token: host.token, body: { games } });
+      await putGamesFresh(api, code, host.token, games);
       return { host, guest, code };
     }
     async function card(o: { host: Golfer; guest: Golfer; code: string }, holes: number) {
@@ -665,7 +730,7 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
         assert.equal((await call(limited, "GET", `/api/v1/outings/${own.body.outingCode}`, { token: g.token })).status, 429);
         assert.equal((await call(limited, "POST", `/api/v1/outings/${own.body.outingCode}/finalize`, { token: g.token })).status, 429);
         assert.equal((await call(limited, "PUT", `/api/v1/outings/${own.body.outingCode}/scores`, { token: g.token, body: { hole: 1, strokes: 4 } })).status, 429);
-        assert.equal((await call(limited, "PUT", `/api/v1/outings/${own.body.outingCode}/games`, { token: g.token, body: { games: [{ gameKind: "skins", stakeCents: 1 }] } })).status, 429);
+        assert.equal((await call(limited, "PUT", `/api/v1/outings/${own.body.outingCode}/games`, { token: g.token, body: { games: [{ gameKind: "skins", stakeCents: 1 }], baseVersion: "x" } })).status, 429);
       } finally {
         await limited.close();
       }
@@ -734,7 +799,7 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
         ["GET", (c) => `/api/v1/outings/${c}`],
         ["POST", (c) => `/api/v1/outings/${c}/finalize`],
         ["PUT", (c) => `/api/v1/outings/${c}/scores`, { hole: 1, strokes: 4 }],
-        ["PUT", (c) => `/api/v1/outings/${c}/games`, { games: [{ gameKind: "skins", stakeCents: 100 }] }],
+        ["PUT", (c) => `/api/v1/outings/${c}/games`, { games: [{ gameKind: "skins", stakeCents: 100 }], baseVersion: "x" }],
       ];
       for (const [method, path, body] of routes) {
         const gone = await call(api, method, path(missing), { token: stranger.token, ...(body ? { body } : {}) });
@@ -804,7 +869,7 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
       const r = await call(api, "POST", "/api/v1/outings", { token: a1.token, body: { courseSlug: "esmeralda" } });
       codeA = r.body.outingCode;
       await call(api, "POST", `/api/v1/outings/${codeA}/join`, { token: a2.token });
-      await call(api, "PUT", `/api/v1/outings/${codeA}/games`, { token: a1.token, body: { games: [{ gameKind: "skins", stakeCents: 100 }] } });
+      await putGamesFresh(api, codeA, a1.token, [{ gameKind: "skins", stakeCents: 100 }]);
       await call(api, "PUT", `/api/v1/outings/${codeA}/scores`, { token: a2.token, body: { hole: 1, strokes: 5 } });
       await call(api, "PUT", "/api/v1/profile", { token: a1.token, body: { name: "Tenant A One", bag: [{ club: "driver", carryYards: 250 }] } });
       [{ id: outingIdA }] = (await ownerQuery<{ id: string }>(cluster, "SELECT id FROM spokane_golf.outings WHERE outing_code = $1 AND tenant_id = $2", [codeA, CITY_TENANT])) as [{ id: string }];
@@ -814,7 +879,7 @@ describe("shared API against a live Postgres 17 with RLS", { skip }, () => {
       assert.equal((await call(apiB, "GET", `/api/v1/outings/${codeA}`, { token: b1.token })).status, 404);
       assert.equal((await call(apiB, "POST", `/api/v1/outings/${codeA}/join`, { token: b1.token })).status, 404);
       assert.equal((await call(apiB, "PUT", `/api/v1/outings/${codeA}/scores`, { token: b1.token, body: { hole: 1, strokes: 3 } })).status, 404);
-      assert.equal((await call(apiB, "PUT", `/api/v1/outings/${codeA}/games`, { token: b1.token, body: { games: [{ gameKind: "skins", stakeCents: 1 }] } })).status, 404);
+      assert.equal((await call(apiB, "PUT", `/api/v1/outings/${codeA}/games`, { token: b1.token, body: { games: [{ gameKind: "skins", stakeCents: 1 }], baseVersion: "x" } })).status, 404);
       assert.equal((await call(apiB, "POST", `/api/v1/outings/${codeA}/finalize`, { token: b1.token })).status, 404);
     });
 
