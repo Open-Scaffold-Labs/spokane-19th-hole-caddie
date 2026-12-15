@@ -641,8 +641,15 @@ class AppController(private val deps: AppDependencies) {
     fun saveSharedGames(games: List<GameConfig>) {
         val shared = _state.value.shared ?: return
         _state.value.sharedGamesEditBlock?.let { notice(it); return }
+        // The server requires the version the save is based on; without one (a view from an older server) read the outing again first.
+        val baseVersion = shared.view?.gamesVersion
+        if (baseVersion == null) {
+            notice("These games need a refresh before they can be saved. Try again in a moment.")
+            refreshShared()
+            return
+        }
         guarded {
-            val view = requireSignedInClient().putGames(OutingCode.parse(shared.code)!!, games, baseVersion = shared.view?.gamesVersion)
+            val view = requireSignedInClient().putGames(OutingCode.parse(shared.code)!!, games, baseVersion = baseVersion)
             saveShared(SharedOutingState(view.outing.code, view))
         }
     }

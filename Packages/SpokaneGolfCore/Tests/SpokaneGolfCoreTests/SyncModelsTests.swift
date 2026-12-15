@@ -144,8 +144,8 @@ final class SyncModelsTests: XCTestCase {
         XCTAssertEqual(try json(SyncScoreRequest(hole: 7, strokes: 5, golferId: "g1")), ["hole": 7, "strokes": 5, "golferId": "g1"])
         XCTAssertEqual(try json(SyncScoreClearRequest(hole: 7)), ["hole": 7])
         XCTAssertEqual(try json(SyncScoreClearRequest(hole: 7, golferId: "g1")), ["hole": 7, "golferId": "g1"])
-        XCTAssertEqual(try json(SyncGamesRequest(games: [SyncGameInput(gameKind: .matchPlay, stakeCents: 500), SyncGameInput(gameKind: .skins, stakeCents: 200, skinsCarryover: false)])),
-                       ["games": [["gameKind": "matchPlay", "stakeCents": 500], ["gameKind": "skins", "stakeCents": 200, "skinsCarryover": false]]])
+        XCTAssertEqual(try json(SyncGamesRequest(games: [SyncGameInput(gameKind: .matchPlay, stakeCents: 500), SyncGameInput(gameKind: .skins, stakeCents: 200, skinsCarryover: false)], baseVersion: "v0")),
+                       ["games": [["gameKind": "matchPlay", "stakeCents": 500], ["gameKind": "skins", "stakeCents": 200, "skinsCarryover": false]], "baseVersion": "v0"])
         XCTAssertEqual(try json(SyncGamesRequest(games: [SyncGameInput(gameKind: .matchPlay, stakeCents: 500)], baseVersion: "v1")),
                        ["games": [["gameKind": "matchPlay", "stakeCents": 500]], "baseVersion": "v1"])
     }

@@ -454,11 +454,17 @@ final class SharedOutingModel {
     func saveGame(_ input: SyncGameInput) async {
         guard let client, let current = view, gamesEditBlock == nil, !isBusy,
               let code = OutingCode(current.outing.code) else { return }
+        // The server requires the version the save is based on. A view without one (an older server) is read again first.
+        guard let baseVersion = current.gamesVersion else {
+            notice = "These games need a refresh before they can be saved. Try again in a moment."
+            await refresh()
+            return
+        }
         isBusy = true
         defer { isBusy = false }
         notice = nil
         do {
-            view = try await client.putGames(code: code, SyncGamesRequest(games: [input], baseVersion: current.gamesVersion))
+            view = try await client.putGames(code: code, SyncGamesRequest(games: [input], baseVersion: baseVersion))
         } catch let error as SpokaneAPIError {
             notice = error.message
             if case .server(409, _, _) = error {

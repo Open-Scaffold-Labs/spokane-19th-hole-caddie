@@ -81,7 +81,7 @@ data class ScoreRequest(val hole: Int, val strokes: Int, val golferId: String? =
 data class ClearScoreRequest(val hole: Int, val golferId: String? = null)
 
 @Serializable
-data class GamesRequest(val games: List<GameConfig>, val baseVersion: String? = null)
+data class GamesRequest(val games: List<GameConfig>, val baseVersion: String)
 
 @Serializable
 data class FinalizeRequest(val voidGames: List<GameKind>? = null)

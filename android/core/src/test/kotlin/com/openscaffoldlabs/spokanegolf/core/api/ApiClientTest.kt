@@ -149,7 +149,7 @@ class ApiClientTest {
         val code = OutingCode.parse("K7M2PQ")!!
         client().putScore(code, ScoreRequest(3, 5))
         client().putScore(code, ScoreRequest(4, 6, "22222222-2222-4222-8222-222222222222"))
-        client().putGames(code, listOf(GameConfig(GameKind.SKINS, 200), GameConfig(GameKind.NASSAU, 500, nassauAutoPress = true)))
+        client().putGames(code, listOf(GameConfig(GameKind.SKINS, 200), GameConfig(GameKind.NASSAU, 500, nassauAutoPress = true)), baseVersion = "v-first")
         client().createOuting("downriver")
         client().finalize(code, listOf(GameKind.WOLF))
         client().clearScore(code, 3)
@@ -160,7 +160,7 @@ class ApiClientTest {
         assertEquals("PUT", seen[2].method)
         assertEquals(
             """{"games":[{"gameKind":"skins","stakeCents":200,"enabled":true,"skinsCarryover":true,"nassauAutoPress":false},""" +
-                """{"gameKind":"nassau","stakeCents":500,"enabled":true,"skinsCarryover":true,"nassauAutoPress":true}]}""",
+                """{"gameKind":"nassau","stakeCents":500,"enabled":true,"skinsCarryover":true,"nassauAutoPress":true}],"baseVersion":"v-first"}""",
             seen[2].body,
         )
         assertEquals("""{"courseSlug":"downriver"}""", seen[3].body)

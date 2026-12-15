@@ -182,8 +182,8 @@ class SpokaneApiClient(
     fun clearScore(code: OutingCode, hole: Int, golferId: String? = null): OutingView =
         call("DELETE", "/api/v1/outings/${code.value}/scores", ClearScoreRequest(hole, golferId), ClearScoreRequest.serializer(), OutingView.serializer())
 
-    /** [baseVersion] is the view's gamesVersion: the server refuses the save with 409 `games_changed` if it is stale. */
-    fun putGames(code: OutingCode, games: List<GameConfig>, baseVersion: String? = null): OutingView =
+    /** [baseVersion] is the view's gamesVersion and is required: the server refuses the save with 409 `games_changed` if it is stale, and with 400 if it is missing. */
+    fun putGames(code: OutingCode, games: List<GameConfig>, baseVersion: String): OutingView =
         call("PUT", "/api/v1/outings/${code.value}/games", GamesRequest(games, baseVersion), GamesRequest.serializer(), OutingView.serializer())
 
     fun finalize(code: OutingCode, voidGames: List<GameKind> = emptyList()): OutingView =

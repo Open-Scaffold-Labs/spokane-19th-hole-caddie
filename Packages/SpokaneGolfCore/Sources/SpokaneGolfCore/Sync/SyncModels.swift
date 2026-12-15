@@ -255,10 +255,10 @@ public struct SyncGameInput: Codable, Equatable, Sendable {
 
 public struct SyncGamesRequest: Codable, Equatable, Sendable {
     public var games: [SyncGameInput]
-    /// The `gamesVersion` the edit was based on; the server refuses a stale save with 409 `games_changed`. Optional.
-    public var baseVersion: String?
+    /// The `gamesVersion` the edit was based on. Required: the server refuses a save without one (400) and a stale one with 409 `games_changed`.
+    public var baseVersion: String
 
-    public init(games: [SyncGameInput], baseVersion: String? = nil) {
+    public init(games: [SyncGameInput], baseVersion: String) {
         self.games = games
         self.baseVersion = baseVersion
     }
