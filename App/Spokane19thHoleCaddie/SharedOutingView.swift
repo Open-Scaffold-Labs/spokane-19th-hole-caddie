@@ -542,7 +542,8 @@ private extension SharedOutingView {
     /// was off), so toggles never accidentally zero it.
     private func saveGame(_ kind: GameKind, current: SyncOutingGame?, make: (Int) -> SyncGameInput) {
         let stake = current?.stakeCents ?? GamePreference.defaultStakeCents(for: kind)
-        Task { await shared.saveGame(make(stake)) }
+        let input = make(stake)
+        Task { await shared.saveGame(input) }
     }
 
     private func stakeRow(_ kind: GameKind, current: SyncOutingGame?, editable: Bool) -> some View {
