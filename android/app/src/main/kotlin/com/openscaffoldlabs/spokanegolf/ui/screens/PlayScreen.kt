@@ -63,39 +63,12 @@ import com.openscaffoldlabs.spokanegolf.ui.components.ConfirmDialog
 import com.openscaffoldlabs.spokanegolf.ui.theme.YardageColors
 
 /**
- * The Play tab, as on the iPhone: the hole card (distances, score, Voice Caddie) or Swing Coach, chosen with the switch at
- * the top. Swing Coach is locked while Competition Mode is on; the lock comes from core, not from this screen.
+ * The Play tab, as on the iPhone: the on-course caddie only (distances, score, Voice Caddie, hole card). Swing Coach has
+ * its own tab, see [SwingScreen].
  */
 @Composable
 fun PlayScreen(viewModel: AppViewModel, state: AppState) {
-    var swingChosen by rememberSaveable { mutableStateOf(false) }
-    val competition = state.settings.competitionMode
-    val locked = CompetitionGate.swingCoachLocked(competition)
-    // Turning Competition Mode on drops Swing Coach and any clip held in memory, as on the iPhone.
-    LaunchedEffect(locked) {
-        if (locked) {
-            swingChosen = false
-            viewModel.swingCoach.showSample()
-        }
-    }
-    val switcher: @Composable ColumnScope.() -> Unit = { CaddieModeSwitcher(swingChosen) { swingChosen = it } }
-    when {
-        swingChosen && locked -> SwingCoachLocked(
-            onBack = { swingChosen = false },
-            switcher = switcher,
-            badge = { CompetitionBadge(viewModel, state) },
-        )
-        swingChosen -> SwingCoachScreen(viewModel, switcher)
-        else -> HoleCardScreen(viewModel, state, switcher)
-    }
-}
-
-@Composable
-private fun CaddieModeSwitcher(swing: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        YbChip("Hole card", !swing, { onChange(false) }, Modifier.weight(1f))
-        YbChip("Swing Coach", swing, { onChange(true) }, Modifier.weight(1f))
-    }
+    HoleCardScreen(viewModel, state)
 }
 
 /** Plays the part of the iPhone Voice Caddie's view of the round: flat state read from the app, writes sent to the app. */
@@ -134,7 +107,7 @@ private class PlayVoiceHost : VoiceHost {
 }
 
 @Composable
-private fun HoleCardScreen(viewModel: AppViewModel, state: AppState, switcher: @Composable ColumnScope.() -> Unit) {
+private fun HoleCardScreen(viewModel: AppViewModel, state: AppState) {
     val course = SpokaneCourses.bySlug(state.round.courseSlug) ?: SpokaneCourses.all.first()
     val hole = state.round.hole
     val info = course.hole(hole)
@@ -168,7 +141,6 @@ private fun HoleCardScreen(viewModel: AppViewModel, state: AppState, switcher: @
     TwoPane(
         left = {
             ScreenTitle("Play", "${course.displayName}, hole $hole of 18")
-            switcher()
             CompetitionBadge(viewModel, state)
             YbCard {
                 Label("Course")

@@ -10,6 +10,16 @@ struct ProfileView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Button {
+                        session.closeProfile()
+                    } label: {
+                        Label("Back", systemImage: "chevron.left")
+                    }
+                    .buttonStyle(.yardage(.secondary))
+                    .accessibilityIdentifier("profile.back")
+                    Spacer(minLength: 0)
+                }
                 YardageHeader(title: "Profile", subtitle: session.profile.name.isEmpty ? "Golfer" : session.profile.name)
                 identityCard
                 handicapAndCourse

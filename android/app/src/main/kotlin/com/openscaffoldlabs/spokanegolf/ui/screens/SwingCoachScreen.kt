@@ -56,7 +56,7 @@ import java.io.File
  * coach's answers and numbers in the right pane, with nothing in the 40 dp strip between them.
  */
 @Composable
-fun SwingCoachScreen(viewModel: AppViewModel, switcher: @Composable ColumnScope.() -> Unit) {
+fun SwingCoachScreen(viewModel: AppViewModel) {
     val coach = viewModel.swingCoach
     val context = LocalContext.current
     val scope = viewModel.scope
@@ -68,8 +68,7 @@ fun SwingCoachScreen(viewModel: AppViewModel, switcher: @Composable ColumnScope.
 
     TwoPane(
         left = {
-            ScreenTitle("Swing Coach", "The Caddie, on this phone")
-            switcher()
+            ScreenTitle("Swing Coach", "Down-the-line or face-on view")
             YbCard {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     YbButton("Import swing video", enabled = !coach.isAnalyzing, onClick = {

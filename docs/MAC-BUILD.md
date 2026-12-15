@@ -28,8 +28,8 @@ in landscape (852 pt wide, two panes), which also produces the two-pane screensh
   "7 iron, 150, short right", sees the chip, taps Undo), 19th Hole, My Bag and Profile, attaching screenshots named `onboarding`,
   `home`, `play-voice-caddie`, `nineteenth-hole`, `my-bag`, `profile` (lifetime keep always). The script exports them to
   `docs/screenshots/v0.2/iphone16-<name>.png` and `duo-closed-<name>.png`.
-- Accessibility identifiers: `onboarding.root/next/skip/back/voice/name/passID`, `tab.home/play/nineteenth/bag/profile`
-  (sidebar buttons in two panes; the tab bar buttons are found by title), `home.root`, `play.root`, `voice.bar/textInput/submit/
+- Accessibility identifiers: `onboarding.root/next/skip/back/voice/name/passID`, `tab.home/play/swing/nineteenth/bag`
+  (sidebar buttons in two panes; the tab bar buttons are found by title; Profile is not a tab: `home.profileButton` opens it and `profile.back` leaves it), `home.root`, `play.root`, `swing.root`, `voice.bar/textInput/submit/
   chip/undo/commit/edit/talk/hey`, `nineteenth.root`, `bag.root`, `profile.root/rerunOnboarding`, `competition.toggle`.
 - The simulator may not offer on-device speech and has no GPS fix by default, so the UI tests use the text box, and
   "I'm at my ball" falls back to the map-line distance from the tee. Checks that need Dale's iPhone: hold-to-talk and
@@ -82,7 +82,7 @@ xcrun simctl io booted screenshot screenshots-local/phone-393x852.png    # stand
 
 `screenshots-local/` is git-ignored. Check each one:
 
-- 393 x 852 and 466 x 678: single pane with the bottom tab bar (Home, Play, 19th Hole, My Bag, Profile).
+- 393 x 852 and 466 x 678: single pane with the bottom tab bar (Home, Play, Swing, 19th Hole, My Bag).
 - 951 x 669: two panes (sidebar of the five sections on the left, the chosen section on the right) with a 40 pt blank gutter at x = 455 to 495 (window center), nothing tappable between x = 435 and x = 515 (the band follows the window center at other widths), and nothing hidden
   under the 84 pt trailing rail.
 - Fold and unfold mid-task (change hole, enter a score, type a Voice Caddie phrase, switch tab): nothing resets.

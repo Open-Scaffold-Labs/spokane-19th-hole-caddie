@@ -7,12 +7,6 @@ final class SwingCoachAccessTests: XCTestCase {
         XCTAssertFalse(SwingCoachAccess.isLocked(competitionMode: false))
     }
 
-    func testLockedModeFallsBackToTheHoleCard() {
-        XCTAssertEqual(SwingCoachAccess.effectiveMode(requested: .swingCoach, competitionMode: true), .holeCard)
-        XCTAssertEqual(SwingCoachAccess.effectiveMode(requested: .swingCoach, competitionMode: false), .swingCoach)
-        XCTAssertEqual(SwingCoachAccess.effectiveMode(requested: .holeCard, competitionMode: true), .holeCard)
-    }
-
     func testLockedMessageNamesTheRuleInPlainLanguage() {
         XCTAssertEqual(
             SwingCoachAccess.lockedMessage,

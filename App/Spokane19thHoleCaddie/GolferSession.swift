@@ -8,7 +8,11 @@ import SpokaneGolfCore
 @Observable
 final class GolferSession {
     enum Tab: String, CaseIterable, Identifiable {
-        case home, play, nineteenth, bag, profile
+        case home, play, swing, nineteenth, bag, profile
+
+        /// The five sections in the tab bar, and in the sidebar on two panes. Profile is not one of them: it opens from
+        /// the button at the top of Home.
+        static let barTabs: [Tab] = [.home, .play, .swing, .nineteenth, .bag]
 
         var id: String { rawValue }
 
@@ -16,6 +20,7 @@ final class GolferSession {
             switch self {
             case .home: return "Home"
             case .play: return "Play"
+            case .swing: return "Swing"
             case .nineteenth: return "19th Hole"
             case .bag: return "My Bag"
             case .profile: return "Profile"
@@ -26,6 +31,7 @@ final class GolferSession {
             switch self {
             case .home: return "house"
             case .play: return "flag"
+            case .swing: return "figure.golf"
             case .nineteenth: return "person.2"
             case .bag: return "bag"
             case .profile: return "person.crop.circle"
@@ -78,6 +84,8 @@ final class GolferSession {
     private(set) var paceNotice: PaceNotice?
 
     var selectedTab: Tab = .home
+    /// Where Back on Profile goes: the section the golfer was in when they opened it.
+    @ObservationIgnored private var tabBeforeProfile: Tab = .home
     /// Where "Tell me about your game" is: welcome page, one of the five steps, or the summary.
     var onboardingStage: OnboardingStage = .welcome
     /// 19th Hole sub-screen, kept here so fold and unfold never reset it.
@@ -550,9 +558,29 @@ final class GolferSession {
         return tendencies.recommendation(for: center, competitionMode: false)
     }
 
-    /// Back to the hole card on the Play tab.
-    func showHoleCard() {
-        app.selectCaddieMode(.holeCard)
+    /// Opens Profile from the button at the top of Home. Profile is not a tab, so Back returns to where the golfer was.
+    func openProfile() {
+        if selectedTab != .profile { tabBeforeProfile = selectedTab }
+        selectedTab = .profile
+    }
+
+    func closeProfile() {
+        selectedTab = tabBeforeProfile == .profile ? .home : tabBeforeProfile
+    }
+
+    /// Opens the Swing tab. Swing Coach is its own tab; it shows the locked view while Competition Mode is on.
+    func showSwing() {
+        selectedTab = .swing
+    }
+
+    /// Back to the on-course caddie on the Play tab.
+    func showPlay() {
+        selectedTab = .play
+    }
+
+    /// Applies launch arguments used by UI tests and screenshot runs: `--launch-swing-coach` opens the Swing tab.
+    func applyLaunchArguments() {
+        if AppSessionModel.isLaunchSwingCoach { selectedTab = .swing }
     }
 
     // MARK: Intents and lifecycle

@@ -13,8 +13,8 @@ final class AppSessionModel {
         let arguments = ProcessInfo.processInfo.arguments
         return arguments.contains(uiTestingResetArgument) || arguments.contains(GolferSession.uiTestResetArgument)
     }
-    /// Launch argument for UI tests and screenshots (`xcrun simctl launch … --launch-swing-coach`): opens The Caddie
-    /// on the Swing Coach. Only applied together with a fresh start, never over a restored session.
+    /// Launch argument for UI tests and screenshots (`xcrun simctl launch … --launch-swing-coach`): opens the Swing
+    /// tab. Only applied together with a fresh start, never over a restored session (see GolferSession.applyLaunchArguments).
     static let launchSwingCoachArgument = "--launch-swing-coach"
     static var isLaunchSwingCoach: Bool { ProcessInfo.processInfo.arguments.contains(launchSwingCoachArgument) }
 
@@ -46,7 +46,6 @@ final class AppSessionModel {
     var selectedHole: Int { state.selectedHole }
     var selectedPane: SessionPane { state.selectedPane }
     var leaderboardMode: LeaderboardMode { state.leaderboardMode }
-    var caddieMode: CaddieMode { state.caddieMode }
     var competitionMode: Bool { state.competitionMode }
     var playsLikeCalculator: PlaysLikeCalculator { PlaysLikeCalculator(competitionMode: state.competitionMode) }
 
@@ -56,18 +55,10 @@ final class AppSessionModel {
     func setCompetitionMode(_ on: Bool) {
         store.setCompetitionMode(on)
         if SwingCoachAccess.isLocked(competitionMode: on) {
-            // Switch away from Swing Coach and drop any imported clip, poses and stills from memory.
-            if store.state.caddieMode == .swingCoach { store.selectCaddieMode(.holeCard) }
+            // Drop any imported clip, poses and stills from memory. The Swing tab then shows the locked view.
             swingCoach.showSample()
         }
         refresh()
-    }
-
-    /// Applies launch arguments used by UI tests and screenshot runs.
-    func applyLaunchArguments() {
-        guard Self.isLaunchSwingCoach else { return }
-        selectPane(.caddie)
-        selectCaddieMode(.swingCoach)
     }
 
     func selectCourse(_ course: SpokaneCourse) {
@@ -83,11 +74,6 @@ final class AppSessionModel {
 
     func selectLeaderboardMode(_ mode: LeaderboardMode) {
         store.selectLeaderboardMode(mode)
-        refresh()
-    }
-
-    func selectCaddieMode(_ mode: CaddieMode) {
-        store.selectCaddieMode(mode)
         refresh()
     }
 

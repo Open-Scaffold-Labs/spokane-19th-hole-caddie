@@ -15,6 +15,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.openscaffoldlabs.spokanegolf.BuildConfig
@@ -37,9 +39,10 @@ import com.openscaffoldlabs.spokanegolf.ui.components.YbOutlineButton
 import kotlinx.coroutines.launch
 
 @Composable
-fun ProfileScreen(viewModel: AppViewModel, state: AppState) {
+fun ProfileScreen(viewModel: AppViewModel, state: AppState, onBack: () -> Unit) {
     TwoPane(
         left = {
+            YbOutlineButton("Back", onBack, Modifier.semantics { testTag = "profile.back" })
             ScreenTitle("Profile", "You, your account and your home course")
             AccountCard(viewModel, state)
             DetailsCard(viewModel, state)

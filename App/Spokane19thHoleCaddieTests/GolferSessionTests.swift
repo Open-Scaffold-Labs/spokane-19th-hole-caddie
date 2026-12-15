@@ -57,6 +57,45 @@ final class GolferSessionTests: XCTestCase {
         XCTAssertTrue((13...14).contains(session.profile.bag.count))
     }
 
+    // MARK: Tabs
+
+    func testTabBarIsHomePlaySwingNineteenthBagAndProfileIsNotInIt() {
+        XCTAssertEqual(GolferSession.Tab.barTabs, [.home, .play, .swing, .nineteenth, .bag])
+        XCTAssertFalse(GolferSession.Tab.barTabs.contains(.profile))
+        XCTAssertEqual(GolferSession.Tab.swing.title, "Swing")
+        XCTAssertEqual(GolferSession.Tab.swing.systemImage, "figure.golf")
+        XCTAssertEqual(GolferSession.Tab.swing.identifier, "tab.swing")
+    }
+
+    func testShowSwingAndShowPlaySwitchTabs() {
+        let (session, _) = makeSession(arguments: [GolferSession.uiTestSkipOnboardingArgument])
+        session.showSwing()
+        XCTAssertEqual(session.selectedTab, .swing)
+        session.showPlay()
+        XCTAssertEqual(session.selectedTab, .play)
+    }
+
+    func testProfileOpensFromHomeAndBackReturnsToWhereTheGolferWas() {
+        let (session, _) = makeSession(arguments: [GolferSession.uiTestSkipOnboardingArgument])
+        session.openProfile()
+        XCTAssertEqual(session.selectedTab, .profile)
+        session.closeProfile()
+        XCTAssertEqual(session.selectedTab, .home)
+
+        session.showSwing()
+        session.openProfile()
+        session.openProfile()
+        session.closeProfile()
+        XCTAssertEqual(session.selectedTab, .swing, "opening Profile twice still remembers the section before it")
+    }
+
+    func testClosingProfileWithoutOpeningItGoesHome() {
+        let (session, _) = makeSession(arguments: [GolferSession.uiTestSkipOnboardingArgument])
+        session.selectedTab = .profile
+        session.closeProfile()
+        XCTAssertEqual(session.selectedTab, .home)
+    }
+
     func testResetArgumentClearsEverythingPersisted() {
         let (first, _) = makeSession()
         first.updateProfile { $0.name = "Dale"; $0.onboarding.finish() }

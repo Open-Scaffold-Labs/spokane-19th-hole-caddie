@@ -8,7 +8,7 @@
 
 **CONTEXT:**
 - Engine (pure Swift, tested on Linux): `Packages/SpokaneGolfCore/Sources/SpokaneGolfCore/SwingCoach/` — models, keyframe detector, biomechanics analyzer, coach advisor + screen session state, labelled sample swing.
-- App (SwiftUI + Vision + AVFoundation): `App/Spokane19thHoleCaddie/SwingCoach/` — on-device extractor, observable model, overlay canvas, Swing Coach view and the Hole card / Swing Coach switcher.
+- App (SwiftUI + Vision + AVFoundation): `App/Spokane19thHoleCaddie/SwingCoach/` — on-device extractor, observable model, overlay canvas, Swing Coach view and the Swing tab wrapper (locked view during Competition Mode).
 - Camera: down-the-line or face-on, whole body in view. The view is auto-detected from the Address shoulder width (at least 0.8 of the torso-based estimate is face-on) and shown beside the frame ("Camera: Face on (auto)"); the golfer can force Down the line or Face on, or go back to Auto, and the clip is re-analyzed from the poses already in memory. Keyframes do not depend on the view.
 - Keyframes: Address is the last still frame before the backswing, Top the highest hands before the fastest downward hand move in the clip (so setup waggles and practice swings are ignored), Impact the first frame the hands have dropped 95% of the way to their lowest point, Finish the highest follow-through point.
 - Scale: 16 in shoulder width. Down the line that is 0.8 × the in-plane torso length at Address; face on (where the torso is foreshortened) it is the Address shoulder width itself.

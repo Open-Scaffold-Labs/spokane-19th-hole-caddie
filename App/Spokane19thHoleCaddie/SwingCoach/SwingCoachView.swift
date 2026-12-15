@@ -2,16 +2,18 @@ import PhotosUI
 import SpokaneGolfCore
 import SwiftUI
 
-/// Hole card or Swing Coach, inside The Caddie.
-struct CaddieModeSwitcher: View {
+/// The Swing tab: the on-device Swing Coach, or the locked view while Competition Mode is on (USGA Rule 4.3a).
+struct SwingTabView: View {
     @Environment(AppSessionModel.self) private var model
+    let layout: SwingCoachView.Layout
 
     var body: some View {
-        UnderlineTabs(
-            label: "Caddie view",
-            options: [(CaddieMode.holeCard, "Hole card"), (CaddieMode.swingCoach, "Swing Coach")],
-            selection: Binding(get: { model.caddieMode }, set: { model.selectCaddieMode($0) })
-        )
+        if model.swingCoachLocked {
+            SwingCoachLockedView()
+        } else {
+            SwingCoachView(layout: layout)
+                .screenRoot("swing.root")
+        }
     }
 }
 
@@ -25,6 +27,8 @@ struct SwingCoachView: View {
     }
 
     let layout: Layout
+    /// Two panes on the Swing tab have no sidebar, so the leading column starts with the sections list.
+    var showsSections = false
     @Environment(AppSessionModel.self) private var model
     @State private var pickerItem: PhotosPickerItem?
 
@@ -81,8 +85,10 @@ struct SwingCoachView: View {
 
     private var studyColumn: some View {
         VStack(alignment: .leading, spacing: 14) {
-            YardageHeader(title: "Swing Coach", subtitle: "The Caddie · down-the-line or face-on view")
-            CaddieModeSwitcher()
+            if showsSections {
+                SwingSectionsList()
+            }
+            YardageHeader(title: "Swing Coach", subtitle: "Down-the-line or face-on view")
             importBar
             if coach.isSample {
                 Text(SampleSwingSequence.label)
@@ -399,5 +405,42 @@ struct SwingCoachView: View {
             }
             .sheetCard()
         }
+    }
+}
+
+/// The five sections as buttons, shown at the top of the leading pane of the Swing tab on two panes, where there is no
+/// sidebar. Same look and identifiers (`tab.home` and so on) as the sidebar, so UI tests and the golfer find them.
+struct SwingSectionsList: View {
+    @Environment(GolferSession.self) private var session
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ForEach(GolferSession.Tab.barTabs) { tab in
+                let selected = session.selectedTab == tab
+                Button {
+                    session.selectedTab = tab
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: tab.systemImage)
+                            .frame(width: 24)
+                        Text(tab.title)
+                            .font(YardageBook.text(.body, weight: selected ? .semibold : .regular))
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(selected ? YardageBook.sheet : YardageBook.ink)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt, alignment: .leading)
+                    .background(selected ? YardageBook.booked : YardageBook.sheet, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tab.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier(tab.identifier)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("swing.sections")
     }
 }

@@ -24,6 +24,7 @@ struct HomeView: View {
     private var homeContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                profileButton
                 YardageHeader(title: greeting, subtitle: "Spokane municipal golf")
                 checklist
                 roundCard
@@ -42,6 +43,21 @@ struct HomeView: View {
         .scrollIndicators(.hidden)
         .floatingTabBarClearance()
         .screenRoot("home.root")
+    }
+
+    /// Opens Profile. Profile is not a tab, so this sits at the top of Home with a 44 pt tap target.
+    private var profileButton: some View {
+        HStack {
+            Spacer(minLength: 0)
+            Button {
+                session.openProfile()
+            } label: {
+                Label("Profile", systemImage: "person.crop.circle")
+            }
+            .buttonStyle(.yardage(.secondary))
+            .accessibilityLabel("Profile")
+            .accessibilityIdentifier("home.profileButton")
+        }
     }
 
     private var greeting: String {
@@ -104,10 +120,10 @@ struct HomeView: View {
             if session.profile.onboarding.wasSkipped || !session.profile.onboarding.isComplete {
                 session.rerunOnboarding()
             } else {
-                session.selectedTab = .profile
+                session.openProfile()
             }
         case .bag: session.selectedTab = .bag
-        case .homeCourse: session.selectedTab = .profile
+        case .homeCourse: session.openProfile()
         case .firstRound:
             if session.isRoundActive { session.selectedTab = .play } else { session.startRound(course: session.homeCourse) }
         case .voiceCaddie: session.selectedTab = .play
@@ -168,8 +184,7 @@ struct HomeView: View {
     private var shortcuts: some View {
         HStack(spacing: 8) {
             Button {
-                model.selectCaddieMode(.swingCoach)
-                session.selectedTab = .play
+                session.showSwing()
             } label: {
                 Label("Try Swing Coach", systemImage: "figure.golf")
                     .frame(maxWidth: .infinity)

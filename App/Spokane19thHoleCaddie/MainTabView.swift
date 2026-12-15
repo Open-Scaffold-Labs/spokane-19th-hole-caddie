@@ -1,9 +1,10 @@
 import SpokaneGolfCore
 import SwiftUI
 
-/// Five tabs: Home, Play, 19th Hole, My Bag, Profile.
+/// Five tabs: Home, Play, Swing, 19th Hole, My Bag. Profile is not a tab; it opens from the button at the top of Home.
 /// Below 760 pt wide it is a standard bottom tab bar. At 760 pt and up it is two panes: a sidebar of the five sections
-/// on the leading side and the chosen section on the trailing side, either side of the 80 pt fold keep-out band.
+/// on the leading side and the chosen section on the trailing side, either side of the 80 pt fold keep-out band. The
+/// Swing tab uses both panes.
 struct MainTabView: View {
     @Environment(AppSessionModel.self) private var model
     @Environment(GolferSession.self) private var session
@@ -14,17 +15,22 @@ struct MainTabView: View {
         @Bindable var session = session
         switch mode {
         case .singlePane:
-            TabView(selection: $session.selectedTab) {
-                ForEach(GolferSession.Tab.allCases) { tab in
-                    content(for: tab, layout: .compact)
-                        .floatingTabBarClearance()
-                        .tabItem { Label(tab.title, systemImage: tab.systemImage) }
-                        .tag(tab)
+            if session.selectedTab == .profile {
+                // Profile sits outside the tab bar; its Back button returns to the section the golfer came from.
+                content(for: .profile, layout: .compact)
+            } else {
+                TabView(selection: $session.selectedTab) {
+                    ForEach(GolferSession.Tab.barTabs) { tab in
+                        content(for: tab, layout: .compact)
+                            .floatingTabBarClearance()
+                            .tabItem { Label(tab.title, systemImage: tab.systemImage) }
+                            .tag(tab)
+                    }
                 }
+                .tint(YardageBook.booked)
+                .toolbarBackground(YardageBook.sheet, for: .tabBar)
+                .toolbarBackground(.visible, for: .tabBar)
             }
-            .tint(YardageBook.booked)
-            .toolbarBackground(YardageBook.sheet, for: .tabBar)
-            .toolbarBackground(.visible, for: .tabBar)
         case let .twoPane(leading, _, trailing):
             twoPane(leading: leading, trailing: trailing)
         }
@@ -36,7 +42,8 @@ struct MainTabView: View {
     private func content(for tab: GolferSession.Tab, layout: SwingCoachView.Layout) -> some View {
         switch tab {
         case .home: HomeView()
-        case .play: PlayTabView(layout: layout)
+        case .play: PlayView()
+        case .swing: SwingTabView(layout: layout)
         case .nineteenth: NineteenthHoleHubView()
         case .bag: MyBagView()
         case .profile: ProfileView()
@@ -47,12 +54,17 @@ struct MainTabView: View {
 
     private func twoPane(leading: PaneFrame, trailing: PaneFrame) -> some View {
         let band = CGFloat(trailing.minX - leading.maxX)
-        let swingFullWidth = session.selectedTab == .play && model.caddieMode == .swingCoach && !model.swingCoachLocked
+        let swingFullWidth = session.selectedTab == .swing && !model.swingCoachLocked
         return Group {
             if swingFullWidth {
-                // Swing Coach uses both panes: the frame on the leading side, the coach on the trailing side.
-                SwingCoachView(layout: .twoPane(leadingWidth: CGFloat(leading.width), bandWidth: band, trailingWidth: CGFloat(trailing.width)))
-                    .screenRoot("play.root")
+                // Swing Coach uses both panes: the frame on the leading side, the coach on the trailing side. The
+                // sections list sits at the top of the leading pane, wholly left of the fold band, so the golfer can
+                // always leave the Swing tab.
+                SwingCoachView(
+                    layout: .twoPane(leadingWidth: CGFloat(leading.width), bandWidth: band, trailingWidth: CGFloat(trailing.width)),
+                    showsSections: true
+                )
+                .screenRoot("swing.root")
             } else {
                 HStack(spacing: 0) {
                     SidebarView()
@@ -73,6 +85,7 @@ struct MainTabView: View {
 }
 
 /// Leading pane in two-pane mode: the five sections as large buttons plus where the golfer is right now.
+/// Profile is not listed; it opens from the button at the top of Home, as on iPhone.
 struct SidebarView: View {
     @Environment(AppSessionModel.self) private var model
     @Environment(GolferSession.self) private var session
@@ -83,7 +96,7 @@ struct SidebarView: View {
             VStack(alignment: .leading, spacing: 14) {
                 YardageHeader(title: "Spokane 19th Hole & Caddie", subtitle: "Hello, \(session.profile.displayFirstName)")
                 VStack(spacing: 6) {
-                    ForEach(GolferSession.Tab.allCases) { tab in
+                    ForEach(GolferSession.Tab.barTabs) { tab in
                         let selected = session.selectedTab == tab
                         Button {
                             session.selectedTab = tab

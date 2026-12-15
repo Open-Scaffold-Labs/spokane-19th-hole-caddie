@@ -214,7 +214,7 @@ final class SwingCoachTests: XCTestCase {
     }
 
     func testPillTitles() {
-        XCTAssertEqual(SwingCoachPrompt.allCases.map(\.pillTitle), ["How's my swing?", "Biggest fault?", "Drill for it", "Tour compare"])
+        XCTAssertEqual(SwingCoachPrompt.allCases.map(\.pillTitle), ["How's my swing?", "Biggest fault?", "Drill for it", "Coaching compare"])
     }
 
     func testQuickAskJumpsToKeyframeAndTogglesOverlays() throws {
