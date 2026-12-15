@@ -110,6 +110,12 @@ final class SpokaneAPIClient: Sendable {
         tokens.session().map { ($0.golferId, $0.tenantId) }
     }
 
+    /// The link friends open to join an outing: this server's address, /join/, and the code. The web page there
+    /// reads the code from the address, so the link works on any phone, app or no app.
+    func joinLink(forCode code: String) -> URL? {
+        configuration.joinLink(forCode: code)
+    }
+
     private func store(_ session: SyncAuthSession) {
         tokens.save(SpokaneStoredSession(token: session.token, golferId: session.golferId, tenantId: session.tenantId))
     }

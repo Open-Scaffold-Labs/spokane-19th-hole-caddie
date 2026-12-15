@@ -83,6 +83,13 @@ final class SpokaneSyncTests: XCTestCase {
         XCTAssertNil(SpokaneAPIConfiguration.fromBundle())
     }
 
+    func testTheJoinLinkIsTheServerAddressPlusTheCode() {
+        let config = SpokaneAPIConfiguration(baseURLString: "https://golf.example.com/")!
+        XCTAssertEqual(config.joinLink(forCode: "K7M2PQ")?.absoluteString, "https://golf.example.com/join/K7M2PQ")
+        let local = SpokaneAPIConfiguration(baseURLString: "http://localhost:8787")!
+        XCTAssertEqual(local.joinLink(forCode: "K7M2PQ")?.absoluteString, "http://localhost:8787/join/K7M2PQ")
+    }
+
     // MARK: Client
 
     func testRegisterStoresTheTokenAndSendsJSON() async throws {
@@ -630,5 +637,542 @@ final class SpokaneSyncTests: XCTestCase {
         let report = await coordinator.signOut()
         XCTAssertFalse(report.revocationSaved)
         XCTAssertFalse(report.serverRevoked)
+    }
+
+    // MARK: Shared-outing screen model
+
+    /// An outing view for the Shared-screen tests, with the knobs the trust rules care about.
+    private func sharedViewJSON(
+        creator: String = "golfer-a",
+        status: String = "open",
+        locked: Bool = false,
+        gamesVersion: String = "v1",
+        scores: String = "[]",
+        games: String = "[]",
+        settlementGames: String = "[]",
+        transfers: String = "[]",
+        scoreEvents: String = "[]"
+    ) -> String {
+        let lockFields = locked ? #", "gamesLocked": true, "gamesLockedAt": "2026-12-13T18:11:00Z""# : ""
+        return envelope(#"{"gamesVersion":"\#(gamesVersion)","outing":{"code":"K7M2PQ","courseSlug":"downriver","courseName":"Downriver","status":"\#(status)","scoringBasis":"gross-stroke-index-pending","scoringBasisLabel":"Gross (stroke index pending)","createdByGolferId":"\#(creator)","createdAt":"2026-12-13T18:00:00Z"\#(lockFields)},"players":[{"golferId":"golfer-a","name":"Dale","joinedAt":"2026-12-13T18:00:00Z"},{"golferId":"golfer-b","name":"Mike","joinedAt":"2026-12-13T18:01:00Z"}],"scores":\#(scores),"scoreEvents":\#(scoreEvents),"games":\#(games),"leaderboard":[],"settlement":{"scoringBasis":"gross-stroke-index-pending","scoringBasisLabel":"Gross (stroke index pending)","fromSnapshot":false,"games":\#(settlementGames),"netCents":[],"transfers":\#(transfers)}}"#)
+    }
+
+    private var meBody: String {
+        envelope(#"{"golferId":"golfer-a","tenantId":"tenant-1","email":"dale@example.org","name":"Dale"}"#, code: nil)
+    }
+
+    private var loginBody: String {
+        envelope(#"{"token":"\#(token)","expiresAt":"2027-01-12T18:00:00Z","golferId":"golfer-a","tenantId":"tenant-1"}"#, code: nil)
+    }
+
+    @MainActor
+    private func makeSharedModel(_ steps: [ScriptedTransport.Step], signedIn: Bool = true)
+        -> (SharedOutingModel, ScriptedTransport, InMemoryOutboxStore, UserDefaults, SpokaneAPIClient) {
+        let transport = ScriptedTransport(steps)
+        let tokens = InMemoryTokenStore(session: signedIn ? mySession : nil)
+        let client = SpokaneAPIClient(configuration: config, tokens: tokens, transport: transport)
+        let store = InMemoryOutboxStore()
+        let coordinator = SpokaneSyncCoordinator(client: client, store: store)
+        let defaults = UserDefaults(suiteName: "shared-model-tests-\(UUID().uuidString)")!
+        return (SharedOutingModel(client: client, coordinator: coordinator, defaults: defaults), transport, store, defaults, client)
+    }
+
+    @MainActor
+    func testAModelWithoutAClientIsUnavailableAndDoesNothing() async {
+        let defaults = UserDefaults(suiteName: "shared-model-tests-\(UUID().uuidString)")!
+        let model = SharedOutingModel(client: nil, coordinator: nil, defaults: defaults)
+        XCTAssertFalse(model.isAvailable)
+        XCTAssertFalse(model.isSignedIn)
+        await model.signIn(email: "dale@example.org", password: "0123456789")
+        await model.join(codeText: "K7M2PQ")
+        await model.appear()
+        XCTAssertNil(model.view)
+        XCTAssertNil(model.notice)
+    }
+
+    @MainActor
+    func testJoinFollowsTheOutingAndTheCodeSurvivesARelaunch() async throws {
+        let (model, transport, _, defaults, client) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON()),
+            .reply(status: 200, body: meBody),
+            .reply(status: 200, body: sharedViewJSON()),
+        ])
+        await model.join(codeText: "k7m-2pq")
+        XCTAssertEqual(model.view?.outing.code, "K7M2PQ")
+        XCTAssertEqual(model.savedCode, "K7M2PQ")
+        XCTAssertEqual(defaults.string(forKey: "spokane.sharedOutingCode.v1"), "K7M2PQ")
+        let join = try XCTUnwrap(transport.requests.first)
+        XCTAssertEqual(join.method, "POST")
+        XCTAssertEqual(join.url.absoluteString, "https://api.example.org/api/v1/outings/K7M2PQ/join")
+        // A relaunch (a fresh model over the same stores) re-reads the account and the outing on appear.
+        let relaunched = SharedOutingModel(client: client, coordinator: nil, defaults: defaults)
+        await relaunched.appear()
+        XCTAssertEqual(relaunched.accountEmail, "dale@example.org")
+        XCTAssertEqual(relaunched.view?.outing.code, "K7M2PQ")
+        XCTAssertEqual(transport.requests.last?.method, "GET")
+        XCTAssertEqual(transport.requests.last?.url.path, "/api/v1/outings/K7M2PQ")
+    }
+
+    @MainActor
+    func testABadJoinCodeNeverTouchesTheNetwork() async {
+        let (model, transport, _, _, _) = makeSharedModel([])
+        await model.join(codeText: "!!!")
+        XCTAssertEqual(model.notice, "That does not look like an outing code. Codes are 4 to 8 letters and digits.")
+        XCTAssertTrue(transport.requests.isEmpty)
+    }
+
+    @MainActor
+    func testAFailedJoinShowsTheServersMessageAndFollowsNothing() async {
+        let (model, _, _, defaults, _) = makeSharedModel([.reply(status: 404, body: error("not_found", "No outing has that code."))])
+        await model.join(codeText: "K7M2PQ")
+        XCTAssertEqual(model.notice, "No outing has that code.")
+        XCTAssertNil(model.view)
+        XCTAssertNil(defaults.string(forKey: "spokane.sharedOutingCode.v1"))
+    }
+
+    @MainActor
+    func testAVanishedOutingIsForgottenOnRefresh() async {
+        let (model, _, _, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON()),
+            .reply(status: 200, body: meBody),
+            .reply(status: 404, body: error("not_found", "That outing is no longer available.")),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        XCTAssertNotNil(model.view)
+        await model.appear()
+        XCTAssertNil(model.view)
+        XCTAssertNil(model.savedCode)
+        XCTAssertEqual(model.notice, "That outing is no longer available.")
+    }
+
+    @MainActor
+    func testSignInLoadsTheAccountAndTheSavedOuting() async {
+        let (model, _, _, defaults, _) = makeSharedModel([
+            .reply(status: 200, body: loginBody),
+            .reply(status: 200, body: meBody),
+            .reply(status: 200, body: sharedViewJSON()),
+        ], signedIn: false)
+        defaults.set("K7M2PQ", forKey: "spokane.sharedOutingCode.v1")
+        await model.signIn(email: "dale@example.org", password: "0123456789")
+        XCTAssertTrue(model.isSignedIn)
+        XCTAssertEqual(model.accountEmail, "dale@example.org")
+        XCTAssertEqual(model.view?.outing.code, "K7M2PQ")
+    }
+
+    @MainActor
+    func testARefusedSignInShowsTheServersMessage() async {
+        let (model, _, _, _, _) = makeSharedModel([
+            .reply(status: 401, body: error("unauthorized", "That email or password is incorrect.")),
+        ], signedIn: false)
+        await model.signIn(email: "dale@example.org", password: "wrong-password")
+        XCTAssertEqual(model.notice, "That email or password is incorrect.")
+        XCTAssertFalse(model.isSignedIn)
+    }
+
+    @MainActor
+    func testRegisterValidationStaysLocal() async {
+        let (model, transport, _, _, _) = makeSharedModel([], signedIn: false)
+        await model.register(name: "Dale", email: "dale@example.org", password: "short")
+        XCTAssertEqual(model.notice, "Passwords are at least 10 characters.")
+        await model.register(name: "Dale", email: "not-an-email", password: "0123456789")
+        XCTAssertEqual(model.notice, "That does not look like an email address.")
+        await model.register(name: "   ", email: "dale@example.org", password: "0123456789")
+        XCTAssertEqual(model.notice, "Enter your name so the group knows who you are.")
+        XCTAssertTrue(transport.requests.isEmpty)
+    }
+
+    @MainActor
+    func testRegisterSignsInRightAway() async throws {
+        let (model, transport, _, _, _) = makeSharedModel([.reply(status: 201, body: loginBody)], signedIn: false)
+        await model.register(name: "Dale", email: "dale@example.org", password: "0123456789")
+        XCTAssertTrue(model.isSignedIn)
+        let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(transport.requests.first?.body)) as? NSDictionary)
+        XCTAssertEqual(sent["name"] as? String, "Dale")
+        XCTAssertEqual(sent["email"] as? String, "dale@example.org")
+    }
+
+    @MainActor
+    func testEnteringAScoreSendsItAndReloadsTheCard() async throws {
+        let score = #"{"golferId":"golfer-a","hole":3,"strokes":5,"enteredByGolferId":"golfer-a","enteredAt":"2026-12-13T18:05:00Z"}"#
+        let (model, transport, _, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON()),
+            .reply(status: 200, body: sharedViewJSON(scores: "[\(score)]")),
+            .reply(status: 200, body: sharedViewJSON(scores: "[\(score)]")),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        await model.saveScore(hole: 3, strokes: 5)
+        XCTAssertEqual(model.score(golferId: "golfer-a", hole: 3), 5)
+        XCTAssertTrue(model.queued.isEmpty)
+        XCTAssertEqual(transport.requests.count, 3)
+        let put = transport.requests[1]
+        XCTAssertEqual(put.method, "PUT")
+        XCTAssertEqual(put.url.path, "/api/v1/outings/K7M2PQ/scores")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(put.body)) as? NSDictionary)
+        XCTAssertEqual(body, ["hole": 3, "strokes": 5] as NSDictionary)
+        XCTAssertEqual(transport.requests[2].method, "GET", "the card re-reads the outing after the score lands")
+    }
+
+    @MainActor
+    func testAnOfflineScoreWaitsThenGoesUpOnRefresh() async throws {
+        let score = #"{"golferId":"golfer-a","hole":3,"strokes":5,"enteredByGolferId":"golfer-a","enteredAt":"2026-12-13T18:05:00Z"}"#
+        let (model, transport, _, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON()),
+            .fail,
+            .reply(status: 200, body: sharedViewJSON(scores: "[\(score)]")),
+            .reply(status: 200, body: sharedViewJSON(scores: "[\(score)]")),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        await model.saveScore(hole: 3, strokes: 5)
+        XCTAssertEqual(model.queued.map(\.hole), [3])
+        XCTAssertEqual(model.queuedLine, "hole 3 (5)")
+        XCTAssertNil(model.score(golferId: "golfer-a", hole: 3), "the card never shows a score the group does not have")
+        await model.refresh()
+        XCTAssertTrue(model.queued.isEmpty)
+        XCTAssertEqual(model.score(golferId: "golfer-a", hole: 3), 5)
+        XCTAssertEqual(transport.requests.map(\.method), ["POST", "PUT", "PUT", "GET"], "the waiting score is retried before the re-read")
+    }
+
+    @MainActor
+    func testClearingYourOwnScoreSendsADeleteWithoutAGolferId() async throws {
+        let score = #"{"golferId":"golfer-a","hole":3,"strokes":5,"enteredByGolferId":"golfer-a","enteredAt":"2026-12-13T18:05:00Z"}"#
+        let (model, transport, _, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON(scores: "[\(score)]")),
+            .reply(status: 200, body: sharedViewJSON()),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        await model.clearScore(hole: 3, for: "golfer-a")
+        let request = try XCTUnwrap(transport.requests.last)
+        XCTAssertEqual(request.method, "DELETE")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.body)) as? NSDictionary)
+        XCTAssertEqual(body, ["hole": 3] as NSDictionary)
+        XCTAssertNil(model.score(golferId: "golfer-a", hole: 3))
+        XCTAssertEqual(model.notice, "Score cleared. It no longer counts, the clear is recorded in the outing's score history, and re-entering the hole brings the score back.")
+    }
+
+    @MainActor
+    func testTheCreatorClearingAnothersScoreSendsTheirGolferId() async throws {
+        let score = #"{"golferId":"golfer-b","hole":4,"strokes":6,"enteredByGolferId":"golfer-b","enteredAt":"2026-12-13T18:05:00Z"}"#
+        let (model, transport, _, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON(scores: "[\(score)]")),
+            .reply(status: 200, body: sharedViewJSON()),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        await model.clearScore(hole: 4, for: "golfer-b")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(transport.requests.last?.body)) as? NSDictionary)
+        XCTAssertEqual(body, ["hole": 4, "golferId": "golfer-b"] as NSDictionary)
+    }
+
+    @MainActor
+    func testANonCreatorCanNeverClearAnothersScore() async {
+        let score = #"{"golferId":"golfer-a","hole":3,"strokes":5,"enteredByGolferId":"golfer-a","enteredAt":"2026-12-13T18:05:00Z"}"#
+        let (model, transport, _, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON(creator: "golfer-b", scores: "[\(score)]")),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        XCTAssertFalse(model.canScore("golfer-b"), "not my card, not my outing")
+        XCTAssertTrue(model.canScore("golfer-a"), "my own card")
+        await model.clearScore(hole: 3, for: "golfer-b")
+        await model.saveScore(hole: 3, strokes: 4, for: "golfer-b")
+        XCTAssertEqual(transport.requests.count, 1, "only the join went out; the refused writes stayed local")
+        XCTAssertEqual(model.score(golferId: "golfer-a", hole: 3), 5)
+    }
+
+    @MainActor
+    func testSavingAGameSendsJustThatGameWithTheBaseVersion() async throws {
+        let (model, transport, _, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON()),
+            .reply(status: 200, body: sharedViewJSON(games: #"[{"gameKind":"skins","stakeCents":200,"enabled":true,"skinsCarryover":false,"nassauAutoPress":false}]"#)),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        await model.saveGame(SyncGameInput(gameKind: .skins, stakeCents: 200, enabled: true, skinsCarryover: false))
+        let request = try XCTUnwrap(transport.requests.last)
+        XCTAssertEqual(request.method, "PUT")
+        XCTAssertEqual(request.url.path, "/api/v1/outings/K7M2PQ/games")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.body)) as? NSDictionary)
+        XCTAssertEqual(body["baseVersion"] as? String, "v1", "the save says which terms it was based on")
+        let games = try XCTUnwrap(body["games"] as? [NSDictionary])
+        XCTAssertEqual(games, [["gameKind": "skins", "stakeCents": 200, "enabled": true, "skinsCarryover": false] as NSDictionary])
+    }
+
+    @MainActor
+    func testAStaleGamesSaveShowsTheRefusalAndReloadsTheTerms() async {
+        let (model, transport, _, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON()),
+            .reply(status: 409, body: error("games_changed", "Someone changed the stakes while you were editing. Nothing was saved. Choose which values to keep, then save again.")),
+            .reply(status: 200, body: sharedViewJSON(gamesVersion: "v2")),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        await model.saveGame(SyncGameInput(gameKind: .skins, stakeCents: 300, enabled: true))
+        XCTAssertEqual(model.notice, "Someone changed the stakes while you were editing. Nothing was saved. Choose which values to keep, then save again.")
+        XCTAssertEqual(transport.requests.last?.method, "GET", "a refused save re-reads the terms everyone sees")
+        XCTAssertEqual(model.view?.gamesVersion, "v2")
+    }
+
+    @MainActor
+    func testGamesEditBlockMirrorsTheTrustRules() async {
+        let guest = makeSharedModel([.reply(status: 200, body: sharedViewJSON(creator: "golfer-b"))]).0
+        await guest.join(codeText: "K7M2PQ")
+        XCTAssertEqual(guest.gamesEditBlock, "Only the person who started the outing can set its games. Everyone sees the same terms.")
+        let locked = makeSharedModel([.reply(status: 200, body: sharedViewJSON(locked: true))]).0
+        await locked.join(codeText: "K7M2PQ")
+        XCTAssertEqual(locked.gamesEditBlock, "The games locked when the first score was posted. Everyone is playing the terms shown here.")
+        let finished = makeSharedModel([.reply(status: 200, body: sharedViewJSON(status: "final"))]).0
+        await finished.join(codeText: "K7M2PQ")
+        XCTAssertEqual(finished.gamesEditBlock, "The outing is finished, so its games are settled.")
+        let open = makeSharedModel([.reply(status: 200, body: sharedViewJSON())]).0
+        await open.join(codeText: "K7M2PQ")
+        XCTAssertNil(open.gamesEditBlock, "the creator edits until the first score")
+    }
+
+    @MainActor
+    func testFinishingVoidsTheGamesThatCannotSettle() async throws {
+        let settlementGames = #"[{"gameKind":"nassau","stakeCents":500,"status":"settled","netCents":[]},{"gameKind":"wolf","stakeCents":100,"status":"needsSetup","netCents":[]}]"#
+        let (model, transport, _, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON(settlementGames: settlementGames)),
+            .reply(status: 200, body: sharedViewJSON(status: "final", settlementGames: settlementGames)),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        await model.finalizeOuting()
+        let request = try XCTUnwrap(transport.requests.last)
+        XCTAssertEqual(request.method, "POST")
+        XCTAssertEqual(request.url.path, "/api/v1/outings/K7M2PQ/finalize")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.body)) as? NSDictionary)
+        XCTAssertEqual(body, ["voidGames": ["wolf"]] as NSDictionary)
+        XCTAssertEqual(model.view?.outing.status, .final)
+        XCTAssertEqual(model.notice, "The outing is finished. The settlement is final and stays on the outing's record.")
+    }
+
+    @MainActor
+    func testSignOutDiscardsQueuedScoresAndForgetsTheOuting() async {
+        let (model, _, store, defaults, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON()),
+            .fail,
+            .reply(status: 200, body: envelope(#"{"signedOut":true}"#, code: nil)),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        await model.saveScore(hole: 3, strokes: 5) // offline: queued
+        XCTAssertEqual(model.pendingCount, 1)
+        await model.signOut()
+        XCTAssertFalse(model.isSignedIn)
+        XCTAssertNil(model.view)
+        XCTAssertNil(defaults.string(forKey: "spokane.sharedOutingCode.v1"))
+        XCTAssertEqual(model.notice, "Signed out. 1 score that had not reached the server was discarded.")
+        XCTAssertTrue(store.load().isEmpty, "the queued score was discarded, never sent under another account")
+    }
+
+    @MainActor
+    func testLeaveOutingIsLocalOnly() async {
+        let (model, transport, _, defaults, _) = makeSharedModel([.reply(status: 200, body: sharedViewJSON())])
+        await model.join(codeText: "K7M2PQ")
+        model.leaveOuting()
+        XCTAssertNil(model.view)
+        XCTAssertNil(defaults.string(forKey: "spokane.sharedOutingCode.v1"))
+        XCTAssertEqual(transport.requests.count, 1, "leaving sends nothing; the outing keeps the scores it has")
+    }
+
+    @MainActor
+    func testScoreHistoryAndTransfersReadLikeTheRecord() async throws {
+        let events = #"[{"golferId":"golfer-a","hole":3,"kind":"entered","strokes":5,"actorGolferId":"golfer-a","createdAt":"2026-12-13T18:05:00Z"},{"golferId":"golfer-b","hole":3,"kind":"cleared","actorGolferId":"golfer-a","createdAt":"2026-12-13T18:06:00Z"}]"#
+        let transfers = #"[{"from":"golfer-b","to":"golfer-a","cents":1250}]"#
+        let (model, _, _, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON(transfers: transfers, scoreEvents: events)),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        let history = try XCTUnwrap(model.view?.scoreEvents)
+        XCTAssertEqual(model.eventLine(history[0]), "Dale entered 5 on hole 3")
+        XCTAssertEqual(model.eventLine(history[1]), "Mike's hole 3 was cleared by Dale")
+        XCTAssertEqual(model.transferLines, ["Mike pays Dale $12.50"])
+        XCTAssertEqual(SharedOutingModel.toParString(0), "E")
+        XCTAssertEqual(SharedOutingModel.toParString(2), "+2")
+        XCTAssertEqual(SharedOutingModel.toParString(-1), "-1")
+    }
+
+    @MainActor
+    func testEmailAndPendingScoreRules() async throws {
+        XCTAssertTrue(SharedOutingModel.looksLikeEmail("dale@example.org"))
+        XCTAssertFalse(SharedOutingModel.looksLikeEmail("dale@example"))
+        XCTAssertFalse(SharedOutingModel.looksLikeEmail("dale example.org"))
+        XCTAssertFalse(SharedOutingModel.looksLikeEmail("dale@@example.org"))
+        XCTAssertFalse(SharedOutingModel.looksLikeEmail("@example.org"))
+
+        let (coordinator, _, store, tokens) = makeSharedCoordinator([.fail, .fail])
+        _ = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 1, strokes: 4)
+        tokens.save(golferB())
+        _ = try await coordinator.queueScore(outingCode: "K7M2PQ", hole: 2, strokes: 5)
+        let b = await coordinator.pendingScores(outingCode: "K7M2PQ")
+        XCTAssertEqual(b.map(\.hole), [2], "B sees only B's waiting scores")
+        tokens.save(mySession)
+        let a = await coordinator.pendingScores(outingCode: "k7m2pq")
+        XCTAssertEqual(a.map(\.hole), [1], "matching ignores the code's case")
+        let none = await coordinator.pendingScores(outingCode: "ABC234")
+        XCTAssertTrue(none.isEmpty)
+        XCTAssertEqual(store.load().count, 2, "both golfers' scores stay queued for their own authors")
+    }
+
+    // MARK: Mirroring the on-course card
+
+    @MainActor
+    func testOnCourseScoresMirrorIntoTheFollowedOuting() async throws {
+        let score = #"{"golferId":"golfer-a","hole":3,"strokes":5,"enteredByGolferId":"golfer-a","enteredAt":"2026-12-13T18:05:00Z"}"#
+        let (model, transport, _, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON()),
+            .reply(status: 200, body: sharedViewJSON(scores: "[\(score)]")),
+            .reply(status: 200, body: sharedViewJSON(scores: "[\(score)]")),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        let change = try XCTUnwrap(model.mirroredChanges([3: 5], course: .downriver))
+        XCTAssertEqual(change.code, "K7M2PQ")
+        XCTAssertEqual(change.holes, [3: 5])
+        await model.flushMirrored(change.holes, outingCode: change.code)
+        XCTAssertEqual(transport.requests.map(\.method), ["POST", "PUT", "GET"])
+        XCTAssertEqual(model.score(golferId: "golfer-a", hole: 3), 5)
+        XCTAssertNil(model.mirroredChanges([3: 5], course: .downriver), "the group already has this score")
+    }
+
+    @MainActor
+    func testMirroringStaysQuietForTheWrongCourseAndAFinishedOuting() async {
+        let (model, transport, _, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON()),
+            .reply(status: 200, body: sharedViewJSON(status: "final")),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        XCTAssertNil(model.mirroredChanges([3: 5], course: .esmeralda), "a round at another course is not this outing")
+        await model.refresh()
+        XCTAssertNil(model.mirroredChanges([3: 5], course: .downriver), "a finished outing takes no scores")
+        model.mirrorOwnCard([3: 5], course: .downriver)
+        XCTAssertEqual(transport.requests.map(\.method), ["POST", "GET"], "nothing went out but the join and the re-read")
+    }
+
+    @MainActor
+    func testUndoingALocalScoreNeverClearsTheGroups() async {
+        let score = #"{"golferId":"golfer-a","hole":3,"strokes":5,"enteredByGolferId":"golfer-a","enteredAt":"2026-12-13T18:05:00Z"}"#
+        let (model, transport, _, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON(scores: "[\(score)]")),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        // The local card lost the hole (undo); the group still has it, and the mirror leaves it alone.
+        XCTAssertNil(model.mirroredChanges([:], course: .downriver))
+        model.mirrorOwnCard([:], course: .downriver)
+        XCTAssertEqual(transport.requests.count, 1, "no clear ever rides the mirror")
+        XCTAssertEqual(model.score(golferId: "golfer-a", hole: 3), 5)
+    }
+
+    @MainActor
+    func testAMirroredScoreWaitsOfflineAndIsNotDoubled() async throws {
+        let score = #"{"golferId":"golfer-a","hole":3,"strokes":5,"enteredByGolferId":"golfer-a","enteredAt":"2026-12-13T18:05:00Z"}"#
+        let (model, transport, store, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON()),
+            .fail,
+            .fail,
+            .reply(status: 200, body: sharedViewJSON(scores: "[\(score)]")),
+            .reply(status: 200, body: sharedViewJSON(scores: "[\(score)]")),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        let first = try XCTUnwrap(model.mirroredChanges([3: 5], course: .downriver))
+        await model.flushMirrored(first.holes, outingCode: first.code)
+        XCTAssertEqual(model.queued.map(\.hole), [3], "offline: the mirrored score waits")
+        // The same card mirrors again before the server answered (another hole was logged, say).
+        let again = try XCTUnwrap(model.mirroredChanges([3: 5], course: .downriver))
+        await model.flushMirrored(again.holes, outingCode: again.code)
+        XCTAssertEqual(store.load().count, 1, "the waiting score is replaced, not doubled")
+        await model.refresh()
+        XCTAssertTrue(model.queued.isEmpty)
+        XCTAssertEqual(model.score(golferId: "golfer-a", hole: 3), 5)
+        XCTAssertEqual(transport.requests.map(\.method), ["POST", "PUT", "PUT", "PUT", "GET"])
+    }
+
+    @MainActor
+    func testMirroringNeedsAFollowedOutingAndStopsWhenItMovesOn() async {
+        let (model, transport, _, _, _) = makeSharedModel([], signedIn: false)
+        XCTAssertNil(model.mirroredChanges([3: 5], course: .downriver))
+        model.mirrorOwnCard([3: 5], course: .downriver)
+        XCTAssertTrue(transport.requests.isEmpty, "signed out and following nothing, the mirror is inert")
+
+        let (joined, joinedTransport, _, _, _) = makeSharedModel([.reply(status: 200, body: sharedViewJSON())])
+        await joined.join(codeText: "K7M2PQ")
+        joined.leaveOuting()
+        await joined.flushMirrored([3: 5], outingCode: "K7M2PQ")
+        XCTAssertEqual(joinedTransport.requests.count, 1, "a mirror started before leaving never lands after it")
+    }
+
+    @MainActor
+    func testTheFollowedOutingHasAJoinLink() async {
+        let (model, _, _, _, _) = makeSharedModel([.reply(status: 200, body: sharedViewJSON())])
+        XCTAssertNil(model.joinLink, "nothing followed yet")
+        await model.join(codeText: "K7M2PQ")
+        XCTAssertEqual(model.joinLink?.absoluteString, "https://api.example.org/join/K7M2PQ")
+    }
+
+    // MARK: Undo takes back what has not been sent
+
+    @MainActor
+    func testUndoingAQueuedMirrorTakesItBackBeforeItSends() async throws {
+        let (model, transport, store, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON()),
+            .fail, // the mirrored score finds no connection and waits
+            .reply(status: 200, body: sharedViewJSON()),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        await model.mirror([3: 5], course: .downriver)
+        XCTAssertEqual(store.load().pending.map(\.hole), [3], "offline: the mirrored score waits")
+        // Undo on the Play card: the hole leaves the card, so its waiting mirror is taken back.
+        await model.mirror([:], course: .downriver)
+        XCTAssertTrue(store.load().isEmpty, "undo takes back what the group never got")
+        XCTAssertTrue(model.queued.isEmpty)
+        XCTAssertEqual(transport.requests.map(\.method), ["POST", "PUT"], "nothing else went out, before or after")
+        // And it stays taken back: the next catch-up sends nothing and the group still has no hole 3.
+        await model.refresh()
+        XCTAssertEqual(transport.requests.map(\.method), ["POST", "PUT", "GET"])
+        XCTAssertNil(model.score(golferId: "golfer-a", hole: 3))
+    }
+
+    @MainActor
+    func testUndoThenReentrySendsOnlyTheFinalScore() async throws {
+        let score = #"{"golferId":"golfer-a","hole":3,"strokes":6,"enteredByGolferId":"golfer-a","enteredAt":"2026-12-13T18:07:00Z"}"#
+        let (model, transport, store, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON()),
+            .fail, // the first 5 finds no connection and waits
+            .reply(status: 200, body: sharedViewJSON(scores: "[\(score)]")),
+            .reply(status: 200, body: sharedViewJSON(scores: "[\(score)]")),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        await model.mirror([3: 5], course: .downriver)
+        await model.mirror([:], course: .downriver) // undo
+        await model.mirror([3: 6], course: .downriver) // re-entered, and now there is a connection
+        XCTAssertTrue(store.load().isEmpty)
+        XCTAssertEqual(transport.requests.map(\.method), ["POST", "PUT", "PUT", "GET"])
+        let sent = try XCTUnwrap(transport.requests[2].body)
+        XCTAssertTrue(String(data: sent, encoding: .utf8)?.contains("\"strokes\":6") == true,
+                      "the 5 was taken back before it could go; only the 6 ever reached the server")
+        XCTAssertEqual(model.score(golferId: "golfer-a", hole: 3), 6)
+    }
+
+    @MainActor
+    func testAnUndoAtAnotherCourseLeavesTheWaitingScoreAlone() async throws {
+        let (model, _, store, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON()),
+            .fail,
+        ])
+        await model.join(codeText: "K7M2PQ")
+        await model.mirror([3: 5], course: .downriver)
+        XCTAssertEqual(store.load().count, 1)
+        // A card at a different course is not this outing; its holes leaving says nothing about the waiting score.
+        await model.mirror([:], course: .esmeralda)
+        XCTAssertEqual(store.load().count, 1, "only an undo at the outing's own course takes a score back")
+    }
+
+    @MainActor
+    func testAScoreQueuedFromTheSharedScreenIsNotTakenBackByTheMirror() async throws {
+        let (model, _, store, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON()),
+            .fail, // the Shared screen's score finds no connection and waits
+            .fail, // still offline when the mirrored hole tries
+        ])
+        await model.join(codeText: "K7M2PQ")
+        await model.saveScore(hole: 3, strokes: 5) // entered on the Shared screen; the Play card never had it
+        XCTAssertEqual(store.load().pending.map(\.hole), [3])
+        await model.mirror([7: 4], course: .downriver)
+        XCTAssertEqual(Set(store.load().pending.map(\.hole)), [3, 7],
+                       "the mirror only takes back holes it saw leave the Play card")
     }
 }

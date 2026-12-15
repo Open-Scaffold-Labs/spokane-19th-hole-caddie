@@ -77,10 +77,20 @@ data class AppState(
     /** True when the Play card is for a different course than the shared outing, so its scores are never sent to the outing. */
     val sharedCourseMismatch: Boolean get() = sharedActive && shared?.view?.outing?.courseSlug != round.courseSlug
 
-    /** True when the server already holds this golfer's score for the hole. It can still be cleared (a tombstone on the record) via [AppController.clearSharedScore]. */
-    fun sharedScoreSent(hole: Int): Boolean {
+    /** True when the server already holds a score for the hole (the signed-in golfer's unless [golferId] says whose). It can still be cleared (a tombstone on the record) via [AppController.clearSharedScore]. */
+    fun sharedScoreSent(hole: Int, golferId: String? = null): Boolean {
+        val id = golferId ?: account?.golferId ?: return false
+        return sharedActive && shared?.view?.scores.orEmpty().any { it.golferId == id && it.hole == hole }
+    }
+
+    /**
+     * Who this phone may score for in the shared outing, while it is open: your own card, or anyone's when you
+     * started the outing — the same rule the web client and the iPhone app show, and the server enforces.
+     */
+    fun canEditSharedScore(golferId: String): Boolean {
+        val view = shared?.view ?: return false
         val me = account?.golferId ?: return false
-        return sharedActive && shared?.view?.scores.orEmpty().any { it.golferId == me && it.hole == hole }
+        return signedIn && !view.outing.isFinal && (golferId == me || view.outing.createdByGolferId == me)
     }
 
     /**
@@ -363,6 +373,24 @@ class AppController(private val deps: AppDependencies) {
     }
 
     /**
+     * Scores another player's card in the shared outing — only the person who started the outing can (the rule
+     * [AppState.canEditSharedScore] states and the server enforces). Queued exactly like the golfer's own scores and
+     * sent on the next flush; the card on screen is the server's view, so the score shows once the server has it.
+     * Scoring yourself goes through [setOwnScore], which also keeps this phone's cards.
+     */
+    fun setSharedScore(golferId: String, hole: Int, strokes: Int) {
+        val before = _state.value
+        if (!before.canEditSharedScore(golferId) || hole !in Scoring.HOLES || strokes !in Scoring.STROKES) return
+        if (golferId == before.account?.golferId) return setOwnScore(hole, strokes)
+        val shared = before.shared ?: return
+        if (before.sharedCourseMismatch) return notice(courseMismatchMessage(shared))
+        guarded {
+            sync?.enqueue(shared.code, hole, strokes, golferId)
+            refreshCounts()
+        }
+    }
+
+    /**
      * A voice score write: applies only when the round is still the one the command was issued in. Otherwise nothing is
      * written and the reply says so, so a late write never lands in a new round or on another course.
      */
@@ -415,10 +443,10 @@ class AppController(private val deps: AppDependencies) {
     }
 
     /** Null when it could not be done (the notice says why); [SyncCoordinator.CancelResult.NOTHING_WAITING] when there is no sharing to cancel. */
-    private fun cancelQueuedScore(code: String, hole: Int): SyncCoordinator.CancelResult? {
+    private fun cancelQueuedScore(code: String, hole: Int, golferId: String? = null): SyncCoordinator.CancelResult? {
         val coordinator = sync ?: return SyncCoordinator.CancelResult.NOTHING_WAITING
         return guarded {
-            coordinator.cancelQueued(code, hole).also { refreshCounts() }
+            coordinator.cancelQueued(code, hole, golferId).also { refreshCounts() }
         }
     }
 
@@ -610,30 +638,34 @@ class AppController(private val deps: AppDependencies) {
     }
 
     /**
-     * Clears the golfer's own score that the group already has: the server tombstones it (the clear stays on the
-     * outing's record), the leaderboard and the tab stop counting it, and re-entering the hole restores it. The card
-     * is cleared only after the server confirms, so the card and the group never disagree; a waiting write for the
-     * same hole is cancelled first so it cannot re-post after the clear.
+     * Clears a score the group already has: the server tombstones it (the clear stays on the outing's record), the
+     * leaderboard and the tab stop counting it, and re-entering the hole restores it. The card is cleared only after
+     * the server confirms, so the card and the group never disagree; a waiting write for the same hole is cancelled
+     * first so it cannot re-post after the clear. With [golferId] the outing's creator clears another player's score
+     * (the same rule the server enforces); only the golfer's own clear touches this phone's cards.
      */
-    fun clearSharedScore(hole: Int) {
+    fun clearSharedScore(hole: Int, golferId: String? = null) {
         val before = _state.value
         val shared = before.shared ?: return
-        if (hole !in Scoring.HOLES || !before.signedIn || before.sharedCourseMismatch || !before.sharedScoreSent(hole)) return
-        when (cancelQueuedScore(shared.code, hole)) {
+        val target = golferId ?: before.account?.golferId ?: return
+        if (hole !in Scoring.HOLES || !before.canEditSharedScore(target) || before.sharedCourseMismatch || !before.sharedScoreSent(hole, target)) return
+        when (cancelQueuedScore(shared.code, hole, golferId)) {
             // The waiting write could not be cancelled, so the score is left as it is; the notice says why.
             null -> return
             // ALREADY_SENT is fine here: the server-side clear below covers exactly what the server has.
             else -> Unit
         }
         guarded {
-            val view = requireSignedInClient().clearScore(OutingCode.parse(shared.code)!!, hole)
+            val view = requireSignedInClient().clearScore(OutingCode.parse(shared.code)!!, hole, golferId)
             saveShared(SharedOutingState(view.outing.code, view))
             // The delivered record's job (refusing a clear of a score the group has) is done: the clear just happened.
-            sync?.forgetDelivered(shared.code, hole)
-            update(round = _state.value.round.copy(scores = _state.value.round.scores - hole))
-            _state.value.localOuting?.let { local ->
-                val mine = local.scores[LocalOuting.YOU].orEmpty()
-                saveLocal(local.copy(scores = local.scores + (LocalOuting.YOU to (mine - hole))))
+            sync?.forgetDelivered(shared.code, hole, golferId)
+            if (golferId == null || golferId == before.account?.golferId) {
+                update(round = _state.value.round.copy(scores = _state.value.round.scores - hole))
+                _state.value.localOuting?.let { local ->
+                    val mine = local.scores[LocalOuting.YOU].orEmpty()
+                    saveLocal(local.copy(scores = local.scores + (LocalOuting.YOU to (mine - hole))))
+                }
             }
             notice(SHARED_SCORE_CLEARED_MESSAGE)
         }

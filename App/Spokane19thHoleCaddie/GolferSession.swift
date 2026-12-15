@@ -50,6 +50,9 @@ final class GolferSession {
     let app: AppSessionModel
     let locationManager: SpokaneLocationManager
     @ObservationIgnored private(set) var voice: VoiceCaddieController!
+    /// Set by the app entry point when sharing is available: after every change to the golfer's own card, the card
+    /// and its course go here so a followed shared outing gets the same scores. Nil in a local-only build.
+    @ObservationIgnored var sharedScoreSink: ((_ scores: [Int: Int], _ course: SpokaneCourse) -> Void)?
 
     private let profileStore: any ProfileStore
     private let journalStore: JSONFileJournalStore
@@ -415,9 +418,12 @@ final class GolferSession {
         recordScore(player: player, hole: hole, strokes: min(max(next, ScoreRules.strokeRange.lowerBound), ScoreRules.strokeRange.upperBound))
     }
 
+    /// The one funnel every change to the golfer's own card passes through (quick scoring, Voice Caddie, undo and
+    /// redo), which is why the shared-outing mirror hangs here and nowhere else.
     func syncGolferScores() {
         let derived = journal.holeScores(roundID: roundID)
         mutateRound { $0.syncGolferScores(derived) }
+        if let round = liveRound { sharedScoreSink?(derived, round.course) }
     }
 
     // MARK: Journal

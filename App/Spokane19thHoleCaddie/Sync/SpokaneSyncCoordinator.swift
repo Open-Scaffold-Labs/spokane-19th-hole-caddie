@@ -137,6 +137,15 @@ actor SpokaneSyncCoordinator {
     /// Every unsent score on the phone, whoever entered it.
     var pendingCount: Int { outbox.count }
 
+    /// The signed-in golfer's unsent scores for one outing, oldest first. Empty when sharing is off or nobody is
+    /// signed in. The Shared screen shows these as "waiting for a connection"; it never offers to clear them, because
+    /// the server does not have them yet.
+    func pendingScores(outingCode: String) -> [PendingScorePost] {
+        guard let identity = client?.identity else { return [] }
+        return outbox.pending(forAuthor: identity.golferId, tenantId: identity.tenantId)
+            .filter { $0.outingCode.uppercased() == outingCode.uppercased() }
+    }
+
     private func remainingForSignedInGolfer() -> Int {
         guard let identity = client?.identity else { return 0 }
         return outbox.pending(forAuthor: identity.golferId, tenantId: identity.tenantId).count
@@ -159,6 +168,38 @@ actor SpokaneSyncCoordinator {
             throw error
         }
         return await flush()
+    }
+
+    /// What taking back a still-unsent score did.
+    enum CancelResult: Equatable, Sendable {
+        /// The score was waiting and is gone; it can never reach the server now.
+        case cancelled
+        /// Nothing was waiting for that hole (it already went up, or was never queued).
+        case nothingWaiting
+        /// The queue file could not be rewritten, so the score is still waiting and may still go up.
+        case notSaved
+    }
+
+    /// Takes back one of the signed-in golfer's scores that has not reached the server yet — the on-course mirror's
+    /// half of an undo. Only a score still waiting in the queue can be taken back; what the server already has is not
+    /// in the queue, so the group's card can never be touched here. Another golfer's waiting scores are never matched.
+    @discardableResult
+    func cancelQueued(outingCode: String, hole: Int, golferId: String? = nil) -> CancelResult {
+        guard let identity = client?.identity else { return .nothingWaiting }
+        guard let post = outbox.pending(forAuthor: identity.golferId, tenantId: identity.tenantId)
+            .first(where: { $0.outingCode.uppercased() == outingCode.uppercased() && $0.hole == hole && $0.golferId == golferId })
+        else { return .nothingWaiting }
+        let before = outbox
+        outbox.remove(post)
+        do {
+            try store.save(outbox)
+            storageProblem = nil
+            return .cancelled
+        } catch {
+            outbox = before
+            storageProblem = "A waiting score could not be taken back on this phone, so it may still be sent."
+            return .notSaved
+        }
     }
 
     /// Sends the signed-in golfer's queued scores oldest first. Other golfers' scores are never touched. Stops at the first
@@ -252,5 +293,18 @@ enum SpokaneSyncServices {
     static func makeCoordinator(bundle: Bundle = .main, outboxURL: URL, tokens: SpokaneTokenStore) -> SpokaneSyncCoordinator {
         let client = SpokaneAPIConfiguration.fromBundle(bundle).map { SpokaneAPIClient(configuration: $0, tokens: tokens) }
         return SpokaneSyncCoordinator(client: client, store: FileOutboxStore(url: outboxURL))
+    }
+
+    /// Builds the Shared screen's model with the app's real stores: one client and one offline queue, shared by the
+    /// screen and (in a later phase) the on-course score sync. Without a `SpokaneAPIBaseURL` the model has no client
+    /// and the screen says sharing is off. The outbox's folder is created up front so the first save cannot fail.
+    /// Main-actor because the model is; the app's entry point is too.
+    @MainActor
+    static func makeSharedOutingModel(bundle: Bundle = .main, outboxURL: URL, tokens: any SpokaneTokenStore,
+                                      defaults: UserDefaults = .standard) -> SharedOutingModel {
+        try? FileManager.default.createDirectory(at: outboxURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let client = SpokaneAPIConfiguration.fromBundle(bundle).map { SpokaneAPIClient(configuration: $0, tokens: tokens) }
+        let coordinator = SpokaneSyncCoordinator(client: client, store: FileOutboxStore(url: outboxURL))
+        return SharedOutingModel(client: client, coordinator: coordinator, defaults: defaults)
     }
 }

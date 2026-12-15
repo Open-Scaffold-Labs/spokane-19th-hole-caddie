@@ -2,20 +2,26 @@ import SpokaneGolfCore
 import SwiftUI
 
 enum NineteenthMode: Hashable {
-    case myRound, sample
+    case myRound, shared, sample
 }
 
-/// The 19th Hole tab: the golfer's own games and tab for the live round, plus the fictional sample rounds from v1.
+/// The 19th Hole tab: the golfer's own games and tab for the live round, the shared outing with friends (in builds
+/// that talk to a server), plus the fictional sample rounds from v1.
 struct NineteenthHoleHubView: View {
     @Environment(AppSessionModel.self) private var model
     @Environment(GolferSession.self) private var session
+    @Environment(SharedOutingModel.self) private var shared
 
     var body: some View {
         @Bindable var session = session
+        // The Shared tab only exists when this build can reach a server; the shipped local app never shows it.
+        let tabs: [(NineteenthMode, String)] = shared.isAvailable
+            ? [(.myRound, "My round"), (.shared, "Shared"), (.sample, "Sample rounds")]
+            : [(.myRound, "My round"), (.sample, "Sample rounds")]
         VStack(spacing: 0) {
             UnderlineTabs(
                 label: "19th Hole view",
-                options: [(NineteenthMode.myRound, "My round"), (NineteenthMode.sample, "Sample rounds")],
+                options: tabs,
                 selection: $session.nineteenthMode
             )
             .padding(.horizontal, 16)
@@ -23,6 +29,12 @@ struct NineteenthHoleHubView: View {
             switch session.nineteenthMode {
             case .myRound:
                 MyRoundGamesView()
+            case .shared:
+                if shared.isAvailable {
+                    SharedOutingView()
+                } else {
+                    MyRoundGamesView()
+                }
             case .sample:
                 VStack(alignment: .leading, spacing: 4) {
                     SpokaneCoursePicker()

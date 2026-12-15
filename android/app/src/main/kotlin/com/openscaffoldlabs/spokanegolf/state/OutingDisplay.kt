@@ -17,6 +17,7 @@ import com.openscaffoldlabs.spokanegolf.core.WolfConfigError
 import com.openscaffoldlabs.spokanegolf.core.WolfDecision
 import com.openscaffoldlabs.spokanegolf.core.WolfEngine
 import com.openscaffoldlabs.spokanegolf.core.api.OutingView
+import com.openscaffoldlabs.spokanegolf.core.api.ScoreEvent
 import com.openscaffoldlabs.spokanegolf.data.LocalOuting
 import com.openscaffoldlabs.spokanegolf.data.WolfPick
 
@@ -49,6 +50,8 @@ data class OutingDisplay(
     val gamesLocked: Boolean = false,
     /** Shared outings only: who started the outing (the only one who can set its games). Null for a phone-only scorecard. */
     val createdByGolferId: String? = null,
+    /** Shared outings only: the append-only score record, oldest first. Empty for a phone-only scorecard. */
+    val scoreEvents: List<ScoreEvent> = emptyList(),
 ) {
     fun nameOf(id: String): String = players.firstOrNull { it.id == id }?.name ?: "Player"
 }
@@ -75,6 +78,7 @@ object OutingDisplays {
             transfers = view.settlement.transfers.map { Transfer(it.from, it.to, it.cents) },
             gamesLocked = view.outing.gamesLocked,
             createdByGolferId = view.outing.createdByGolferId,
+            scoreEvents = view.scoreEvents,
         )
     }
 

@@ -57,8 +57,9 @@ final class SyncModelsTests: XCTestCase {
             SyncScoreEvent.self,
             from: Data(#"{"golferId":"g1","hole":3,"kind":"restored","strokes":5,"actorGolferId":"g1","createdAt":"2026-12-13T19:05:00Z"}"#.utf8),
         )
+        let expectedDate = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-13T19:05:00Z"))
         XCTAssertEqual(entered, SyncScoreEvent(golferId: "g1", hole: 3, kind: .restored, strokes: 5, actorGolferId: "g1",
-                                               createdAt: XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-13T19:05:00Z"))))
+                                               createdAt: expectedDate))
     }
 
     func testSettlementFixtureIsWholeCentsThatSumToZero() throws {
