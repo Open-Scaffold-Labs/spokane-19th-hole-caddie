@@ -17,8 +17,10 @@
     "pg": "^8.23.1"
   },
   "devDependencies": {
+    "@types/jsdom": "^30.0.0",
     "@types/node": "^24.19.5",
     "@types/pg": "^8.23.1",
+    "jsdom": "^26.1.0",
     "typescript": "^5.9.3"
   }
 }

@@ -112,9 +112,10 @@ describe("web/lib.js outing helpers", () => {
     assert.deepEqual(drafts.skins, { enabled: true, stake: "5.50", skinsCarryover: false, nassauAutoPress: false });
     assert.equal(drafts.wolf?.enabled, false);
     drafts.nassau = { enabled: true, stake: "$10", skinsCarryover: true, nassauAutoPress: true };
-    const r = gamesRequest(drafts);
+    const r = gamesRequest(drafts, "v1");
     assert.ok(r.ok);
     if (r.ok) {
+      assert.equal(r.body.baseVersion, "v1");
       const games = r.body.games as Record<string, unknown>[];
       assert.equal(games.length, 6);
       assert.deepEqual(games[0], { gameKind: "nassau", stakeCents: 1000, enabled: true, nassauAutoPress: true });
@@ -126,7 +127,7 @@ describe("web/lib.js outing helpers", () => {
   it("names the game whose stake is not a valid amount", () => {
     const drafts = draftsFromGames([]);
     drafts.matchPlay = { enabled: true, stake: "1000.01", skinsCarryover: true, nassauAutoPress: false };
-    const r = gamesRequest(drafts);
+    const r = gamesRequest(drafts, "v1");
     assert.equal(r.ok, false);
     if (!r.ok) {
       assert.equal(r.kind, "matchPlay");
@@ -284,7 +285,7 @@ describe("web/lib.js someone else changed the stakes", () => {
     assert.equal(mine.drafts.skins!.stake, "7");
     assert.equal(reconcileGameDrafts(mine.base, mine.drafts, server).conflicts.length, 0);
     // The request after "mine" still carries integer cents.
-    const req = gamesRequest(mine.drafts);
+    const req = gamesRequest(mine.drafts, "v1");
     assert.ok(req.ok && req.body.games.some((g: any) => g.gameKind === "skins" && g.stakeCents === 700));
   });
 });
@@ -293,13 +294,13 @@ describe("web/lib.js a save refused because the games changed in between (T5)", 
   const game = (kind: string, stakeCents: number) => ({ gameKind: kind, stakeCents, enabled: true, skinsCarryover: true, nassauAutoPress: false });
   const seen = [game("skins", 500), game("nassau", 1000)];
 
-  it("the save request carries the version the draft is based on, and omits it when there is none", () => {
+  it("the save request always carries the version the draft is based on, and is not built without one", () => {
     const withVersion = gamesRequest(draftsFromGames(seen), "abc123");
     assert.ok(withVersion.ok && withVersion.body.baseVersion === "abc123");
     const without = gamesRequest(draftsFromGames(seen));
-    assert.ok(without.ok && !("baseVersion" in without.body));
+    assert.equal(without.ok, false);
     const empty = gamesRequest(draftsFromGames(seen), "");
-    assert.ok(empty.ok && !("baseVersion" in empty.body));
+    assert.equal(empty.ok, false);
   });
 
   it("a refusal carrying a stake both sides changed raises the same choice a poll would, and holds the old version back", () => {

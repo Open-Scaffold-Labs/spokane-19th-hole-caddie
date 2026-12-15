@@ -476,7 +476,7 @@ function drawGames(control) {
         g.kind === "nassau" ? h("label", { class: "check" }, h("input", { type: "checkbox", "data-game": g.kind, "data-field": "nassauAutoPress", checked: d.nassauAutoPress, disabled, onchange: (e) => { d.nassauAutoPress = e.target.checked; dirty(); } }), "Auto-press") : null),
       h("p", { class: line.className, "data-status": g.kind }, line.text));
   });
-  const save = h("button", { type: "submit", class: "btn btn-primary", disabled: final }, "Save games");
+  const save = h("button", { type: "submit", class: "btn btn-primary", disabled: control.final }, "Save games");
   const form = h("form", { class: "games", novalidate: true, onsubmit: async (e) => {
     e.preventDefault();
     if (state.conflicts.length) {

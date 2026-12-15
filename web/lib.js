@@ -186,13 +186,16 @@ export function draftsFromGames(games) {
 /**
  * The PUT /games body from the form, or a plain message for the first stake that is not a valid amount.
  * A blank stake is $0.
- * When [baseVersion] (the view's gamesVersion the draft is based on) is given it is sent along, so the server can refuse the
- * save if someone else changed the games since.
+ * [baseVersion] (the view's gamesVersion the draft is based on) is required and always sent, so the server can refuse the
+ * save if someone else changed the games since. Without one the request is not built (the server would answer 400).
  * @param {Record<string, GameDraft>} drafts
  * @param {string} [baseVersion]
- * @returns {{ ok: true, body: { games: object[], baseVersion?: string } } | { ok: false, message: string, kind: string }}
+ * @returns {{ ok: true, body: { games: object[], baseVersion: string } } | { ok: false, message: string, kind: string }}
  */
 export function gamesRequest(drafts, baseVersion) {
+  if (typeof baseVersion !== "string" || baseVersion === "") {
+    return { ok: false, message: "These games need a refresh before they can be saved. Reload the outing and try again.", kind: "version" };
+  }
   const games = [];
   for (const g of GAMES) {
     const d = drafts[g.kind];
@@ -210,7 +213,7 @@ export function gamesRequest(drafts, baseVersion) {
     if (g.kind === "nassau") entry.nassauAutoPress = d.nassauAutoPress;
     games.push(entry);
   }
-  return { ok: true, body: typeof baseVersion === "string" && baseVersion !== "" ? { games, baseVersion } : { games } };
+  return { ok: true, body: { games, baseVersion } };
 }
 
 // ---- someone else changed the stakes -------------------------------------------------------------------------------
