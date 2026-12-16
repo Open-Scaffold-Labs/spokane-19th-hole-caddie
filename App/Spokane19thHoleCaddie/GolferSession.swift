@@ -59,6 +59,9 @@ final class GolferSession {
     /// Set by the app entry point when sharing is available: after every change to the golfer's own card, the card
     /// and its course go here so a followed shared outing gets the same scores. Nil in a local-only build.
     @ObservationIgnored var sharedScoreSink: ((_ scores: [Int: Int], _ course: SpokaneCourse) -> Void)?
+    /// Fires when a round actually starts: the survey model warms the course cache on the server (phase 10).
+    /// Wired by the app entry point; nil in builds without a server, so starting a round stays purely local.
+    @ObservationIgnored var roundStartSurveySink: ((_ course: SpokaneCourse) -> Void)?
 
     private let profileStore: any ProfileStore
     private let journalStore: JSONFileJournalStore
@@ -279,6 +282,7 @@ final class GolferSession {
         persistRound()
         selectedTab = .play
         voice.refreshWake()
+        roundStartSurveySink?(course)
     }
 
     func requestEndRound() {

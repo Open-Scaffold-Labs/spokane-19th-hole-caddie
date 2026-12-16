@@ -33,6 +33,14 @@ extension SpokaneAPIClient {
         return try await send("GET", "/api/v1/courses/\(course.rawValue)/surveys/holes/\(hole)/green",
                               body: Optional<SyncSurveyGreen>.none, authorized: true).data
     }
+
+    /// Asks the server to warm all 18 holes of a course into its cache (202 Accepted; the walk runs server-side,
+    /// paced and budget-guarded, and repeated calls while one runs are a no-op there).
+    @discardableResult
+    func surveyPrefetch(course: SpokaneCourse) async throws -> SyncSurveyPrefetchStatus {
+        try await send("POST", "/api/v1/courses/\(course.rawValue)/surveys/prefetch",
+                       body: Optional<SyncSurveyPrefetchStatus>.none, authorized: true).data
+    }
 }
 
 /// Loads and holds the survey for the hole on screen. One entry per course+hole, in memory only, for the life of
@@ -66,12 +74,24 @@ final class CourseSurveyModel {
 
     private let client: SpokaneAPIClient?
     private var cache: [Key: State] = [:]
+    /// Courses already asked to warm their cache this session. The server dedupes too, but a golfer flipping between
+    /// holes should not re-POST on every appear.
+    private var prefetched: Set<SpokaneCourse> = []
 
     init(client: SpokaneAPIClient?) {
         self.client = client
     }
 
     var isConfigured: Bool { client != nil && client?.isSignedIn == true }
+
+    /// Best-effort cache warm at round start: fire-and-forget, silent on failure (a prefetch that cannot run
+    /// changes nothing — hole loads fall back to fetching one by one). Competition Mode sends nothing, the same
+    /// provider-level lock as `load`.
+    func prefetch(course: SpokaneCourse, competitionMode: Bool) async {
+        guard !competitionMode, let client, client.isSignedIn, !prefetched.contains(course) else { return }
+        prefetched.insert(course)
+        _ = try? await client.surveyPrefetch(course: course)
+    }
 
     func state(course: SpokaneCourse, hole: Int) -> State {
         cache[Key(course: course, hole: hole)] ?? (isConfigured ? .loading : .notConfigured)

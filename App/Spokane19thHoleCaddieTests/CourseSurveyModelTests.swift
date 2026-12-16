@@ -8,14 +8,20 @@ final class CourseSurveyModelTests: XCTestCase {
     /// Replies by URL path (the model asks for the map and the green concurrently, so order is not guaranteed).
     final class PathTransport: SpokaneHTTPTransport, @unchecked Sendable {
         private let lock = NSLock()
-        private(set) var paths: [String] = []
+        private(set) var requests: [SpokaneHTTPRequest] = []
         var mapReply: (status: Int, body: String) = (500, "{}")
         var greenReply: (status: Int, body: String) = (500, "{}")
+        var prefetchReply: (status: Int, body: String) = (500, "{}")
+
+        var paths: [String] { lock.withLock { requests.map(\.url.path) } }
 
         func send(_ request: SpokaneHTTPRequest) async throws -> SpokaneHTTPResponse {
-            let path = request.url.path
-            lock.withLock { paths.append(path) }
-            let reply = path.hasSuffix("/map") ? mapReply : greenReply
+            let reply = lock.withLock { () -> (status: Int, body: String) in
+                requests.append(request)
+                if request.url.path.hasSuffix("/map") { return mapReply }
+                if request.url.path.hasSuffix("/green") { return greenReply }
+                return prefetchReply
+            }
             return SpokaneHTTPResponse(status: reply.status, body: Data(reply.body.utf8))
         }
     }
@@ -132,5 +138,44 @@ final class CourseSurveyModelTests: XCTestCase {
             return XCTFail("expected loaded, got \(model.state(course: .downriver, hole: 7))")
         }
         XCTAssertNil(green)
+    }
+
+    // MARK: Prefetch (phase 10)
+
+    func testPrefetchPostsOncePerCoursePerSession() async {
+        let transport = PathTransport()
+        transport.prefetchReply = (202, envelope(#"{"state":"running","done":0,"total":36,"failed":0}"#))
+        let model = makeModel(transport)
+        await model.prefetch(course: .downriver, competitionMode: false)
+        await model.prefetch(course: .downriver, competitionMode: false)
+        await model.prefetch(course: .esmeralda, competitionMode: false)
+        let posts = transport.requests.filter { $0.method == "POST" }.map(\.url.path)
+        XCTAssertEqual(posts, ["/api/v1/courses/downriver/surveys/prefetch",
+                               "/api/v1/courses/esmeralda/surveys/prefetch"])
+    }
+
+    func testPrefetchIsSilentWhenLockedOfflineOrUnconfigured() async {
+        let locked = makeModel(PathTransport())
+        await locked.prefetch(course: .downriver, competitionMode: true)
+
+        let unsignedTransport = PathTransport()
+        let unsigned = makeModel(unsignedTransport, signedIn: false)
+        await unsigned.prefetch(course: .downriver, competitionMode: false)
+
+        let noClient = CourseSurveyModel(client: nil)
+        await noClient.prefetch(course: .downriver, competitionMode: false)
+
+        XCTAssertTrue(unsignedTransport.requests.isEmpty)
+    }
+
+    func testPrefetchFailureIsSwallowedAndNotRetried() async {
+        let transport = PathTransport()
+        transport.prefetchReply = (503, errorBody("surveys_budget_exhausted", "The monthly survey budget is spent."))
+        let model = makeModel(transport)
+        await model.prefetch(course: .downriver, competitionMode: false)
+        await model.prefetch(course: .downriver, competitionMode: false)
+        XCTAssertEqual(transport.requests.count, 1)
+        // A failed prefetch must not poison the per-hole loads.
+        XCTAssertEqual(model.state(course: .downriver, hole: 1), .loading)
     }
 }

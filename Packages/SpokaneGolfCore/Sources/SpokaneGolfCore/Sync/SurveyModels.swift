@@ -283,6 +283,21 @@ public struct SyncSurveyGreen: Codable, Equatable, Sendable {
     }
 }
 
+/// `POST/GET .../surveys/prefetch`: the server-side walk that warms every hole of a course into its cache.
+public struct SyncSurveyPrefetchStatus: Codable, Equatable, Sendable {
+    public let state: String
+    public let done: Int
+    public let total: Int
+    public let failed: Int
+
+    public init(state: String, done: Int, total: Int, failed: Int) {
+        self.state = state
+        self.done = done
+        self.total = total
+        self.failed = failed
+    }
+}
+
 /// ISO-8601 parsing that accepts both `…Z` and `…ss.SSSZ`, independent of the shared decoder's strategy.
 /// Formatters are built per call: they are not Sendable, and survey responses are rare enough that two short-lived
 /// formatters cost nothing next to the network round trip.

@@ -76,6 +76,21 @@ final class SpokaneSyncTests: XCTestCase {
         }
     }
 
+    /// Phase 10: the dev server on the same desk or LAN may be plain http; anything routable must be https.
+    func testPrivateLANAddressesMayUsePlainHTTP() {
+        XCTAssertEqual(SpokaneAPIConfiguration(baseURLString: "http://192.168.1.192:8787")?.baseURL.absoluteString, "http://192.168.1.192:8787")
+        XCTAssertEqual(SpokaneAPIConfiguration(baseURLString: "http://10.0.0.5:8787")?.baseURL.absoluteString, "http://10.0.0.5:8787")
+        XCTAssertEqual(SpokaneAPIConfiguration(baseURLString: "http://172.16.5.4:8787")?.baseURL.absoluteString, "http://172.16.5.4:8787")
+        XCTAssertEqual(SpokaneAPIConfiguration(baseURLString: "http://172.31.255.255")?.baseURL.absoluteString, "http://172.31.255.255")
+        XCTAssertEqual(SpokaneAPIConfiguration(baseURLString: "http://127.0.0.2:8787")?.baseURL.absoluteString, "http://127.0.0.2:8787")
+        // Near-misses that must stay rejected: just outside 172.16/12, routable lookalikes, malformed quads.
+        for bad in ["http://172.15.0.1", "http://172.32.0.1", "http://193.168.1.1", "http://192.168.1", "http://192.168.1.300", "http://192.168.001.1", "http://192.168.1.x"] {
+            XCTAssertNil(SpokaneAPIConfiguration(baseURLString: bad), bad)
+        }
+        // The same LAN addresses over https are of course fine.
+        XCTAssertNotNil(SpokaneAPIConfiguration(baseURLString: "https://192.168.1.192:8787"))
+    }
+
     func testShippedInfoPlistIsLocalOnly() {
         // Only meaningful inside the app's test bundle; the Linux harness has no Info.plist and skips it.
         guard Bundle.main.object(forInfoDictionaryKey: "CFBundleIdentifier") != nil else { return }
