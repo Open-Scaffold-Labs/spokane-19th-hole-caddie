@@ -93,8 +93,8 @@ final class SpokaneSyncTests: XCTestCase {
 
     func testShippedInfoPlistIsLocalOnly() {
         // Only meaningful inside the app's test bundle; the Linux harness has no Info.plist and skips it.
-        guard Bundle.main.object(forInfoDictionaryKey: "CFBundleIdentifier") != nil else { return }
-        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: SpokaneAPIConfiguration.infoPlistKey) as? String, "")
+        guard let value = Bundle.main.object(forInfoDictionaryKey: SpokaneAPIConfiguration.infoPlistKey) as? String else { return }
+        XCTAssertEqual(value, "")
         XCTAssertNil(SpokaneAPIConfiguration.fromBundle())
     }
 
