@@ -1,0 +1,125 @@
+import Foundation
+import Observation
+import SpokaneGolfCore
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+// Course surveys (phase 8): the two read calls the proxy exposes, and the model that feeds the Play-tab renderers.
+// The provider credential never touches the phone — the app calls our own server, which holds the key.
+//
+// License posture (TEAM.md, phase 8): survey data is display-only, kept in memory for the session and never written
+// to disk, logged, or sent anywhere else. The server enforces the ≤20 h cache and the monthly budget; the client
+// treats `surveys_budget_exhausted` as "back to the baked sketches until next month", not an error to wave at the
+// golfer.
+
+extension SpokaneAPIClient {
+    private static func requireHole(_ hole: Int) throws {
+        guard (1...18).contains(hole) else { throw SpokaneAPIError.invalidResponse }
+    }
+
+    /// The bundled hole survey: tee/green/centerline plus green surface, fairway, bunkers and water (any section
+    /// may be nil when the provider has nothing for it). 404 `surveys_no_data` surfaces as a server error like any
+    /// other refusal; the model below maps it to "no survey for this hole".
+    func surveyHoleMap(course: SpokaneCourse, hole: Int) async throws -> SyncSurveyHoleMap {
+        try Self.requireHole(hole)
+        return try await send("GET", "/api/v1/courses/\(course.rawValue)/surveys/holes/\(hole)/map",
+                              body: Optional<SyncSurveyHoleMap>.none, authorized: true).data
+    }
+
+    /// The 3D green grid for one hole.
+    func surveyGreen(course: SpokaneCourse, hole: Int) async throws -> SyncSurveyGreen {
+        try Self.requireHole(hole)
+        return try await send("GET", "/api/v1/courses/\(course.rawValue)/surveys/holes/\(hole)/green",
+                              body: Optional<SyncSurveyGreen>.none, authorized: true).data
+    }
+}
+
+/// Loads and holds the survey for the hole on screen. One entry per course+hole, in memory only, for the life of
+/// the app process (never persisted). Competition Mode locks the whole feature at this provider level: when it is
+/// on, no survey request is even attempted, so the round stays flat-GPS by construction rather than by courtesy.
+@MainActor
+@Observable
+final class CourseSurveyModel {
+    enum State: Equatable {
+        /// No `SpokaneAPIBaseURL`, or not signed in: survey maps are simply absent, the sketch carries the hole.
+        case notConfigured
+        case competitionLocked
+        case loading
+        case loaded(SyncSurveyHoleMap, SyncSurveyGreen?)
+        /// The hole has no survey, the phone is offline, or the month's survey budget is spent. Quiet fallback.
+        case unavailable(reason: UnavailableReason)
+    }
+
+    enum UnavailableReason: Equatable {
+        case noData
+        case offline
+        case budgetExhausted
+        case disabled
+        case other
+    }
+
+    struct Key: Hashable {
+        let course: SpokaneCourse
+        let hole: Int
+    }
+
+    private let client: SpokaneAPIClient?
+    private var cache: [Key: State] = [:]
+
+    init(client: SpokaneAPIClient?) {
+        self.client = client
+    }
+
+    var isConfigured: Bool { client != nil && client?.isSignedIn == true }
+
+    func state(course: SpokaneCourse, hole: Int) -> State {
+        cache[Key(course: course, hole: hole)] ?? (isConfigured ? .loading : .notConfigured)
+    }
+
+    /// Ensures the survey for this hole is loaded (or explains why it cannot be). Safe to call on every appear:
+    /// finished entries return at once, and a failure is retried only after the golfer changes holes and back.
+    func load(course: SpokaneCourse, hole: Int, competitionMode: Bool) async {
+        guard !competitionMode else {
+            cache[Key(course: course, hole: hole)] = .competitionLocked
+            return
+        }
+        guard let client, client.isSignedIn else {
+            cache[Key(course: course, hole: hole)] = .notConfigured
+            return
+        }
+        let key = Key(course: course, hole: hole)
+        switch cache[key] {
+        case .loaded, .loading: return
+        default: break
+        }
+        cache[key] = .loading
+        do {
+            async let mapCall = client.surveyHoleMap(course: course, hole: hole)
+            async let greenCall = client.surveyGreen(course: course, hole: hole)
+            let map = try await mapCall
+            // A hole can have a map but no green grid; the map still renders without the green card.
+            let green = try? await greenCall
+            cache[key] = .loaded(map, green)
+        } catch let error as SpokaneAPIError {
+            cache[key] = .unavailable(reason: Self.reason(for: error))
+        } catch {
+            cache[key] = .unavailable(reason: .other)
+        }
+    }
+
+    private static func reason(for error: SpokaneAPIError) -> UnavailableReason {
+        switch error {
+        case .offline: return .offline
+        case .notConfigured, .notSignedIn: return .disabled
+        case let .server(_, code, _):
+            switch code {
+            case "surveys_no_data": return .noData
+            case "surveys_budget_exhausted": return .budgetExhausted
+            case "surveys_disabled", "surveys_misconfigured": return .disabled
+            default: return .other
+            }
+        case .invalidResponse, .unsupportedSchema: return .other
+        }
+    }
+}

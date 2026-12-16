@@ -32,6 +32,9 @@ struct CaddieHoleCardContent: View {
             } else if let par = hole.par {
                 HoleIllustrationView(par: par)
             }
+            // The surveyed map and green, when the server has them (phase 8). Falls back to the sketch above
+            // silently when offline, unsigned, or unsurveyed; explains itself for Competition Mode and budget.
+            CourseSurveySectionView(course: course, hole: model.selectedHole)
 
             holeSelector(selected: hole.number)
             holeDetails(hole)

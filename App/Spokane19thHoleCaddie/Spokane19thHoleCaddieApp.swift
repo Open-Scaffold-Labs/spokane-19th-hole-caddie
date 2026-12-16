@@ -8,17 +8,22 @@ struct Spokane19thHoleCaddieApp: App {
     /// The Shared tab's model: sign-in, the followed outing and the offline score queue. Inert in a build with no
     /// server address (the shipped app), so the tab hides itself there.
     @State private var shared: SharedOutingModel
+    /// The Play tab's course-survey model (phase 8): surveyed hole maps and greens. Same inert-without-a-server
+    /// rule as Shared; the survey section stays hidden there.
+    @State private var surveys: CourseSurveyModel
 
     init() {
         let model = AppSessionModel()
         _model = State(initialValue: model)
         let session = GolferSession(app: model)
         _session = State(initialValue: session)
+        let tokens = KeychainTokenStore()
         let shared = SpokaneSyncServices.makeSharedOutingModel(
             outboxURL: LocalDataLocations.scoreOutboxURL,
-            tokens: KeychainTokenStore()
+            tokens: tokens
         )
         _shared = State(initialValue: shared)
+        _surveys = State(initialValue: SpokaneSyncServices.makeCourseSurveyModel(tokens: tokens))
         // Scores on the golfer's own card (quick scoring, Voice Caddie) also flow to the followed shared outing.
         session.sharedScoreSink = { scores, course in shared.mirrorOwnCard(scores, course: course) }
     }
@@ -29,6 +34,7 @@ struct Spokane19thHoleCaddieApp: App {
                 .environment(model)
                 .environment(session)
                 .environment(shared)
+                .environment(surveys)
         }
     }
 }

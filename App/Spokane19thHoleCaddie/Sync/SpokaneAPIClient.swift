@@ -259,7 +259,9 @@ final class SpokaneAPIClient: Sendable {
         return "/api/v1/outings/\(code.value)\(suffix)"
     }
 
-    private func send<Body: Encodable, Out: Codable & Equatable & Sendable>(
+    // Internal (not private) so the course-survey calls in CourseSurveySync.swift — this same folder, same guardrail —
+    // can ride the same request pipeline. Still invisible outside the app target.
+    func send<Body: Encodable, Out: Codable & Equatable & Sendable>(
         _ method: String, _ path: String, body: Body?, authorized: Bool, bearer: String? = nil
     ) async throws -> SpokaneSyncEnvelope<Out> {
         guard let url = configuration.url(for: path) else { throw SpokaneAPIError.notConfigured }

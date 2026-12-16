@@ -307,4 +307,12 @@ enum SpokaneSyncServices {
         let coordinator = SpokaneSyncCoordinator(client: client, store: FileOutboxStore(url: outboxURL))
         return SharedOutingModel(client: client, coordinator: coordinator, defaults: defaults)
     }
+
+    /// The Play tab's survey model (phase 8). Same client construction as everywhere else; with no server address it
+    /// has no client and the survey section simply never appears.
+    @MainActor
+    static func makeCourseSurveyModel(bundle: Bundle = .main, tokens: any SpokaneTokenStore) -> CourseSurveyModel {
+        let client = SpokaneAPIConfiguration.fromBundle(bundle).map { SpokaneAPIClient(configuration: $0, tokens: tokens) }
+        return CourseSurveyModel(client: client)
+    }
 }
