@@ -328,3 +328,57 @@ export async function finalizeOuting(c: Conn, outingId: string, voidKinds: GameK
 }
 
 export type GameInput = GameConfig;
+
+// ---- course surveys (phase 8) -----------------------------------------------------------------------------------
+// Session cache + spend ledger for the survey proxy. Payloads are display data with a hard expiry; the purge
+// deletes them for real. The ledger keeps the monthly budget cap across restarts. Both tables are tenant-scoped by
+// RLS like everything else.
+
+export async function getSurveyCache(c: Conn, key: string): Promise<{ payload: unknown; attribution: string; fetchedAt: Date } | null> {
+  const { rows } = await c.query(
+    `SELECT payload, attribution, fetched_at FROM ${S}.course_survey_cache WHERE cache_key = $1 AND expires_at > now()`,
+    [key],
+  );
+  const row = rows[0];
+  return row ? { payload: row.payload as unknown, attribution: row.attribution as string, fetchedAt: row.fetched_at as Date } : null;
+}
+
+export async function putSurveyCache(
+  c: Conn,
+  row: { key: string; payload: unknown; attribution: string; costMicros: number; expiresAt: Date },
+): Promise<void> {
+  await c.query(
+    `INSERT INTO ${S}.course_survey_cache (cache_key, tenant_id, payload, attribution, cost_micros, expires_at)
+     VALUES ($1, ${S}.app_tenant_id(), $2, $3, $4, $5)
+     ON CONFLICT (cache_key) DO UPDATE SET
+       payload = EXCLUDED.payload,
+       attribution = EXCLUDED.attribution,
+       cost_micros = EXCLUDED.cost_micros,
+       fetched_at = now(),
+       expires_at = EXCLUDED.expires_at`,
+    [row.key, JSON.stringify(row.payload), row.attribution, row.costMicros, row.expiresAt],
+  );
+}
+
+/** The license mechanism: expired payloads are deleted, for real. Returns how many rows went away. */
+export async function purgeSurveyCache(c: Conn): Promise<number> {
+  const { rows } = await c.query(`WITH gone AS (DELETE FROM ${S}.course_survey_cache WHERE expires_at <= now() RETURNING 1) SELECT count(*)::int AS n FROM gone`);
+  return rows[0]!.n as number;
+}
+
+export async function surveyMonthSpend(c: Conn, period: string): Promise<number> {
+  const { rows } = await c.query(`SELECT spent_micros FROM ${S}.course_survey_spend WHERE period = $1::date`, [period]);
+  return rows[0] ? Number(rows[0].spent_micros) : 0;
+}
+
+export async function addSurveySpend(c: Conn, period: string, micros: number): Promise<void> {
+  // Read-then-write inside the caller's transaction (the proxy serializes provider calls through one queue, and FOR
+  // UPDATE holds the row for any concurrent writer). House rule: no arithmetic in SQL text.
+  const { rows } = await c.query(`SELECT spent_micros FROM ${S}.course_survey_spend WHERE period = $1::date FOR UPDATE`, [period]);
+  const next = (rows[0] ? Number(rows[0].spent_micros) : 0) + micros;
+  await c.query(
+    `INSERT INTO ${S}.course_survey_spend (tenant_id, period, spent_micros) VALUES (${S}.app_tenant_id(), $1::date, $2)
+     ON CONFLICT (tenant_id, period) DO UPDATE SET spent_micros = EXCLUDED.spent_micros`,
+    [period, next],
+  );
+}

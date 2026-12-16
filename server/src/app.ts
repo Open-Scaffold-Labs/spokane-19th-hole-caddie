@@ -11,6 +11,7 @@ import { hashPassword, verifyPassword } from "./password.ts";
 import { RateLimiter } from "./rateLimit.ts";
 import { createStaticHandler } from "./static.ts";
 import * as repo from "./repo.ts";
+import { pgSurveyStore, SurveyProxy, type SurveyResult } from "./surveys.ts";
 import { hashToken, looksLikeToken, newSessionToken } from "./tokens.ts";
 import {
   expectObject, isUuid, normalizeEmail, oneOf, optionalBool, optionalString, requireInt, requireString, strictKeys, type Body,
@@ -89,10 +90,24 @@ export function createApp(config: Config, pool: Pool): Server {
     if (!ctx.session) throw unauthorized();
     return ctx.session;
   };
+  // Course surveys (phase 8): null unless the feature is enabled and keyed, and then every route below is live.
+  const surveyProxy = config.surveys ? new SurveyProxy(config as Config & { surveys: NonNullable<Config["surveys"]> }, pgSurveyStore(config, pool)) : null;
+
+  const surveyHandlers: Handler[] = !surveyProxy
+    ? []
+    : [
+        { method: "GET", pattern: /^\/api\/v1\/courses\/(?<slug>[^/]+)\/holes$/, auth: true, hasBody: false, run: (c) => surveyHoles(c.params.slug!) },
+        { method: "GET", pattern: /^\/api\/v1\/courses\/(?<slug>[^/]+)\/holes\/(?<hole>\d{1,2})\/map$/, auth: true, hasBody: false, run: (c) => surveyHoleMap(c.params.slug!, c.params.hole!) },
+        { method: "GET", pattern: /^\/api\/v1\/courses\/(?<slug>[^/]+)\/holes\/(?<hole>\d{1,2})\/green$/, auth: true, hasBody: false, run: (c) => surveyGreen(c.params.slug!, c.params.hole!) },
+        { method: "POST", pattern: /^\/api\/v1\/courses\/(?<slug>[^/]+)\/prefetch$/, auth: true, hasBody: false, run: (c) => surveyPrefetch(c.params.slug!) },
+        { method: "GET", pattern: /^\/api\/v1\/courses\/(?<slug>[^/]+)\/prefetch$/, auth: true, hasBody: false, run: (c) => surveyPrefetchStatus(c.params.slug!) },
+      ];
 
   const handlers: Handler[] = [
     { method: "GET", pattern: /^\/health$/, auth: false, hasBody: false, run: health },
+    { method: "GET", pattern: /^\/api\/v1\/config$/, auth: false, hasBody: false, run: clientConfig },
     { method: "GET", pattern: /^\/api\/v1\/courses$/, auth: false, hasBody: false, run: courses },
+    ...surveyHandlers,
     { method: "POST", pattern: /^\/api\/v1\/auth\/register$/, auth: false, hasBody: true, authLimited: true, run: (c) => register(c.body) },
     { method: "POST", pattern: /^\/api\/v1\/auth\/login$/, auth: false, hasBody: true, authLimited: true, run: (c) => login(c.body) },
     { method: "POST", pattern: /^\/api\/v1\/auth\/logout$/, auth: true, hasBody: false, run: (c) => logout(authed(c)) },
@@ -249,6 +264,42 @@ export function createApp(config: Config, pool: Pool): Server {
   async function courses() {
     const list = await withTx(pool, T, null, (c) => repo.listCourses(c));
     return { json: envelope({ courses: list }) };
+  }
+
+  async function clientConfig() {
+    return { json: envelope({ features: { courseSurveys: surveyProxy !== null } }) };
+  }
+
+  // ---- course surveys (phase 8) -----------------------------------------------------------------------------------
+  function slugFrom(raw: string): CourseSlug {
+    if (!isSpokaneCourseSlug(raw)) throw badRequest(NOT_A_SPOKANE_COURSE_MESSAGE, "not_a_spokane_course");
+    return raw;
+  }
+  function holeFrom(raw: string): number {
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 1 || n > 18) throw badRequest("Hole must be a whole number from 1 to 18.", "bad_hole");
+    return n;
+  }
+  function surveyBody(r: SurveyResult): Record<string, unknown> {
+    return { ...(r.payload as Record<string, unknown>), attribution: r.attribution, fetchedAt: r.fetchedAt, cached: r.cached };
+  }
+  async function surveyHoles(slug: string) {
+    const r = await surveyProxy!.holeList(slugFrom(slug));
+    return { json: envelope(surveyBody(r)) };
+  }
+  async function surveyHoleMap(slug: string, hole: string) {
+    const r = await surveyProxy!.holeMap(slugFrom(slug), holeFrom(hole));
+    return { json: envelope(surveyBody(r)) };
+  }
+  async function surveyGreen(slug: string, hole: string) {
+    const r = await surveyProxy!.green3d(slugFrom(slug), holeFrom(hole));
+    return { json: envelope(surveyBody(r)) };
+  }
+  async function surveyPrefetch(slug: string) {
+    return { status: 202, json: envelope(surveyProxy!.startPrefetch(slugFrom(slug))) };
+  }
+  async function surveyPrefetchStatus(slug: string) {
+    return { json: envelope(surveyProxy!.prefetchStatus(slugFrom(slug))) };
   }
 
   // ---- outings ---------------------------------------------------------------------------------------------------
