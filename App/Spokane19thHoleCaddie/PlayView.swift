@@ -386,6 +386,7 @@ struct PlayView: View {
                         .font(.system(size: 19, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: 68, height: 48)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(loadedSurvey != nil ? "Expand the satellite map to full screen" : "Recenter target crosshair")
@@ -400,6 +401,7 @@ struct PlayView: View {
                         .font(.system(size: 19, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: 68, height: 48)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Hole score and shot notes")

@@ -92,7 +92,13 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
     /// Controls that are on screen and tappable.
     private func visibleButtons(_ app: XCUIApplication) -> [XCUIElement] {
-        app.buttons.allElementsBoundByIndex.filter { $0.exists && $0.isHittable }
+        app.buttons.allElementsBoundByIndex.filter { button in
+            guard button.exists else { return false }
+            let f = button.frame
+            // Off-screen elements inside a scroll view can make isHittable raise "Activation point invalid".
+            guard !f.isEmpty, f.intersects(app.windows.firstMatch.frame) else { return false }
+            return button.isHittable
+        }
     }
 
     /// Static texts that are in the accessibility tree and have a real frame.
@@ -379,6 +385,7 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         bringIntoView(app, toggle)
         toggle.tap()
         XCTAssertEqual(toggle.value as? String, "On")
+        closePlayToolsIfOpen(app)
 
         openTab(app, "swing")
         XCTAssertTrue(anyElement(app, "swing.locked").waitForExistence(timeout: 10), "locked card missing in Competition Mode")
@@ -401,6 +408,7 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         let confirm = app.buttons["competition.confirmOff"]
         if confirm.waitForExistence(timeout: 3) { confirm.tap() }
         XCTAssertEqual(toggleAgain.value as? String, "Off")
+        closePlayToolsIfOpen(app)
         openTab(app, "swing")
         XCTAssertTrue(anyElement(app, "swing-sample-label").waitForExistence(timeout: 10), "Swing Coach should reopen when Competition Mode is off")
         XCTAssertFalse(anyElement(app, "swing.locked").exists)
@@ -656,6 +664,7 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         XCTAssertTrue(strokeIndex.waitForExistence(timeout: 5), "Play hole card shows Stroke index")
         assertAboveTabBar(app, strokeIndex, "Play Stroke index row")
         attachScreenshot("play-bottom")
+        closePlayToolsIfOpen(app)
 
         // 19th Hole, My Bag, Profile.
         openTab(app, "nineteenth")
