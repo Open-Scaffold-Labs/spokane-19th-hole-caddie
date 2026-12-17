@@ -422,6 +422,7 @@ struct PlayView: View {
                             .accessibilityHidden(true)
                     }
                     .frame(width: 68, height: 50)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Hole tools and settings")

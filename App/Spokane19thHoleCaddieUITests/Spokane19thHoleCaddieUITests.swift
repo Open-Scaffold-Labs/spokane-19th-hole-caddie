@@ -97,6 +97,9 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
             let f = button.frame
             // Off-screen elements inside a scroll view can make isHittable raise "Activation point invalid".
             guard !f.isEmpty, f.intersects(app.windows.firstMatch.frame) else { return false }
+            // Only controls whose center is on screen count: a control scrolled out of its scroll view can still
+            // report a window-intersecting frame, and isHittable raises "Activation point invalid" for it.
+            guard app.windows.firstMatch.frame.contains(CGPoint(x: f.midX, y: f.midY)) else { return false }
             return button.isHittable
         }
     }
