@@ -114,8 +114,17 @@ while the screen is open. Typing works too and is always there.
 * First run: the Voice Caddie card explains "Hey Spokane", what you can say and where your voice goes, once, with a "Got it"
   button. You can also say a setup sentence ("I'm a 14 handicap, I play Downriver, I hit my driver 240, I miss right") and
   the handicap range, home course, driver distance (which rebuilds the bag around it) and typical miss are filled in, then
-  read back to you. The Android app has no step-by-step setup screens like the iPhone's; voice setup is this card and
-  sentence.
+  read back to you.
+* First-run setup: a phone with no saved name, pass ID or handicap opens a choice, "Set up by voice" or "Enter by hand",
+  before anything else (`ui/screens/InitialSetupScreen.kt`; `MainActivity` turns the gate on, screen tests leave it off).
+  Voice asks name, Pass ID, handicap index, home course, driver carry, typical miss and favorite games out loud, listens
+  for each answer, says back what it heard, and ends in a review ("save", or "change handicap"). It can be switched to
+  typing at any time, a captured row can be tapped to change it by hand, and "skip", "repeat" and "go back" work. The
+  conversation, parsers and prompts are pure code in `core/.../onboarding/` (the same text and rules as the iPhone). A
+  denied microphone or a phone with no speech recognizer goes straight to the by-hand form with a one-line reason. Home
+  courses are only the four City courses. Skipping keeps defaults and is remembered (`Settings.initialSetupDone`), so setup
+  is not offered again. A handicap index such as 12.4 is mapped to the existing range; only the range is saved. Favorite
+  games are saved on the profile (`LocalProfile.favoriteGames`) but do not switch on any game yet.
 * Competition Mode: club and plays-like advice is refused, and a reply that already carried advice is hidden from the screen
   and never spoken again (including "repeat") the moment Competition Mode is on. The check is `VoiceCommandGate.mayReplay` in
   `:core`.
@@ -156,7 +165,7 @@ Coach clip from memory and returns to the hole card. All of it comes from one ga
 | Permission | Why | Asked |
 | --- | --- | --- |
 | `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` | Measure yards from where you stand. Used only while the Play tab is open, kept on the phone. | On the Play tab, with an explanation first |
-| `RECORD_AUDIO` | Hold to talk and "Hey Spokane". Only while the app is on screen. | When you tap "Allow microphone" in the Voice Caddie card; if refused, the card says so and offers the app settings, and typing still works |
+| `RECORD_AUDIO` | Voice setup, hold to talk and "Hey Spokane". Only while the app is on screen. | When you tap "Set up by voice" on first run, or "Allow microphone" in the Voice Caddie card; if refused, setup continues by hand with a one-line reason, and the card says so and offers the app settings, and typing still works |
 | `CAMERA` | Record a swing clip, with no audio. | When you tap "Record a swing" and then "Allow camera"; refusal shows a plain message and a way to the app settings; importing a video still works |
 | `INTERNET` | Only the optional Phase 0 API, and only after you set a server address. | Never asked; no call is made while the address is empty |
 

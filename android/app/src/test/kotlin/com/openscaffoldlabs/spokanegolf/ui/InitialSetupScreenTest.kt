@@ -20,6 +20,7 @@ import com.openscaffoldlabs.spokanegolf.state.AppViewModel
 import com.openscaffoldlabs.spokanegolf.ui.layout.FoldLayoutRules
 import com.openscaffoldlabs.spokanegolf.ui.layout.Hinge
 import com.openscaffoldlabs.spokanegolf.ui.theme.YardageBookTheme
+import com.openscaffoldlabs.spokanegolf.voice.enableOnDeviceRecognizerForTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,7 +33,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import org.robolectric.shadows.ShadowSpeechRecognizer
 
 /** First-run setup on the real app root: the choice screen, the by-hand form, and the gate that decides who sees it. */
 @RunWith(RobolectricTestRunner::class)
@@ -142,7 +142,7 @@ class InitialSetupScreenTest {
     }
 
     @Test fun voiceSetupShowsTheQuestionControlsAndTakesTypedAnswers() {
-        ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(true)
+        enableOnDeviceRecognizerForTest()
         shadowOf(ApplicationProvider.getApplicationContext<Application>()).grantPermissions(Manifest.permission.RECORD_AUDIO)
         show()
         tap("setup.voice.start")
