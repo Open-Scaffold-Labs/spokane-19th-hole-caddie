@@ -263,6 +263,24 @@ struct SatelliteLabelChip: View {
     }
 }
 
+/// Owns the full-screen satellite presentation. It lives in AppRootView, above the single-pane / two-pane switch,
+/// so turning an iPhone sideways (or folding the Duo) — which swaps the tab bar for the sidebar and rebuilds the
+/// Play tab — never closes the full-screen map the golfer has open.
+@MainActor
+@Observable
+final class SurveyFullScreenPresenter {
+    struct Request: Identifiable {
+        let id = UUID()
+        let layer: SatelliteHoleLayer
+        let title: String
+        let attribution: [String]
+    }
+
+    var request: Request?
+
+    func open(_ request: Request) { self.request = request }
+}
+
 /// The inline satellite card: a still picture of the whole hole (or the green) with an Expand button that opens the
 /// interactive full-screen view.
 struct SurveySatelliteHoleView: View {
@@ -273,7 +291,7 @@ struct SurveySatelliteHoleView: View {
     var framing: Framing = .wholeHole
     var title: String = ""
 
-    @State private var expanded = false
+    @Environment(SurveyFullScreenPresenter.self) private var fullScreen
 
     /// Corners MapKit keeps for its logo and legal link, and the Expand button: labels stay out of them.
     static func reservedAreas(size: CGSize, expandButton: Bool) -> [SurveyLabelLayout.Rect] {
@@ -294,7 +312,10 @@ struct SurveySatelliteHoleView: View {
                                      labelCenter: center, labelDistance: camera.distance, size: proxy.size,
                                      reserved: Self.reservedAreas(size: proxy.size, expandButton: framing == .wholeHole))
                     if framing == .wholeHole {
-                        Button { expanded = true } label: {
+                        Button {
+                            fullScreen.open(.init(layer: layer, title: title,
+                                                  attribution: map.attribution + (elevation?.attribution ?? [])))
+                        } label: {
                             Label("Expand", systemImage: "arrow.up.left.and.arrow.down.right")
                                 .font(YardageBook.text(.footnote, weight: .semibold))
                                 .foregroundStyle(YardageBook.ink)
@@ -314,9 +335,6 @@ struct SurveySatelliteHoleView: View {
             .clipShape(RoundedRectangle(cornerRadius: 4))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(framing == .wholeHole ? "survey.satellite" : "survey.satelliteGreen")
-            .fullScreenCover(isPresented: $expanded) {
-                SurveySatelliteFullScreenView(layer: layer, title: title, attribution: map.attribution + (elevation?.attribution ?? []))
-            }
         }
     }
 }

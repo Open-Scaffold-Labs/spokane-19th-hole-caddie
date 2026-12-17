@@ -28,6 +28,8 @@ struct AppRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @SceneStorage("spokane.session") private var sessionData = Data()
     @State private var didRestore = false
+    /// The full-screen satellite map, presented from here so a layout switch never dismisses it.
+    @State private var satelliteFullScreen = SurveyFullScreenPresenter()
 
     var body: some View {
         GeometryReader { proxy in
@@ -55,6 +57,10 @@ struct AppRootView: View {
             }
         }
         .background(YardageBook.paper.ignoresSafeArea())
+        .environment(satelliteFullScreen)
+        .fullScreenCover(item: $satelliteFullScreen.request) { request in
+            SurveySatelliteFullScreenView(layer: request.layer, title: request.title, attribution: request.attribution)
+        }
         .onAppear {
             guard !didRestore else { return }
             didRestore = true
