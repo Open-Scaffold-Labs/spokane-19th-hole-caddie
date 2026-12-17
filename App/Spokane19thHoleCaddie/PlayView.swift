@@ -445,6 +445,7 @@ struct PlayView: View {
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 48, height: DuoLayoutRules.minTouchTargetPt)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Previous hole")
@@ -471,6 +472,7 @@ struct PlayView: View {
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 48, height: DuoLayoutRules.minTouchTargetPt)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Next hole")
