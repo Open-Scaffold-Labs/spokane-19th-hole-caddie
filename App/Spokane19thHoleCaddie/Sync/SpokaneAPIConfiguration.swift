@@ -23,6 +23,8 @@ struct SpokaneAPIConfiguration: Equatable, Sendable {
         default: return nil
         }
         var cleaned = components
+        // Host names are case-insensitive; store a Bonjour name lowercased so the same Mac always gives the same URL.
+        if Self.isMDNSLocal(host) { cleaned.host = host.lowercased() }
         while cleaned.path.hasSuffix("/") { cleaned.path.removeLast() }
         guard let url = cleaned.url else { return nil }
         baseURL = url

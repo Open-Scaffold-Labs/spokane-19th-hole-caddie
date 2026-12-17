@@ -195,7 +195,7 @@ struct LabeledField: View {
     let identifier: String
     var keyboard: KeyboardKind = .text
 
-    enum KeyboardKind { case text, number }
+    enum KeyboardKind { case text, number, email }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -205,6 +205,8 @@ struct LabeledField: View {
             TextField(placeholder, text: $text)
                 .font(YardageBook.body)
                 .foregroundStyle(YardageBook.ink)
+                .keyboardType(keyboard == .number ? .numberPad : keyboard == .email ? .emailAddress : .default)
+                .textContentType(keyboard == .email ? .emailAddress : nil)
                 .textInputAutocapitalization(keyboard == .text ? .words : .never)
                 .autocorrectionDisabled()
                 .padding(.horizontal, 12)
