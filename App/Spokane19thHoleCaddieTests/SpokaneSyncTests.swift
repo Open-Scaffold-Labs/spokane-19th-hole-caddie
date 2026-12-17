@@ -91,6 +91,18 @@ final class SpokaneSyncTests: XCTestCase {
         XCTAssertNotNil(SpokaneAPIConfiguration(baseURLString: "https://192.168.1.192:8787"))
     }
 
+    /// Phase 11: a Bonjour name survives DHCP renumbering, so it is the preferred dev-server address.
+    func testBonjourLocalNamesMayUsePlainHTTP() {
+        XCTAssertEqual(SpokaneAPIConfiguration(baseURLString: "http://dales-macbook-pro-2.local:8787")?.baseURL.absoluteString,
+                       "http://dales-macbook-pro-2.local:8787")
+        XCTAssertEqual(SpokaneAPIConfiguration(baseURLString: "http://SERVER.local")?.baseURL.absoluteString, "http://server.local")
+        // Multi-label .local names are not a machine's advertised name; anything else ending differently is public.
+        for bad in ["http://a.b.local", "http://.local", "http://example.localdomain", "http://example.locally.com"] {
+            XCTAssertNil(SpokaneAPIConfiguration(baseURLString: bad), bad)
+        }
+        XCTAssertNotNil(SpokaneAPIConfiguration(baseURLString: "https://dales-macbook-pro-2.local:8787"))
+    }
+
     func testShippedInfoPlistIsLocalOnly() {
         // Only meaningful inside the app's test bundle; the Linux harness has no Info.plist and skips it.
         guard let value = Bundle.main.object(forInfoDictionaryKey: SpokaneAPIConfiguration.infoPlistKey) as? String else { return }
