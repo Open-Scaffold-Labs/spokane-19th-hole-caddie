@@ -138,6 +138,22 @@ final class CourseSurveyModelTests: XCTestCase {
         XCTAssertEqual(model.state(course: .downriver, hole: 7), .unavailable(reason: .budgetExhausted))
     }
 
+    func testMisconfiguredServerIsItsOwnReasonNotTurnedOff() async {
+        let transport = PathTransport()
+        transport.mapReply = (500, errorBody("surveys_misconfigured", "Course surveys are not configured correctly."))
+        let model = makeModel(transport)
+        await model.load(course: .downriver, hole: 7, competitionMode: false)
+        XCTAssertEqual(model.state(course: .downriver, hole: 7), .unavailable(reason: .misconfigured))
+    }
+
+    func testDisabledServerKeepsTheTurnedOffReason() async {
+        let transport = PathTransport()
+        transport.mapReply = (404, errorBody("surveys_disabled", "Course surveys are turned off."))
+        let model = makeModel(transport)
+        await model.load(course: .downriver, hole: 7, competitionMode: false)
+        XCTAssertEqual(model.state(course: .downriver, hole: 7), .unavailable(reason: .disabled))
+    }
+
     func testHoleWithoutSurveyIsQuietNoData() async {
         let transport = PathTransport()
         transport.mapReply = (404, errorBody("surveys_no_data", "No survey for this hole."))
