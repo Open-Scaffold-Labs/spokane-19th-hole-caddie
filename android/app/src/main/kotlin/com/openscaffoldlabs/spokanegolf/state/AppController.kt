@@ -19,6 +19,7 @@ import com.openscaffoldlabs.spokanegolf.core.api.OutingView
 import com.openscaffoldlabs.spokanegolf.core.api.Profile
 import com.openscaffoldlabs.spokanegolf.core.api.RegisterRequest
 import com.openscaffoldlabs.spokanegolf.core.api.SpokaneApiClient
+import com.openscaffoldlabs.spokanegolf.core.api.SurveySource
 import com.openscaffoldlabs.spokanegolf.core.api.SyncCoordinator
 import com.openscaffoldlabs.spokanegolf.core.api.TokenStore
 import com.openscaffoldlabs.spokanegolf.core.journal.ShotJournal
@@ -131,7 +132,7 @@ class AppController(private val deps: AppDependencies) {
     private val _state = MutableStateFlow(AppState())
     val state: StateFlow<AppState> = _state.asStateFlow()
 
-    private var client: SpokaneApiClient? = null
+    @Volatile private var client: SpokaneApiClient? = null
     @Volatile private var sync: SyncCoordinator? = null
     private var builtFor: String? = null
 
@@ -542,6 +543,12 @@ class AppController(private val deps: AppDependencies) {
     }
 
     private fun requireClient(): SpokaneApiClient = client ?: throw ApiException.NotConfigured()
+
+    /**
+     * The survey reads for the Play tab, or null when there is no server or nobody is signed in. Read-only calls that
+     * change nothing on the phone, so they run on their own background thread rather than the score lane.
+     */
+    fun surveySource(): SurveySource? = client?.takeIf { it.isSignedIn && _state.value.signedIn }
 
     // ---- Profile and bag -------------------------------------------------------------------------------------------
 

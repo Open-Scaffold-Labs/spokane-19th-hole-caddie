@@ -36,6 +36,12 @@
         android:theme="@style/Theme.SpokaneGolf"
         android:usesCleartextTraffic="${usesCleartext}">
 
+        <!-- Satellite hole view. The key comes from android/local.properties (MAPS_API_KEY) and is empty by default; with no
+             key the app never starts the map and draws the paper sketch instead. The map never shows the golfer's location. -->
+        <meta-data
+            android:name="com.google.android.geo.API_KEY"
+            android:value="${mapsApiKey}" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

@@ -24,6 +24,7 @@ class CompetitionGateTest {
         CompetitionGate.Feature.PLAYS_LIKE,
         CompetitionGate.Feature.VOICE_ADVICE,
         CompetitionGate.Feature.SWING_COACH,
+        CompetitionGate.Feature.COURSE_SURVEYS,
     )
 
     @Test fun plainDistancesScoresHolesAndStandingsStayAllowedInCompetition() {

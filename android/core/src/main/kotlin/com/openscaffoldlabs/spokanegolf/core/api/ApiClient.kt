@@ -4,6 +4,7 @@ import com.openscaffoldlabs.spokanegolf.core.BagEntry
 import com.openscaffoldlabs.spokanegolf.core.GameConfig
 import com.openscaffoldlabs.spokanegolf.core.GameKind
 import com.openscaffoldlabs.spokanegolf.core.OutingCode
+import com.openscaffoldlabs.spokanegolf.core.SpokaneCourseAllowlist
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.encodeToString
@@ -87,7 +88,7 @@ class SpokaneApiClient(
     baseUrl: String,
     private val tokens: TokenStore,
     private val transport: HttpTransport = UrlConnectionTransport(),
-) {
+) : SurveySource {
     private val base: String? = ApiBaseUrl.normalized(baseUrl)
 
     val isConfigured: Boolean get() = base != null
@@ -192,6 +193,23 @@ class SpokaneApiClient(
             FinalizeRequest(voidGames.ifEmpty { null }), FinalizeRequest.serializer(), OutingView.serializer(),
         )
 
+    // ---- Course surveys (phase 8) ---------------------------------------------------------------------------------
+    // The survey credential never touches the phone: these call our own server, which holds it. Only the four Spokane
+    // courses and holes 1 to 18 are ever asked for; anything else is refused here without a network call.
+
+    override fun surveyHoleMap(courseSlug: String, hole: Int): SurveyHoleMap =
+        get(surveyPath(courseSlug, hole, "map"), SurveyHoleMap.serializer())
+
+    override fun surveyGreen(courseSlug: String, hole: Int): SurveyGreen =
+        get(surveyPath(courseSlug, hole, "green"), SurveyGreen.serializer())
+
+    override fun surveyElevation(courseSlug: String, hole: Int): SurveyElevation =
+        get(surveyPath(courseSlug, hole, "elevation"), SurveyElevation.serializer())
+
+    /** Asks the server to warm all 18 holes of a course into its cache (202; the walk runs and is budget-guarded there). */
+    fun surveyPrefetch(courseSlug: String): SurveyPrefetchStatus =
+        call("POST", "/api/v1/courses/${checkedSlug(courseSlug)}/prefetch", null as Unit?, Unit.serializer(), SurveyPrefetchStatus.serializer())
+
     // ---- Plumbing --------------------------------------------------------------------------------------------------
 
     private fun store(session: AuthSession) {
@@ -241,5 +259,15 @@ class SpokaneApiClient(
             null
         }
         throw ApiException.Server(reply.status, error?.code ?: "http_${reply.status}", error?.message ?: ApiException.InvalidResponse().message)
+    }
+
+    private fun checkedSlug(courseSlug: String): String {
+        require(SpokaneCourseAllowlist.isAllowed(courseSlug)) { "Only the four City of Spokane courses have surveys." }
+        return courseSlug
+    }
+
+    private fun surveyPath(courseSlug: String, hole: Int, section: String): String {
+        require(hole in 1..18) { "Hole must be 1 to 18." }
+        return "/api/v1/courses/${checkedSlug(courseSlug)}/holes/$hole/$section"
     }
 }

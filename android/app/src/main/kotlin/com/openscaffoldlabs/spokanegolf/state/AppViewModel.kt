@@ -48,6 +48,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    /** Course surveys for the Play tab, in memory only for this app session (never written to disk). */
+    val surveys = com.openscaffoldlabs.spokanegolf.core.survey.CourseSurveyStore()
+
     /** Swing Coach results live here, in memory only, so they survive tab changes, rotation and folding. */
     val swingCoach = com.openscaffoldlabs.spokanegolf.swing.SwingCoachModel()
 
