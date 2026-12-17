@@ -47,12 +47,34 @@ struct CourseSurveySectionView: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("survey.loading")
-            case .notConfigured, .unavailable:
-                EmptyView()
+            // Diagnostic build (TestFlight 0.3.0 (5)): the two silent states get quiet on-card notes so a blank
+            // section can be told apart from a failed load on-device. Once the silent state is identified, these
+            // revert to `EmptyView()` — the sketch is meant to carry the hole in those cases.
+            case .notConfigured:
+                noteCard("Survey maps: sign in on the 19th Hole tab to load the surveyed hole.",
+                         identifier: "survey.notConfiguredNote")
+            case .unavailable(let reason):
+                noteCard(Self.unavailableText(reason), identifier: "survey.unavailableNote")
             }
         }
         .task(id: SurveyTaskKey(course: course, hole: hole, competition: session.competitionMode)) {
             await surveys.load(course: course, hole: hole, competitionMode: session.competitionMode)
+        }
+    }
+
+    /// Diagnostic wording for the normally-silent failure states (budget is handled above and keeps its own card).
+    private static func unavailableText(_ reason: CourseSurveyModel.UnavailableReason) -> String {
+        switch reason {
+        case .noData:
+            return "Survey maps: no survey for this hole yet — the sketch above has your numbers."
+        case .offline:
+            return "Survey maps: can't reach the clubhouse server from this phone."
+        case .budgetExhausted:
+            return "Survey maps are paused until next month's budget. The sketch above still has your numbers."
+        case .disabled:
+            return "Survey maps: the server has surveys turned off."
+        case .other:
+            return "Survey maps: something went wrong loading this hole."
         }
     }
 
