@@ -459,6 +459,7 @@ struct PlayView: View {
                     .foregroundStyle(.white)
                     .frame(minWidth: 96, minHeight: DuoLayoutRules.minTouchTargetPt)
                     .padding(.horizontal, 12)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Hole \(hole.number)")
