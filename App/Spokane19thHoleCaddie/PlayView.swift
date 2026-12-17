@@ -782,6 +782,8 @@ struct PlayView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { showHolePicker = false }
+                        .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
+                        .contentShape(Rectangle())
                 }
             }
         }
@@ -837,6 +839,8 @@ struct PlayView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { showGreenMap = false }
+                        .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
+                        .contentShape(Rectangle())
                 }
             }
         }
@@ -887,6 +891,8 @@ struct PlayView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { showWindSheet = false }
+                        .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
+                        .contentShape(Rectangle())
                 }
             }
         }
@@ -922,6 +928,8 @@ struct PlayView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { showScoreSheet = false }
+                        .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
+                        .contentShape(Rectangle())
                 }
             }
         }
@@ -943,6 +951,8 @@ struct PlayView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { showToolsSheet = false }
+                        .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
+                        .contentShape(Rectangle())
                 }
             }
         }
