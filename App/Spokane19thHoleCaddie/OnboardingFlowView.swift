@@ -2,10 +2,10 @@ import SpokaneGolfCore
 import SwiftUI
 
 enum OnboardingStage: Equatable {
-    case welcome, step, summary
+    case welcome, step, summary, voice
 }
 
-/// "Tell me about your game": welcome, five short steps and a summary. Skippable with defaults, and re-runnable from
+/// "Tell me about your game": welcome (voice or by hand), five short steps and a summary. Skippable with defaults, and re-runnable from
 /// Profile. Everything entered here is stored on this phone only. In two panes the questions stay in the leading pane
 /// and the trailing pane is a read-only recap, so nothing interactive sits across the fold.
 struct OnboardingFlowView: View {
@@ -18,19 +18,23 @@ struct OnboardingFlowView: View {
 
     var body: some View {
         Group {
-            switch mode {
-            case .singlePane:
-                column
-            case let .twoPane(leading, _, trailing):
-                HStack(spacing: 0) {
-                    column.frame(width: CGFloat(leading.width))
-                    Rectangle()
-                        .fill(YardageBook.hairline)
-                        .frame(width: 1)
-                        .frame(width: CGFloat(trailing.minX - leading.maxX))
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                    recap.frame(width: CGFloat(trailing.width))
+            if session.onboardingStage == .voice {
+                VoiceSetupView(mode: mode)
+            } else {
+                switch mode {
+                case .singlePane:
+                    column
+                case let .twoPane(leading, _, trailing):
+                    HStack(spacing: 0) {
+                        column.frame(width: CGFloat(leading.width))
+                        Rectangle()
+                            .fill(YardageBook.hairline)
+                            .frame(width: 1)
+                            .frame(width: CGFloat(trailing.minX - leading.maxX))
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                        recap.frame(width: CGFloat(trailing.width))
+                    }
                 }
             }
         }
@@ -73,7 +77,7 @@ struct OnboardingFlowView: View {
 
     private var headerTitle: String {
         switch session.onboardingStage {
-        case .welcome: return "Spokane 19th Hole & Caddie"
+        case .welcome, .voice: return "Spokane 19th Hole & Caddie"
         case .step: return session.profile.onboarding.currentStep.title
         case .summary: return "You're set"
         }
@@ -81,7 +85,7 @@ struct OnboardingFlowView: View {
 
     private var headerSubtitle: String {
         switch session.onboardingStage {
-        case .welcome: return "Municipal golf, your way"
+        case .welcome, .voice: return "Municipal golf, your way"
         case .step: return "Step \(session.profile.onboarding.stepNumber) of \(OnboardingState.stepCount)"
         case .summary: return "Check it over. You can change any of it later in Profile."
         }
@@ -90,7 +94,7 @@ struct OnboardingFlowView: View {
     @ViewBuilder
     private var stageContent: some View {
         switch session.onboardingStage {
-        case .welcome: welcome
+        case .welcome, .voice: welcome
         case .step:
             switch session.profile.onboarding.currentStep {
             case .nameAndPass: nameAndPass
@@ -116,9 +120,12 @@ struct OnboardingFlowView: View {
                 .buttonStyle(.yardage(.quiet))
                 .accessibilityIdentifier("onboarding.skip")
             Spacer(minLength: 0)
-            Button(nextTitle) { goNext() }
-                .buttonStyle(.yardage(.primary))
-                .accessibilityIdentifier("onboarding.next")
+            // The welcome page has its own two buttons, "Set up by voice" and "Enter by hand".
+            if session.onboardingStage != .welcome {
+                Button(nextTitle) { goNext() }
+                    .buttonStyle(.yardage(.primary))
+                    .accessibilityIdentifier("onboarding.next")
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -135,7 +142,7 @@ struct OnboardingFlowView: View {
 
     private var nextTitle: String {
         switch session.onboardingStage {
-        case .welcome: return "Get started"
+        case .welcome, .voice: return "Get started"
         case .step: return session.profile.onboarding.currentStep == .favoriteGames ? "Review" : "Next"
         case .summary: return "Finish"
         }
@@ -143,9 +150,8 @@ struct OnboardingFlowView: View {
 
     private func goNext() {
         switch session.onboardingStage {
-        case .welcome:
-            session.updateProfile { $0.onboarding.restart() }
-            session.onboardingStage = .step
+        case .welcome, .voice:
+            startByHand()
         case .step:
             if session.profile.onboarding.currentStep == .favoriteGames {
                 session.onboardingStage = .summary
@@ -159,7 +165,7 @@ struct OnboardingFlowView: View {
 
     private func goBack() {
         switch session.onboardingStage {
-        case .welcome: break
+        case .welcome, .voice: break
         case .step:
             if session.profile.onboarding.currentStep == .nameAndPass {
                 session.onboardingStage = .welcome
@@ -169,6 +175,16 @@ struct OnboardingFlowView: View {
         case .summary:
             session.onboardingStage = .step
         }
+    }
+
+    private func startByHand() {
+        session.updateProfile { $0.onboarding.restart() }
+        session.onboardingStage = .step
+    }
+
+    private func startByVoice() {
+        session.updateProfile { $0.onboarding.restart() }
+        session.onboardingStage = .voice
     }
 
     // MARK: Welcome
@@ -184,7 +200,20 @@ struct OnboardingFlowView: View {
                 benefit("person.2", "Nassau, Skins, Match Play, Stableford, Best Ball and Wolf, with the tab settled for you")
             }
             .sheetCard()
-            Text("Five quick questions, about a minute. Your name and Pass ID stay on this phone and are never sent anywhere.")
+            VStack(spacing: 8) {
+                Button { startByVoice() } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "mic")
+                        Text("Set up by voice")
+                    }
+                }
+                .buttonStyle(.yardage(.primary, fillsWidth: true))
+                .accessibilityIdentifier("onboarding.voice.start")
+                Button("Enter by hand") { startByHand() }
+                    .buttonStyle(.yardage(.secondary, fillsWidth: true))
+                    .accessibilityIdentifier("onboarding.manual.start")
+            }
+            Text("By voice, I ask each question out loud and listen for your answer. It runs on your iPhone and you can switch to typing any time. By hand takes five quick steps, about a minute. Your name and Pass ID stay on this phone and are never sent anywhere.")
                 .font(YardageBook.caption)
                 .foregroundStyle(YardageBook.quietInk)
         }

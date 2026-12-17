@@ -199,6 +199,26 @@ final class GolferSession {
         selectedTab = .home
     }
 
+    /// Voice setup finished: saves what it captured into the profile the manual form fills, then finishes setup.
+    func completeVoiceSetup(_ values: VoiceSetupValues) {
+        updateProfile { profile in
+            values.apply(to: &profile)
+            profile.onboarding.finish()
+        }
+        selectedTab = .home
+    }
+
+    /// Voice setup handed over to typing: keeps what was captured and opens the manual step for `focus`, or the manual
+    /// summary when the golfer switched from the review.
+    func continueSetupByHand(_ values: VoiceSetupValues, focus: VoiceSetupField?) {
+        updateProfile { profile in
+            values.apply(to: &profile)
+            profile.onboarding.restart()
+            profile.onboarding.currentStep = focus?.manualStep ?? .favoriteGames
+        }
+        onboardingStage = focus == nil ? .summary : .step
+    }
+
     func rerunOnboarding() {
         updateProfile { $0.onboarding.restart() }
         onboardingStage = .welcome

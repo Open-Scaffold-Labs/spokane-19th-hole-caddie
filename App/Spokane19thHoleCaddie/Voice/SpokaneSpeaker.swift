@@ -11,6 +11,8 @@ final class SpokaneSpeaker: VoiceReplyOutput {
         synthesizer.delegate = delegate
     }
 
+    var isSpeaking: Bool { synthesizer.isSpeaking }
+
     var isRoutePrivate: Bool {
         let privatePorts: [AVAudioSession.Port] = [.bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .headphones, .usbAudio, .airPlay, .carAudio]
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs

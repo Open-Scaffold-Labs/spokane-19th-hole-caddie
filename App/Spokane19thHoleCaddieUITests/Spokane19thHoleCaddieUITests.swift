@@ -25,10 +25,10 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
     /// Starts from a clean, onboarded state on Home: `-uiTestReset` clears everything saved and `-uiTestSkipOnboarding`
     /// seeds a default profile.
-    private func launch(skipOnboarding: Bool = true) -> XCUIApplication {
+    private func launch(skipOnboarding: Bool = true, extraArguments: [String] = []) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = skipOnboarding ? ["-uiTestReset", "-uiTestSkipOnboarding"] : ["-uiTestReset"]
+        app.launchArguments = (skipOnboarding ? ["-uiTestReset", "-uiTestSkipOnboarding"] : ["-uiTestReset"]) + extraArguments
         app.launch()
         let root = skipOnboarding ? "home.root" : "onboarding.root"
         XCTAssertTrue(anyElement(app, root).waitForExistence(timeout: 15), "\(root) never appeared")
@@ -521,11 +521,13 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
     func testOnboardingThroughProfileFlowWithScreenshots() {
         let app = launch(skipOnboarding: false)
 
-        // Welcome, then the five steps.
+        // Welcome offers voice or by hand; by hand opens the five steps.
+        let manual = app.buttons["onboarding.manual.start"]
         let next = app.buttons["onboarding.next"]
-        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        XCTAssertTrue(manual.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["onboarding.voice.start"].exists, "voice setup must be offered at the start")
         XCTAssertTrue(app.buttons["onboarding.skip"].exists, "onboarding must be skippable")
-        next.tap()
+        manual.tap()
         let name = app.textFields["onboarding.name"]
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         name.tap()
@@ -661,6 +663,53 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS 'Gross (stroke index pending)'")).allElementsBoundByIndex
         XCTAssertGreaterThanOrEqual(labels.count, 2, "one gross label per switched-on game")
         attachScreenshot("nineteenth-hole-gross")
+    }
+
+    /// Voice setup without a microphone (`-uiTestVoiceSetupNoMic`): the app explains, offers "Enter by hand", and still takes
+    /// typed answers through every question to the review, then saves.
+    func testVoiceSetupWithTypedAnswersReachesReviewAndSaves() {
+        let app = launch(skipOnboarding: false, extraArguments: ["-uiTestVoiceSetupNoMic"])
+        let start = app.buttons["onboarding.voice.start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(start.frame.height, minTarget - tolerance)
+        XCTAssertGreaterThanOrEqual(app.buttons["onboarding.manual.start"].frame.height, minTarget - tolerance)
+        start.tap()
+        XCTAssertTrue(anyElement(app, "onboarding.voice.question").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["onboarding.voice.manualFallback"].waitForExistence(timeout: 5), "no microphone must offer Enter by hand")
+        XCTAssertTrue(app.buttons["onboarding.voice.typing"].exists)
+        let text = app.textFields["onboarding.voice.text"]
+        for answer in ["Dale", "skip", "twelve point four", "downriver", "two fifty", "I slice it", "nassau and skins"] {
+            XCTAssertTrue(text.waitForExistence(timeout: 5))
+            text.tap()
+            text.typeText(answer + "\n")
+        }
+        let save = app.buttons["onboarding.voice.save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 10), "the review must offer Save")
+        XCTAssertTrue(anyElement(app, "onboarding.voice.row.homeCourse").exists)
+        attachScreenshot("voice-setup-review")
+        dismissKeyboard(app)
+        save.tap()
+        XCTAssertTrue(anyElement(app, "home.root").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Dale'")).firstMatch.waitForExistence(timeout: 5), "greeting uses the spoken name")
+    }
+
+    /// Tapping a captured row hands that field to the manual form with what was captured so far.
+    func testVoiceSetupSwitchToTypingContinuesInTheManualForm() {
+        let app = launch(skipOnboarding: false, extraArguments: ["-uiTestVoiceSetupNoMic"])
+        let start = app.buttons["onboarding.voice.start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        start.tap()
+        let text = app.textFields["onboarding.voice.text"]
+        XCTAssertTrue(text.waitForExistence(timeout: 10))
+        text.tap()
+        text.typeText("Dale\n")
+        dismissKeyboard(app)
+        let typing = app.buttons["onboarding.voice.typing"]
+        XCTAssertTrue(typing.waitForExistence(timeout: 5))
+        typing.tap()
+        let name = app.textFields["onboarding.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 10), "switching to typing opens the manual form")
+        XCTAssertEqual(name.value as? String, "Dale", "what was said stays filled in")
     }
 
     func testSkippingOnboardingKeepsDefaultsAndRerunComesBack() {
