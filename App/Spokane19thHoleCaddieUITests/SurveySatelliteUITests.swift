@@ -50,8 +50,6 @@ final class SurveySatelliteUITests: XCTestCase {
         while Date() < deadline, app.windows.firstMatch.frame.width < app.windows.firstMatch.frame.height {
             Thread.sleep(forTimeInterval: 0.25)
         }
-        Thread.sleep(forTimeInterval: 2)
-        app.descendants(matching: .any)["play.root"].swipeUp()
         Thread.sleep(forTimeInterval: 6)
         attach("satellite-landscape")
 
@@ -66,5 +64,8 @@ final class SurveySatelliteUITests: XCTestCase {
                 XCTAssertFalse(satellite.frame.intersects(band), "the satellite map crosses the fold band")
             }
         }
+        app.descendants(matching: .any)["play.root"].swipeUp()
+        Thread.sleep(forTimeInterval: 6)
+        attach("satellite-landscape-scrolled")
     }
 }
