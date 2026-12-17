@@ -509,9 +509,14 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
     private func dismissKeyboard(_ app: XCUIApplication) {
         guard app.keyboards.count > 0 else { return }
-        for label in ["Return", "return", "Done", "done", "Go", "Search"] where app.keyboards.buttons[label].exists {
-            app.keyboards.buttons[label].tap()
-            break
+        // Right after a typed return submits an answer the keyboard can be on its way out (seen on iPhone Duo), so a key
+        // that exists at the check can be gone by the tap, which fails the test. Only tap a key that is still hittable.
+        for label in ["Return", "return", "Done", "done", "Go", "Search"] {
+            let key = app.keyboards.buttons[label]
+            if key.exists && key.isHittable {
+                key.tap()
+                break
+            }
         }
         if app.keyboards.count > 0 { app.swipeDown() }
     }
