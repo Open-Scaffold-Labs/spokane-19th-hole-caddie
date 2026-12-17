@@ -115,6 +115,9 @@ struct PlayView: View {
         targetPoint = HoleShotPlanner.defaultTarget(holeLengthYards: holeLengthYards, driverCarryYards: driverCarryYards)
     }
 
+    /// Room under the bottom hole switcher so the floating tab bar never covers it.
+    private var compactBottomClearance: CGFloat { 64 }
+
     // MARK: Compact Portrait HUD
 
     private var compactHUD: some View {
@@ -144,6 +147,7 @@ struct PlayView: View {
                 bottomHoleSwitcher
                     .padding(.bottom, 12)
             }
+            .padding(.bottom, compactBottomClearance)
         }
     }
 
@@ -240,10 +244,12 @@ struct PlayView: View {
                             .foregroundStyle(PlayHUDPalette.mutedLight)
                             .accessibilityHidden(true)
                     }
-                    .frame(minWidth: 44, minHeight: DuoLayoutRules.minTouchTargetPt)
                     .padding(.horizontal, 8)
+                    .frame(minWidth: 48, minHeight: DuoLayoutRules.minTouchTargetPt)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .fixedSize()
                 .accessibilityLabel("Select hole, currently hole \(hole.number)")
                 .accessibilityIdentifier("play.hud.holeDropdown")
 
