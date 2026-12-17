@@ -99,6 +99,7 @@ export function createApp(config: Config, pool: Pool): Server {
         { method: "GET", pattern: /^\/api\/v1\/courses\/(?<slug>[^/]+)\/holes$/, auth: true, hasBody: false, run: (c) => surveyHoles(c.params.slug!) },
         { method: "GET", pattern: /^\/api\/v1\/courses\/(?<slug>[^/]+)\/holes\/(?<hole>\d{1,2})\/map$/, auth: true, hasBody: false, run: (c) => surveyHoleMap(c.params.slug!, c.params.hole!) },
         { method: "GET", pattern: /^\/api\/v1\/courses\/(?<slug>[^/]+)\/holes\/(?<hole>\d{1,2})\/green$/, auth: true, hasBody: false, run: (c) => surveyGreen(c.params.slug!, c.params.hole!) },
+        { method: "GET", pattern: /^\/api\/v1\/courses\/(?<slug>[^/]+)\/holes\/(?<hole>\d{1,2})\/elevation$/, auth: true, hasBody: false, run: (c) => surveyElevation(c.params.slug!, c.params.hole!) },
         { method: "POST", pattern: /^\/api\/v1\/courses\/(?<slug>[^/]+)\/prefetch$/, auth: true, hasBody: false, run: (c) => surveyPrefetch(c.params.slug!) },
         { method: "GET", pattern: /^\/api\/v1\/courses\/(?<slug>[^/]+)\/prefetch$/, auth: true, hasBody: false, run: (c) => surveyPrefetchStatus(c.params.slug!) },
       ];
@@ -293,6 +294,10 @@ export function createApp(config: Config, pool: Pool): Server {
   }
   async function surveyGreen(slug: string, hole: string) {
     const r = await surveyProxy!.green3d(slugFrom(slug), holeFrom(hole));
+    return { json: envelope(surveyBody(r)) };
+  }
+  async function surveyElevation(slug: string, hole: string) {
+    const r = await surveyProxy!.holeElevation(slugFrom(slug), holeFrom(hole));
     return { json: envelope(surveyBody(r)) };
   }
   async function surveyPrefetch(slug: string) {

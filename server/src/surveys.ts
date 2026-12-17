@@ -161,6 +161,20 @@ export class SurveyProxy {
     });
   }
 
+  /** The lidar elevation profile along the tee-to-green line: tee and green heights, net change, and a sample every
+   * ~10 yards. Feeds the "+14 ft" callouts on the satellite hole view. Display data, cached like every other survey. */
+  async holeElevation(slug: CourseSlug, hole: number): Promise<SurveyResult> {
+    const id = SURVEY_COURSE_IDS[slug];
+    return this.cachedOrFetch(`elevation:${id}:${hole}`, async () => {
+      const r = await this.providerCall("get_hole_elevation", { courseId: id, hole });
+      if (r.miss) throw new ApiError(404, "surveys_no_data", NO_DATA_MESSAGE);
+      const attribution = collectAttribution(r.data);
+      const source = r.data.elevationAttribution;
+      if (typeof source === "string" && source) attribution.push(source);
+      return { payload: r.data, attribution: [...new Set(attribution)], costMicros: r.costMicros };
+    });
+  }
+
   /** Kick off (or report) a background prefetch of every hole map and green for a course. */
   startPrefetch(slug: CourseSlug): PrefetchStatus {
     const key = `prefetch:${slug}`;

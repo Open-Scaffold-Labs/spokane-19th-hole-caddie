@@ -283,6 +283,92 @@ public struct SyncSurveyGreen: Codable, Equatable, Sendable {
     }
 }
 
+/// `GET /api/v1/courses/:course/holes/:hole/elevation`: the lidar profile along the tee-to-green line. Heights are
+/// feet; `ftFromTee` is relative to the tee and may be null where the survey has a hole in it.
+public struct SyncSurveyElevation: Codable, Equatable, Sendable {
+    public struct Spot: Codable, Equatable, Sendable {
+        public let elevationFt: Double?
+        public init(elevationFt: Double?) { self.elevationFt = elevationFt }
+    }
+
+    public struct Sample: Codable, Equatable, Sendable {
+        public let yards: Int
+        public let ftFromTee: Double?
+        public init(yards: Int, ftFromTee: Double?) {
+            self.yards = yards
+            self.ftFromTee = ftFromTee
+        }
+    }
+
+    /// One "+14 ft" tag for the map: where along the line (yards from the tee) and how far above or below the tee.
+    public struct Callout: Equatable, Sendable {
+        public enum Kind: Equatable, Sendable { case green, high, low }
+        public let kind: Kind
+        public let yardsFromTee: Int
+        public let feetFromTee: Int
+
+        /// "+14 ft", "-6 ft", "level".
+        public var label: String {
+            if feetFromTee == 0 { return "level" }
+            return feetFromTee > 0 ? "+\(feetFromTee) ft" : "\(feetFromTee) ft"
+        }
+    }
+
+    public let tee: Spot?
+    public let greenCenter: Spot?
+    public let netChangeFt: Double?
+    public let profile: [Sample]
+    public let attribution: [String]
+    public let fetchedAt: Date
+    public let cached: Bool
+
+    public init(tee: Spot?, greenCenter: Spot?, netChangeFt: Double?, profile: [Sample], attribution: [String],
+                fetchedAt: Date, cached: Bool) {
+        self.tee = tee
+        self.greenCenter = greenCenter
+        self.netChangeFt = netChangeFt
+        self.profile = profile
+        self.attribution = attribution
+        self.fetchedAt = fetchedAt
+        self.cached = cached
+    }
+
+    private enum CodingKeys: String, CodingKey { case tee, greenCenter, netChangeFt, profile, attribution, fetchedAt, cached }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tee = try container.decodeIfPresent(Spot.self, forKey: .tee)
+        greenCenter = try container.decodeIfPresent(Spot.self, forKey: .greenCenter)
+        netChangeFt = try container.decodeIfPresent(Double.self, forKey: .netChangeFt)
+        profile = try container.decodeIfPresent([Sample].self, forKey: .profile) ?? []
+        attribution = try container.decodeIfPresent([String].self, forKey: .attribution) ?? []
+        fetchedAt = try container.surveyDate(forKey: .fetchedAt)
+        cached = try container.decodeIfPresent(Bool.self, forKey: .cached) ?? false
+    }
+
+    /// At most three tags: the green (always, from the net change), plus the highest and lowest points along the
+    /// line when they sit at least `minimumFeet` off the tee and well clear of both ends, so the map is not cluttered
+    /// with tags that say the same thing as the green's.
+    public func callouts(minimumFeet: Double = 4, clearOfEndsYards: Int = 40) -> [Callout] {
+        var tags: [Callout] = []
+        let last = profile.last?.yards ?? 0
+        if let net = netChangeFt {
+            tags.append(Callout(kind: .green, yardsFromTee: last, feetFromTee: Int(net.rounded())))
+        }
+        let middle = profile.filter { $0.ftFromTee != nil && $0.yards >= clearOfEndsYards && $0.yards <= last - clearOfEndsYards }
+        let net = netChangeFt ?? 0
+        if let high = middle.max(by: { $0.ftFromTee! < $1.ftFromTee! }), let ft = high.ftFromTee,
+           ft >= minimumFeet, ft - net >= minimumFeet {
+            tags.append(Callout(kind: .high, yardsFromTee: high.yards, feetFromTee: Int(ft.rounded())))
+        }
+        if let low = middle.min(by: { $0.ftFromTee! < $1.ftFromTee! }), let ft = low.ftFromTee,
+           ft <= -minimumFeet, net - ft >= minimumFeet {
+            tags.append(Callout(kind: .low, yardsFromTee: low.yards, feetFromTee: Int(ft.rounded())))
+        }
+        return tags
+    }
+}
+
 /// `POST/GET .../surveys/prefetch`: the server-side walk that warms every hole of a course into its cache.
 public struct SyncSurveyPrefetchStatus: Codable, Equatable, Sendable {
     public let state: String

@@ -34,6 +34,13 @@ extension SpokaneAPIClient {
                               body: Optional<SyncSurveyGreen>.none, authorized: true).data
     }
 
+    /// The lidar elevation profile along the hole, for the "+14 ft" tags on the satellite view.
+    func surveyElevation(course: SpokaneCourse, hole: Int) async throws -> SyncSurveyElevation {
+        try Self.requireHole(hole)
+        return try await send("GET", "/api/v1/courses/\(course.rawValue)/holes/\(hole)/elevation",
+                              body: Optional<SyncSurveyElevation>.none, authorized: true).data
+    }
+
     /// Asks the server to warm all 18 holes of a course into its cache (202 Accepted; the walk runs server-side,
     /// paced and budget-guarded, and repeated calls while one runs are a no-op there).
     @discardableResult
@@ -74,6 +81,8 @@ final class CourseSurveyModel {
 
     private let client: SpokaneAPIClient?
     private var cache: [Key: State] = [:]
+    /// Elevation profiles ride alongside a loaded map. Optional extra: a missing one only drops the height tags.
+    private var elevations: [Key: SyncSurveyElevation] = [:]
     /// Courses already asked to warm their cache this session. The server dedupes too, but a golfer flipping between
     /// holes should not re-POST on every appear.
     private var prefetched: Set<SpokaneCourse> = []
@@ -82,7 +91,17 @@ final class CourseSurveyModel {
         self.client = client
     }
 
-    var isConfigured: Bool { client != nil && client?.isSignedIn == true }
+    var isConfigured: Bool {
+        #if DEBUG
+        if SurveyFixture.directory != nil { return true }
+        #endif
+        return client != nil && client?.isSignedIn == true
+    }
+
+    /// The elevation profile for a loaded hole, when the server had one.
+    func elevation(course: SpokaneCourse, hole: Int) -> SyncSurveyElevation? {
+        elevations[Key(course: course, hole: hole)]
+    }
 
     /// False when this build carries no server address (the shipped, local-only plist).
     var hasServerAddress: Bool { client != nil }
@@ -111,6 +130,16 @@ final class CourseSurveyModel {
             cache[Key(course: course, hole: hole)] = .competitionLocked
             return
         }
+        #if DEBUG
+        // Simulator screenshots only: survey payloads read from a folder outside the repo (never committed, never
+        // in a release build). Still behind the Competition Mode guard above.
+        if let fixture = SurveyFixture.load(course: course, hole: hole) {
+            let key = Key(course: course, hole: hole)
+            cache[key] = .loaded(fixture.map, fixture.green)
+            elevations[key] = fixture.elevation
+            return
+        }
+        #endif
         guard let client, client.isSignedIn else {
             cache[Key(course: course, hole: hole)] = .notConfigured
             return
@@ -124,9 +153,11 @@ final class CourseSurveyModel {
         do {
             async let mapCall = client.surveyHoleMap(course: course, hole: hole)
             async let greenCall = client.surveyGreen(course: course, hole: hole)
+            async let elevationCall = client.surveyElevation(course: course, hole: hole)
             let map = try await mapCall
             // A hole can have a map but no green grid; the map still renders without the green card.
             let green = try? await greenCall
+            elevations[key] = try? await elevationCall
             cache[key] = .loaded(map, green)
         } catch let error as SpokaneAPIError {
             cache[key] = .unavailable(reason: Self.reason(for: error))
@@ -150,3 +181,27 @@ final class CourseSurveyModel {
         }
     }
 }
+
+#if DEBUG
+/// DEBUG-only survey payloads for simulator screenshots: set SPOKANE_SURVEY_FIXTURE_DIR in the launch environment to
+/// a folder holding `<course>-<hole>-map.json`, `-green.json` and `-elevation.json` (each the `data` object the
+/// server returns). The folder lives outside the repository and is deleted after the run: survey data is licensed
+/// for display only and is never committed or bundled.
+enum SurveyFixture {
+    static var directory: String? {
+        guard let path = ProcessInfo.processInfo.environment["SPOKANE_SURVEY_FIXTURE_DIR"], !path.isEmpty else { return nil }
+        return path
+    }
+
+    static func load(course: SpokaneCourse, hole: Int) -> (map: SyncSurveyHoleMap, green: SyncSurveyGreen?, elevation: SyncSurveyElevation?)? {
+        guard let directory else { return nil }
+        func read<T: Decodable>(_ suffix: String, as type: T.Type) -> T? {
+            let path = "\(directory)/\(course.rawValue)-\(hole)-\(suffix).json"
+            guard let bytes = FileManager.default.contents(atPath: path) else { return nil }
+            return try? SpokaneSync.decoder().decode(type, from: bytes)
+        }
+        guard let map = read("map", as: SyncSurveyHoleMap.self) else { return nil }
+        return (map, read("green", as: SyncSurveyGreen.self), read("elevation", as: SyncSurveyElevation.self))
+    }
+}
+#endif

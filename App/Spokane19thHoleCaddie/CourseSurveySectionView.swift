@@ -18,16 +18,31 @@ struct CourseSurveySectionView: View {
         Group {
             switch state {
             case .loaded(let map, let green):
+                let elevation = surveys.elevation(course: course, hole: hole)
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 10) {
-                        CardTitle(text: "Hole map · surveyed")
-                        SurveyHoleMapView(map: map)
-                        SurveyAttributionFooter(attribution: map.attribution, cached: map.cached, fetchedAt: map.fetchedAt)
+                        CardTitle(text: "The hole · satellite")
+                        if let summary = Self.summary(map: map, elevation: elevation) {
+                            Text(summary)
+                                .font(YardageBook.caption)
+                                .foregroundStyle(YardageBook.quietInk)
+                                .accessibilityIdentifier("survey.summary")
+                        }
+                        if Self.showsSketch {
+                            SurveyHoleMapView(map: map)
+                        } else {
+                            SurveySatelliteHoleView(map: map, elevation: elevation)
+                        }
+                        SurveyAttributionFooter(attribution: map.attribution + (elevation?.attribution ?? []),
+                                                cached: map.cached, fetchedAt: map.fetchedAt)
                     }
                     .sheetCard()
                     if let green {
                         VStack(alignment: .leading, spacing: 10) {
                             CardTitle(text: "The green · surveyed")
+                            if !Self.showsSketch {
+                                SurveySatelliteHoleView(map: map, elevation: nil, framing: .green)
+                            }
                             SurveyGreenView(green: green)
                             SurveyAttributionFooter(attribution: green.attribution, cached: green.cached, fetchedAt: green.fetchedAt)
                         }
@@ -73,6 +88,27 @@ struct CourseSurveySectionView: View {
                 await surveys.load(course: course, hole: hole, competitionMode: session.competitionMode)
             }
         }
+    }
+
+    /// The old flat sketch, for side-by-side screenshots only (DEBUG, SPOKANE_SURVEY_SKETCH=1).
+    private static var showsSketch: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["SPOKANE_SURVEY_SKETCH"] == "1"
+        #else
+        return false
+        #endif
+    }
+
+    /// "Par 5 · 506 yds · green 30 ft above the tee".
+    private static func summary(map: SyncSurveyHoleMap, elevation: SyncSurveyElevation?) -> String? {
+        var parts: [String] = []
+        if let par = map.hole?.par { parts.append("Par \(par)") }
+        if let yards = map.hole?.yards { parts.append("\(yards) yds") }
+        if let net = elevation?.netChangeFt {
+            let feet = Int(net.rounded())
+            parts.append(feet == 0 ? "green level with the tee" : "green \(abs(feet)) ft \(feet > 0 ? "above" : "below") the tee")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     /// Diagnostic wording for the normally-silent failure states (budget is handled above and keeps its own card).

@@ -63,6 +63,7 @@ check_scoped() {
   hits="$(grep -rInE "${CODE_INCLUDES[@]}" "${CODE_EXCLUDES[@]}" -e "$pattern" "${CODE_PATHS[@]}" 2>/dev/null | drop_generated \
     | grep -vE '\.sql:[0-9]+:[[:space:]]*--|\.(sh|py):[0-9]+:[[:space:]]*#' | grep -vE "$SCOPED_DIRS_REGEX")"
   if [ -n "$extra_dir" ]; then hits="$(printf '%s\n' "$hits" | grep -vE "^App/Spokane19thHoleCaddie/${extra_dir}/" | sed '/^$/d')"; fi
+  if [ -n "${4:-}" ]; then hits="$(printf '%s\n' "$hits" | grep -vE "$4" | sed '/^$/d')"; fi
   if [ -n "$hits" ]; then
     echo "FAIL: $label"
     echo "$hits" | sed 's/^/  /'
@@ -71,7 +72,21 @@ check_scoped() {
     echo "ok:   $label"
   fi
 }
-check_scoped "CoreLocation only in App/.../Location"      'CoreLocation|CLLocation|CLLocationManager|CLGeocoder'
+# Proposed amendment (feat/realistic-hole-view, needs Dale and CTO sign-off before merge): the satellite hole view may
+# name the plain coordinate value type MapKit draws with (CLLocationCoordinate2D) in that one file. It is a latitude and
+# longitude pair, not location access; every other CoreLocation symbol there still fails, and the check below fails the
+# file if it ever shows or asks for the golfer's position.
+SATELLITE_COORDINATE_ONLY='^App/Spokane19thHoleCaddie/SurveySatelliteHoleView\.swift:[0-9]+:'
+check_scoped "CoreLocation only in App/.../Location"      'CoreLocation|CLLocationManager|CLGeocoder|CLLocation([^C]|C[^o]|$)' '' "$SATELLITE_COORDINATE_ONLY"
+check_scoped "CoreLocation coordinates only in App/.../Location or the satellite view" 'CLLocationCoordinate2D' '' "$SATELLITE_COORDINATE_ONLY"
+satellite_hits="$(grep -nE 'CoreLocation|CLLocationManager|CLGeocoder|CLLocation([^C]|C[^o]|$)|UserAnnotation|showsUserLocation|MapUserLocationButton|userTrackingMode|requestWhenInUse|requestAlways' App/Spokane19thHoleCaddie/SurveySatelliteHoleView.swift 2>/dev/null)"
+if [ -n "$satellite_hits" ]; then
+  echo "FAIL: satellite hole view never shows or asks for the golfer's location"
+  echo "$satellite_hits" | sed 's/^/  /'
+  failures=$((failures + 1))
+else
+  echo "ok:   satellite hole view never shows or asks for the golfer's location"
+fi
 check_scoped "Speech only in App/.../Voice"               'import[[:space:]]+Speech|SFSpeech'
 check_scoped "AVAudio and speech synthesis only in App/.../Voice" 'import[[:space:]]+AVFAudio|AVAudio|AVSpeechSynthesizer'
 # AVFoundation also reads video frames for Swing Coach (no audio), so that one folder may import it as well.

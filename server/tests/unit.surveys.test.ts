@@ -143,6 +143,28 @@ describe("survey proxy: hole map bundles", () => {
   });
 });
 
+describe("survey proxy: hole elevation", () => {
+  it("fetches the elevation profile once, keeps the lidar attribution, and serves the repeat from cache", async () => {
+    const { proxy, calls } = proxyWith({
+      fetchImpl: async () =>
+        providerOk({ netChangeFt: 12.5, profile: [{ yards: 0, ftFromTee: 0 }], elevationAttribution: "Elevation: public lidar" }, 5000),
+    });
+    const first = await proxy.holeElevation("downriver", 7);
+    assert.match(calls[0]!.url, /\/v1\/tools\/get_hole_elevation$/);
+    assert.deepEqual(JSON.parse(String(calls[0]!.init?.body)), { courseId: 1483, hole: 7 });
+    assert.equal((first.payload as { netChangeFt: number }).netChangeFt, 12.5);
+    assert.ok(first.attribution.includes("Elevation: public lidar"));
+    const second = await proxy.holeElevation("downriver", 7);
+    assert.equal(second.cached, true);
+    assert.equal(calls.length, 1);
+  });
+
+  it("answers surveys_no_data when the hole has no elevation survey", async () => {
+    const { proxy } = proxyWith({ fetchImpl: async () => jsonResponse(404, { error: { code: "not_found" } }) });
+    await assert.rejects(proxy.holeElevation("esmeralda", 3), (err: unknown) => err instanceof ApiError && err.code === "surveys_no_data");
+  });
+});
+
 describe("survey proxy: negative caching", () => {
   it("re-asks a 'no data' answer at most once an hour", async () => {
     let now = T0;

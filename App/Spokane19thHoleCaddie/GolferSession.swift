@@ -585,6 +585,17 @@ final class GolferSession {
     /// Applies launch arguments used by UI tests and screenshot runs: `--launch-swing-coach` opens the Swing tab.
     func applyLaunchArguments() {
         if AppSessionModel.isLaunchSwingCoach { selectedTab = .swing }
+        #if DEBUG
+        // Screenshot runs only: SPOKANE_LAUNCH_HOLE=downriver:7 opens Play on that course and hole.
+        if let spec = ProcessInfo.processInfo.environment["SPOKANE_LAUNCH_HOLE"] {
+            let parts = spec.split(separator: ":")
+            if parts.count == 2, let course = SpokaneCourse(rawValue: String(parts[0])), let hole = Int(parts[1]) {
+                app.selectCourse(course)
+                app.selectHole(hole)
+                selectedTab = .play
+            }
+        }
+        #endif
     }
 
     // MARK: Intents and lifecycle

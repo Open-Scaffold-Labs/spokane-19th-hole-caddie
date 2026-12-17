@@ -11,6 +11,7 @@ final class CourseSurveyModelTests: XCTestCase {
         private(set) var requests: [SpokaneHTTPRequest] = []
         var mapReply: (status: Int, body: String) = (500, "{}")
         var greenReply: (status: Int, body: String) = (500, "{}")
+        var elevationReply: (status: Int, body: String) = (500, "{}")
         var prefetchReply: (status: Int, body: String) = (500, "{}")
 
         var paths: [String] { lock.withLock { requests.map(\.url.path) } }
@@ -20,6 +21,7 @@ final class CourseSurveyModelTests: XCTestCase {
                 requests.append(request)
                 if request.url.path.hasSuffix("/map") { return mapReply }
                 if request.url.path.hasSuffix("/green") { return greenReply }
+                if request.url.path.hasSuffix("/elevation") { return elevationReply }
                 return prefetchReply
             }
             return SpokaneHTTPResponse(status: reply.status, body: Data(reply.body.utf8))
@@ -103,13 +105,29 @@ final class CourseSurveyModelTests: XCTestCase {
         XCTAssertEqual(map.hole?.par, 4)
         XCTAssertEqual(green?.grid.rows, 2)
         XCTAssertEqual(Set(transport.paths), ["/api/v1/courses/downriver/holes/7/map",
-                                              "/api/v1/courses/downriver/holes/7/green"])
+                                              "/api/v1/courses/downriver/holes/7/green",
+                                              "/api/v1/courses/downriver/holes/7/elevation"])
         // A second load serves the in-memory entry: no new requests.
         await model.load(course: .downriver, hole: 7, competitionMode: false)
-        XCTAssertEqual(transport.paths.count, 2)
+        XCTAssertEqual(transport.paths.count, 3)
         // A different hole is its own entry.
         await model.load(course: .downriver, hole: 8, competitionMode: false)
-        XCTAssertEqual(transport.paths.count, 4)
+        XCTAssertEqual(transport.paths.count, 6)
+        // The elevation call failed (scripted 500): the map still loads, only the height tags are missing.
+        XCTAssertNil(model.elevation(course: .downriver, hole: 7))
+    }
+
+    func testElevationProfileLoadsAlongsideTheMap() async {
+        let transport = PathTransport()
+        transport.mapReply = (200, mapBody)
+        transport.elevationReply = (200, envelope(#"""
+        { "tee": { "elevationFt": 1786.1 }, "greenCenter": { "elevationFt": 1800.3 }, "netChangeFt": 14.2,
+          "profile": [ { "yards": 0, "ftFromTee": 0 }, { "yards": 400, "ftFromTee": 14.2 } ],
+          "attribution": ["Elevation: public lidar"], "fetchedAt": "2026-12-17T05:32:41.123Z", "cached": false }
+        """#))
+        let model = makeModel(transport)
+        await model.load(course: .downriver, hole: 7, competitionMode: false)
+        XCTAssertEqual(model.elevation(course: .downriver, hole: 7)?.callouts().first?.label, "+14 ft")
     }
 
     func testBudgetExhaustedFallsBackWithItsReason() async {

@@ -15,7 +15,14 @@ struct CaddieHoleCardView: View {
 /// The hole card body, without a scroll view, so Play can place it under the Voice Caddie.
 struct CaddieHoleCardContent: View {
     @Environment(AppSessionModel.self) private var model
+    @Environment(CourseSurveyModel.self) private var surveys
     var showsHeader = true
+
+    /// The generic par sketch steps aside once the real hole is on screen.
+    private var surveyLoaded: Bool {
+        if case .loaded = surveys.state(course: model.selectedCourse, hole: model.selectedHole) { return true }
+        return false
+    }
 
     var body: some View {
         let course = model.selectedCourse
@@ -25,11 +32,11 @@ struct CaddieHoleCardContent: View {
             if showsHeader {
                 VStack(alignment: .leading, spacing: 6) {
                     YardageHeader(title: "The Caddie", subtitle: course.displayName)
-                    if let par = hole.par {
+                    if let par = hole.par, !surveyLoaded {
                         HoleIllustrationView(par: par)
                     }
                 }
-            } else if let par = hole.par {
+            } else if let par = hole.par, !surveyLoaded {
                 HoleIllustrationView(par: par)
             }
             // The surveyed map and green, when the server has them (phase 8). Falls back to the sketch above

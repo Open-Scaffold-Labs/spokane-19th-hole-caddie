@@ -8,6 +8,7 @@ struct PlayView: View {
     @Environment(GolferSession.self) private var session
 
     var body: some View {
+        ScrollViewReader { scroller in
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 YardageHeader(title: "Play", subtitle: "\(model.selectedCourse.displayName) · Hole \(model.selectedHole)")
@@ -31,15 +32,27 @@ struct PlayView: View {
                 .sheetCard()
                 VoiceCaddieBar()
                 CaddieHoleCardContent(showsHeader: false)
+                    .id(Self.holeCardAnchor)
                 PlayGuidanceCards()
             }
             .padding(16)
+        }
+        #if DEBUG
+        // Screenshot runs only (SPOKANE_LAUNCH_SCROLL=hole): open Play already scrolled to the hole card.
+        .task {
+            guard ProcessInfo.processInfo.environment["SPOKANE_LAUNCH_SCROLL"] == "hole" else { return }
+            try? await Task.sleep(for: .milliseconds(600))
+            scroller.scrollTo(Self.holeCardAnchor, anchor: .top)
+        }
+        #endif
         }
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .floatingTabBarClearance()
         .screenRoot("play.root")
     }
+
+    private static let holeCardAnchor = "play.holeCard"
 
     /// "Smooth 7 iron from your logged shots", or "Smooth 7 iron. Estimated for your handicap." for a default distance.
     private func suggestionLine(_ suggestion: ClubTendencies.Recommendation) -> String {
