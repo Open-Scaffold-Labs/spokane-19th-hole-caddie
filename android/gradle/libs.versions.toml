@@ -14,6 +14,10 @@ roborazzi = "1.52.0"
 androidxTestExt = "1.2.1"
 litert = "1.4.2"
 camerax = "1.5.2"
+# Satellite hole view (Dale-approved 2026-12-17): the map SDK for Android and its Compose wrapper. 7.0.0 is the last wrapper
+# built against this project's Kotlin 2.2 and Compose BOM 2025.12; newer ones need Kotlin 2.4+.
+mapsCompose = "7.0.0"
+playServicesMaps = "19.2.0"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }
@@ -46,6 +50,8 @@ camerax-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "ca
 camerax-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
 camerax-video = { module = "androidx.camera:camera-video", version.ref = "camerax" }
 camerax-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
+maps-compose = { module = "com.google.maps.android:maps-compose", version.ref = "mapsCompose" }
+play-services-maps = { module = "com.google.android.gms:play-services-maps", version.ref = "playServicesMaps" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

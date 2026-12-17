@@ -61,6 +61,7 @@ import com.openscaffoldlabs.spokanegolf.ui.components.YbChip
 import com.openscaffoldlabs.spokanegolf.ui.components.YbOutlineButton
 import com.openscaffoldlabs.spokanegolf.ui.components.ConfirmDialog
 import com.openscaffoldlabs.spokanegolf.ui.theme.YardageColors
+import com.openscaffoldlabs.spokanegolf.ui.survey.CourseSurveySection
 
 /**
  * The Play tab, as on the iPhone: the on-course caddie only (distances, score, Voice Caddie, hole card). Swing Coach has
@@ -175,6 +176,7 @@ private fun HoleCardScreen(viewModel: AppViewModel, state: AppState) {
             DistanceCard(distances, reading, hasPermission, provider.isAvailable, onCourse, info?.green != null) {
                 permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
             }
+            CourseSurveySection(viewModel, state, course.slug, hole)
             YbCard {
                 CompetitionToggle(viewModel, state)
                 if (CompetitionGate.allows(CompetitionGate.Feature.CLUB_ADVICE, state.settings.competitionMode)) {

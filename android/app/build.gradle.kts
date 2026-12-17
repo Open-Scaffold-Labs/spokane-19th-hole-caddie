@@ -1,8 +1,25 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+}
+
+// Satellite hole view: the map key is local only. Put MAPS_API_KEY=... in android/local.properties (never committed), or
+// pass -PMAPS_API_KEY=... or set MAPS_API_KEY in the environment. With no key the build still compiles and every test
+// passes, and the app draws the paper sketch of the hole instead of the satellite map.
+val mapsApiKey: String = run {
+    val local = Properties()
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { local.load(it) }
+    val raw = local.getProperty("MAPS_API_KEY")
+        ?: providers.gradleProperty("MAPS_API_KEY").orNull
+        ?: providers.environmentVariable("MAPS_API_KEY").orNull
+        ?: ""
+    // Keys are letters, digits, '-' and '_'; anything else is dropped so the value is always safe in XML and Java.
+    raw.trim().filter { it.isLetterOrDigit() || it == '-' || it == '_' }
 }
 
 android {
@@ -15,6 +32,8 @@ android {
         targetSdk = 36
         versionCode = 2
         versionName = "0.2.0-phase2"
+        manifestPlaceholders["mapsApiKey"] = mapsApiKey
+        buildConfigField("String", "MAPS_API_KEY", "\"$mapsApiKey\"")
     }
 
     buildTypes {
@@ -94,6 +113,8 @@ dependencies {
     implementation(libs.camerax.lifecycle)
     implementation(libs.camerax.video)
     implementation(libs.camerax.view)
+    implementation(libs.play.services.maps)
+    implementation(libs.maps.compose)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
