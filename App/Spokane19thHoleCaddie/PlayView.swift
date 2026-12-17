@@ -38,11 +38,12 @@ struct PlayView: View {
             .padding(16)
         }
         #if DEBUG
-        // Screenshot runs only (SPOKANE_LAUNCH_SCROLL=hole): open Play already scrolled to the hole card.
+        // Screenshot runs only (SPOKANE_LAUNCH_SCROLL=hole or green): open Play already scrolled to the hole card.
         .task {
-            guard ProcessInfo.processInfo.environment["SPOKANE_LAUNCH_SCROLL"] == "hole" else { return }
-            try? await Task.sleep(for: .milliseconds(600))
-            scroller.scrollTo(Self.holeCardAnchor, anchor: .top)
+            let target = ProcessInfo.processInfo.environment["SPOKANE_LAUNCH_SCROLL"]
+            guard target == "hole" || target == "green" else { return }
+            try? await Task.sleep(for: .milliseconds(target == "green" ? 1500 : 600))
+            scroller.scrollTo(target == "green" ? CourseSurveySectionView.greenCardAnchor : Self.holeCardAnchor, anchor: .top)
         }
         #endif
         }

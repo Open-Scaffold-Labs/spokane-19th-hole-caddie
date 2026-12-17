@@ -47,6 +47,7 @@ struct CourseSurveySectionView: View {
                             SurveyAttributionFooter(attribution: green.attribution, cached: green.cached, fetchedAt: green.fetchedAt)
                         }
                         .sheetCard()
+                        .id(Self.greenCardAnchor)
                     }
                 }
             case .competitionLocked:
@@ -89,6 +90,8 @@ struct CourseSurveySectionView: View {
             }
         }
     }
+
+    static let greenCardAnchor = "survey.greenCard"
 
     /// The old flat sketch, for side-by-side screenshots only (DEBUG, SPOKANE_SURVEY_SKETCH=1).
     private static var showsSketch: Bool {
