@@ -7,12 +7,14 @@ import SpokaneGolfCore
 struct CourseSurveySectionView: View {
     @Environment(CourseSurveyModel.self) private var surveys
     @Environment(GolferSession.self) private var session
+    @Environment(SharedOutingModel.self) private var shared
 
     let course: SpokaneCourse
     let hole: Int
 
     var body: some View {
         let state = surveys.state(course: course, hole: hole)
+        VStack(alignment: .leading, spacing: 0) {
         Group {
             switch state {
             case .loaded(let map, let green):
@@ -47,18 +49,29 @@ struct CourseSurveySectionView: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("survey.loading")
-            // Diagnostic build (TestFlight 0.3.0 (5)): the two silent states get quiet on-card notes so a blank
+            // Diagnostic build (TestFlight 0.3.0 (5) and later): the two silent states get quiet on-card notes so a blank
             // section can be told apart from a failed load on-device. Once the silent state is identified, these
             // revert to `EmptyView()` — the sketch is meant to carry the hole in those cases.
             case .notConfigured:
-                noteCard("Survey maps: sign in on the 19th Hole tab to load the surveyed hole.",
+                noteCard(surveys.hasServerAddress
+                         ? "Survey maps: sign in on the 19th Hole tab (Shared) to load the surveyed hole."
+                         : "Survey maps: this build has no clubhouse server address.",
                          identifier: "survey.notConfiguredNote")
             case .unavailable(let reason):
                 noteCard(Self.unavailableText(reason), identifier: "survey.unavailableNote")
             }
         }
-        .task(id: SurveyTaskKey(course: course, hole: hole, competition: session.competitionMode)) {
-            await surveys.load(course: course, hole: hole, competitionMode: session.competitionMode)
+        // The loader hangs off its own always-present view, a sibling of the content. It used to be a modifier on the
+        // Group above, whose content is `EmptyView()` for the silent states. If SwiftUI drops modifiers on an empty
+        // Group, `.task` never ran there, so nothing loaded and Competition Mode never showed its lock note either.
+        // A sibling always runs, whichever way that behaves.
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .task(id: SurveyTaskKey(course: course, hole: hole, competition: session.competitionMode,
+                                    golfer: surveys.signInMarker ?? (shared.accountEmail ?? ""))) {
+                await surveys.load(course: course, hole: hole, competitionMode: session.competitionMode)
+            }
         }
     }
 
@@ -90,6 +103,8 @@ struct CourseSurveySectionView: View {
         let course: SpokaneCourse
         let hole: Int
         let competition: Bool
+        /// Who is signed in (nil/empty when nobody is), so signing in or out reloads the hole.
+        let golfer: String
     }
 }
 

@@ -23,14 +23,14 @@ extension SpokaneAPIClient {
     /// other refusal; the model below maps it to "no survey for this hole".
     func surveyHoleMap(course: SpokaneCourse, hole: Int) async throws -> SyncSurveyHoleMap {
         try Self.requireHole(hole)
-        return try await send("GET", "/api/v1/courses/\(course.rawValue)/surveys/holes/\(hole)/map",
+        return try await send("GET", "/api/v1/courses/\(course.rawValue)/holes/\(hole)/map",
                               body: Optional<SyncSurveyHoleMap>.none, authorized: true).data
     }
 
     /// The 3D green grid for one hole.
     func surveyGreen(course: SpokaneCourse, hole: Int) async throws -> SyncSurveyGreen {
         try Self.requireHole(hole)
-        return try await send("GET", "/api/v1/courses/\(course.rawValue)/surveys/holes/\(hole)/green",
+        return try await send("GET", "/api/v1/courses/\(course.rawValue)/holes/\(hole)/green",
                               body: Optional<SyncSurveyGreen>.none, authorized: true).data
     }
 
@@ -38,7 +38,7 @@ extension SpokaneAPIClient {
     /// paced and budget-guarded, and repeated calls while one runs are a no-op there).
     @discardableResult
     func surveyPrefetch(course: SpokaneCourse) async throws -> SyncSurveyPrefetchStatus {
-        try await send("POST", "/api/v1/courses/\(course.rawValue)/surveys/prefetch",
+        try await send("POST", "/api/v1/courses/\(course.rawValue)/prefetch",
                        body: Optional<SyncSurveyPrefetchStatus>.none, authorized: true).data
     }
 }
@@ -83,6 +83,13 @@ final class CourseSurveyModel {
     }
 
     var isConfigured: Bool { client != nil && client?.isSignedIn == true }
+
+    /// False when this build carries no server address (the shipped, local-only plist).
+    var hasServerAddress: Bool { client != nil }
+
+    /// Diagnostic identity for the section's `.task(id:)`: changes when the golfer signs in or out, so the hole
+    /// reloads instead of keeping a stale "not signed in" state.
+    var signInMarker: String? { client?.identity?.golferId }
 
     /// Best-effort cache warm at round start: fire-and-forget, silent on failure (a prefetch that cannot run
     /// changes nothing — hole loads fall back to fetching one by one). Competition Mode sends nothing, the same

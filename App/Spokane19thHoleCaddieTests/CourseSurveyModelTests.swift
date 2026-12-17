@@ -102,8 +102,8 @@ final class CourseSurveyModelTests: XCTestCase {
         }
         XCTAssertEqual(map.hole?.par, 4)
         XCTAssertEqual(green?.grid.rows, 2)
-        XCTAssertEqual(Set(transport.paths), ["/api/v1/courses/downriver/surveys/holes/7/map",
-                                              "/api/v1/courses/downriver/surveys/holes/7/green"])
+        XCTAssertEqual(Set(transport.paths), ["/api/v1/courses/downriver/holes/7/map",
+                                              "/api/v1/courses/downriver/holes/7/green"])
         // A second load serves the in-memory entry: no new requests.
         await model.load(course: .downriver, hole: 7, competitionMode: false)
         XCTAssertEqual(transport.paths.count, 2)
@@ -150,8 +150,8 @@ final class CourseSurveyModelTests: XCTestCase {
         await model.prefetch(course: .downriver, competitionMode: false)
         await model.prefetch(course: .esmeralda, competitionMode: false)
         let posts = transport.requests.filter { $0.method == "POST" }.map(\.url.path)
-        XCTAssertEqual(posts, ["/api/v1/courses/downriver/surveys/prefetch",
-                               "/api/v1/courses/esmeralda/surveys/prefetch"])
+        XCTAssertEqual(posts, ["/api/v1/courses/downriver/prefetch",
+                               "/api/v1/courses/esmeralda/prefetch"])
     }
 
     func testPrefetchIsSilentWhenLockedOfflineOrUnconfigured() async {
