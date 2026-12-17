@@ -31,7 +31,9 @@ struct CourseSurveySectionView: View {
                         if Self.showsSketch {
                             SurveyHoleMapView(map: map)
                         } else {
-                            SurveySatelliteHoleView(map: map, elevation: elevation)
+                            SurveySatelliteHoleView(map: map, elevation: elevation,
+                                                    title: "\(course.displayName) · Hole \(hole)" +
+                                                        (Self.summary(map: map, elevation: elevation).map { " · \($0)" } ?? ""))
                         }
                         SurveyAttributionFooter(attribution: map.attribution + (elevation?.attribution ?? []),
                                                 cached: map.cached, fetchedAt: map.fetchedAt)

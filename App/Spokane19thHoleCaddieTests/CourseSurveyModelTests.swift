@@ -130,6 +130,21 @@ final class CourseSurveyModelTests: XCTestCase {
         XCTAssertEqual(model.elevation(course: .downriver, hole: 7)?.callouts().first?.label, "+14 ft")
     }
 
+    func testServerWithoutTheElevationRouteStillShowsTheMapAndGreen() async {
+        let transport = PathTransport()
+        transport.mapReply = (200, mapBody)
+        transport.greenReply = (200, greenBody)
+        transport.elevationReply = (404, errorBody("not_found", "Not found."))
+        let model = makeModel(transport)
+        await model.load(course: .downriver, hole: 7, competitionMode: false)
+        guard case let .loaded(map, green) = model.state(course: .downriver, hole: 7) else {
+            return XCTFail("expected loaded, got \(model.state(course: .downriver, hole: 7))")
+        }
+        XCTAssertEqual(map.hole?.par, 4)
+        XCTAssertNotNil(green)
+        XCTAssertNil(model.elevation(course: .downriver, hole: 7))
+    }
+
     func testBudgetExhaustedFallsBackWithItsReason() async {
         let transport = PathTransport()
         transport.mapReply = (503, errorBody("surveys_budget_exhausted", "The monthly survey budget is spent."))

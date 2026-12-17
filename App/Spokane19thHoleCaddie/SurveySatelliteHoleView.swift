@@ -2,201 +2,452 @@ import MapKit
 import SwiftUI
 import SpokaneGolfCore
 
-/// The realistic hole: Apple satellite imagery turned so the hole plays up the screen and framed tee to green, with
-/// the survey's shapes laid over it as translucent outlines, small leader-line labels, yardage arcs to the middle of
-/// the green, and lidar height tags. Display only: no gestures, no user location (location stays in planning), and
-/// nothing here is tappable, so it can sit anywhere on the Duo without touching the fold band.
+// The realistic hole: Apple satellite imagery turned so the hole plays up the screen and framed tee to green, with
+// the survey's shapes laid over it as translucent outlines, small leader-line labels placed so they never overlap,
+// yardage arcs to the middle of the green, and lidar height tags. Inline it is a still picture with an Expand
+// button; the full-screen view adds pinch-to-zoom, pan and a reset. No user location anywhere (location stays in
+// planning): no user annotation, no permission request.
+
+/// Everything the map draws for one hole, in survey coordinates, plus the framing math. Built once per hole.
+struct SatelliteHoleLayer {
+    struct Ring: Identifiable {
+        let id: String
+        let kind: Kind
+        let points: [CLLocationCoordinate2D]
+        enum Kind { case fairway, green, bunker, water }
+    }
+
+    /// A label to place: its text, what it points at, and its rank (lower places first).
+    struct Label {
+        enum Style { case feature, height(up: Bool), yardage }
+        let id: String
+        let text: String
+        let anchor: SyncSurveyPoint
+        let priority: Int
+        let style: Style
+    }
+
+    let rings: [Ring]
+    let line: [CLLocationCoordinate2D]
+    let arcs: [(yards: Int, points: [CLLocationCoordinate2D])]
+    let labels: [Label]
+    let hole: SurveyHoleFrame
+    let green: SurveyHoleFrame
+
+    init?(map: SyncSurveyHoleMap, elevation: SyncSurveyElevation?) {
+        guard let data = map.hole, let tee = data.tee, let center = data.green?.center else { return nil }
+        func rings(_ collection: SyncSurveyFeatureCollection?) -> [[SyncSurveyPoint]] {
+            (collection?.features ?? []).flatMap { ($0.geometry?.polygons ?? []).compactMap(\.first) }.filter { !$0.isEmpty }
+        }
+        let fairways = rings(map.fairway), greens = rings(map.greenShape)
+        let bunkers = rings(map.bunkers), water = rings(map.water)
+        let line = data.centerline ?? [tee, center]
+        let hole = SurveyHoleFrame.make(tee: tee, green: center, shapes: fairways + greens + bunkers + line.map { [$0] },
+                                        paddingMeters: 22)
+        let nearGreen = bunkers.filter { ring in
+            ring.contains { hole.projection.project($0).distance(to: hole.projection.project(center)) < 45 }
+        }
+        self.hole = hole
+        self.green = SurveyHoleFrame.make(tee: tee, green: center, includeTee: false, shapes: greens + nearGreen,
+                                          paddingMeters: 12)
+        let c = { (p: SyncSurveyPoint) in CLLocationCoordinate2D(latitude: p.latitude, longitude: p.longitude) }
+        var all: [Ring] = []
+        for (i, r) in fairways.enumerated() { all.append(Ring(id: "fairway-\(i)", kind: .fairway, points: r.map(c))) }
+        for (i, r) in water.enumerated() { all.append(Ring(id: "water-\(i)", kind: .water, points: r.map(c))) }
+        for (i, r) in bunkers.enumerated() { all.append(Ring(id: "bunker-\(i)", kind: .bunker, points: r.map(c))) }
+        for (i, r) in greens.enumerated() { all.append(Ring(id: "green-\(i)", kind: .green, points: r.map(c))) }
+        self.rings = all
+        self.line = line.map(c)
+        let lengthYards = hole.projection.project(center).y / SurveyProjection.metersPerYard
+        let arcs = [100, 150, 200, 250].filter { Double($0) < lengthYards - 30 }.map { yards in
+            (yards: yards, points: hole.arc(yards: yards, around: center, toward: tee, halfAngleDegrees: 20))
+        }
+        self.arcs = arcs.map { ($0.yards, $0.points.map(c)) }
+
+        // Labels point at the edge of each shape that faces away from the playing line, so leaders fan outward.
+        let projection = hole.projection
+        func outerEdge(_ ring: [SyncSurveyPoint]) -> SyncSurveyPoint {
+            let mid = ring.map { projection.project($0).x }.reduce(0, +) / Double(ring.count)
+            return ring.max { a, b in
+                let ax = projection.project(a).x, bx = projection.project(b).x
+                return mid >= 0 ? ax < bx : ax > bx
+            } ?? ring[0]
+        }
+        var labels: [Label] = []
+        if let first = greens.first {
+            let top = first.max { projection.project($0).y < projection.project($1).y } ?? center
+            labels.append(Label(id: "green", text: "GREEN", anchor: top, priority: 0, style: .feature))
+        }
+        for tag in elevation?.callouts() ?? [] {
+            let at = tag.kind == .green ? center
+                : SurveyHoleFrame.point(along: line, meters: Double(tag.yardsFromTee) * SurveyProjection.metersPerYard)
+            if let at {
+                labels.append(Label(id: "height-\(tag.kind)", text: tag.label, anchor: at, priority: 1,
+                                    style: .height(up: tag.feetFromTee >= 0)))
+            }
+        }
+        for (i, ring) in bunkers.enumerated() {
+            labels.append(Label(id: "bunker-\(i + 1)", text: "BUNKER \(i + 1)", anchor: outerEdge(ring), priority: 2, style: .feature))
+        }
+        for (i, ring) in water.enumerated() {
+            labels.append(Label(id: "water-\(i + 1)", text: water.count > 1 ? "WATER \(i + 1)" : "WATER",
+                                anchor: outerEdge(ring), priority: 2, style: .feature))
+        }
+        labels.append(Label(id: "tee", text: "TEE", anchor: tee, priority: 3, style: .feature))
+        for arc in arcs {
+            if let end = arc.points.last {
+                labels.append(Label(id: "arc-\(arc.yards)", text: "\(arc.yards)", anchor: end, priority: 4, style: .yardage))
+            }
+        }
+        self.labels = labels
+    }
+
+    /// The camera that frames the hole (or the green) in a view of this size. At pitch 0 MapKit shows about
+    /// distance x 0.46 of ground top to bottom (measured in the simulator).
+    static let groundPerDistance = 0.46
+
+    func camera(_ framing: SurveySatelliteHoleView.Framing, size: CGSize) -> MapCamera {
+        let frame = framing == .wholeHole ? hole : green
+        let aspect = max(size.width, 1) / max(size.height, 1)
+        let ground = max(frame.lengthMeters, frame.widthMeters / aspect)
+        return MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: frame.center.latitude, longitude: frame.center.longitude),
+                         distance: ground / Self.groundPerDistance, heading: hole.headingDegrees, pitch: 0)
+    }
+
+    /// Screen placement of every label for a camera centre and scale, avoiding the reserved areas. Pure arithmetic on
+    /// the hole's projection (the map turns with the hole, so rotated metres map straight to screen points).
+    func placements(center: SyncSurveyPoint, distance: Double, size: CGSize, reserved: [SurveyLabelLayout.Rect],
+                    framing: SurveySatelliteHoleView.Framing) -> [(label: Label, placement: SurveyLabelLayout.Placement)] {
+        let width = Double(size.width), height = Double(size.height)
+        guard width > 1, height > 1 else { return [] }
+        let metersPerPoint = distance * Self.groundPerDistance / height
+        let c = hole.projection.project(center)
+        let wanted = labels.filter { label in
+            guard framing == .green else { return true }
+            if case .feature = label.style { return label.id != "tee" }
+            return false
+        }
+        let items = wanted.map { label -> SurveyLabelLayout.Item in
+            let p = hole.projection.project(label.anchor)
+            let estimate = SurveyLabelLayout.estimatedSize(of: label.text)
+            var chipWidth = estimate.width
+            var centered = false
+            switch label.style {
+            case .height: chipWidth += 12
+            case .yardage: centered = true
+            case .feature: break
+            }
+            return SurveyLabelLayout.Item(id: label.id, anchorX: width / 2 + (p.x - c.x) / metersPerPoint,
+                                          anchorY: height / 2 - (p.y - c.y) / metersPerPoint,
+                                          width: chipWidth, height: estimate.height, priority: label.priority,
+                                          prefersCentered: centered)
+        }
+        let bounds = SurveyLabelLayout.Rect(x: 4, y: 4, width: width - 8, height: height - 8)
+        let byID = Dictionary(uniqueKeysWithValues: wanted.map { ($0.id, $0) })
+        return SurveyLabelLayout.place(items, in: bounds, avoiding: reserved).compactMap { placement in
+            byID[placement.id].map { ($0, placement) }
+        }
+    }
+
+    /// Screen point back to a coordinate, for the same camera.
+    func coordinate(x: Double, y: Double, center: SyncSurveyPoint, distance: Double, size: CGSize) -> CLLocationCoordinate2D {
+        let metersPerPoint = distance * Self.groundPerDistance / max(Double(size.height), 1)
+        let c = hole.projection.project(center)
+        let p = hole.projection.unproject(SurveyXY(x: c.x + (x - Double(size.width) / 2) * metersPerPoint,
+                                                   y: c.y - (y - Double(size.height) / 2) * metersPerPoint))
+        return CLLocationCoordinate2D(latitude: p.latitude, longitude: p.longitude)
+    }
+}
+
+/// The map itself, shared by the inline card and the full-screen view.
+struct SatelliteHoleMap: View {
+    let layer: SatelliteHoleLayer
+    let framing: SurveySatelliteHoleView.Framing
+    @Binding var position: MapCameraPosition
+    let interactive: Bool
+    /// Where the labels are laid out for: the current camera centre and distance, and the view size.
+    let labelCenter: SyncSurveyPoint
+    let labelDistance: Double
+    let size: CGSize
+    let reserved: [SurveyLabelLayout.Rect]
+    var onCameraEnd: ((MapCamera) -> Void)?
+
+    // Overlay palette. Bright on purpose: these lines sit on photographs, not on paper.
+    static let greenLine = Color(red: 0.42, green: 1.0, blue: 0.45)
+    static let fairwayLine = Color(red: 0.78, green: 0.95, blue: 0.62)
+    static let waterLine = Color(red: 0.45, green: 0.75, blue: 1.0)
+
+    var body: some View {
+        let placed = layer.placements(center: labelCenter, distance: labelDistance, size: size, reserved: reserved, framing: framing)
+        Map(position: $position, interactionModes: interactive ? [.pan, .zoom] : []) {
+            ForEach(layer.rings) { ring in
+                switch ring.kind {
+                case .fairway:
+                    MapPolygon(coordinates: ring.points).foregroundStyle(Self.fairwayLine.opacity(0.14))
+                        .stroke(Self.fairwayLine.opacity(0.85), lineWidth: 1.2)
+                case .water:
+                    MapPolygon(coordinates: ring.points).foregroundStyle(Self.waterLine.opacity(0.22))
+                        .stroke(Self.waterLine, lineWidth: 1.5)
+                case .bunker:
+                    MapPolygon(coordinates: ring.points).foregroundStyle(Color.white.opacity(0.28))
+                        .stroke(Color.white.opacity(0.95), lineWidth: 1.4)
+                case .green:
+                    MapPolygon(coordinates: ring.points).foregroundStyle(Self.greenLine.opacity(0.26))
+                        .stroke(Self.greenLine, lineWidth: 2)
+                }
+            }
+            if framing == .wholeHole {
+                MapPolyline(coordinates: layer.line)
+                    .stroke(Color.white.opacity(0.75), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [4, 5]))
+                ForEach(Array(layer.arcs.enumerated()), id: \.offset) { _, arc in
+                    MapPolyline(coordinates: arc.points)
+                        .stroke(Color.white.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
+                }
+            }
+            ForEach(placed, id: \.placement.id) { item in
+                if item.placement.hasLeader {
+                    MapPolyline(coordinates: [
+                        CLLocationCoordinate2D(latitude: item.label.anchor.latitude, longitude: item.label.anchor.longitude),
+                        leaderEnd(item.placement),
+                    ])
+                    .stroke(Color.white.opacity(0.9), lineWidth: 1)
+                }
+                Annotation("", coordinate: layer.coordinate(x: item.placement.rect.midX, y: item.placement.rect.midY,
+                                                            center: labelCenter, distance: labelDistance, size: size),
+                           anchor: .center) {
+                    SatelliteLabelChip(label: item.label)
+                }
+            }
+        }
+        .mapStyle(.imagery(elevation: .flat))
+        .mapControlVisibility(.hidden)
+        .onMapCameraChange(frequency: .onEnd) { context in onCameraEnd?(context.camera) }
+    }
+
+    /// The point on the label's edge nearest its anchor, so the leader stops at the chip.
+    private func leaderEnd(_ p: SurveyLabelLayout.Placement) -> CLLocationCoordinate2D {
+        let x = min(max(p.anchorX, p.rect.x), p.rect.maxX)
+        let y = min(max(p.anchorY, p.rect.y), p.rect.maxY)
+        return layer.coordinate(x: x, y: y, center: labelCenter, distance: labelDistance, size: size)
+    }
+}
+
+/// Paper chip with carbon ink: the yardage-book voice, readable on any photograph. Not tappable.
+struct SatelliteLabelChip: View {
+    let label: SatelliteHoleLayer.Label
+
+    var body: some View {
+        HStack(spacing: 3) {
+            if case let .height(up) = label.style {
+                Image(systemName: up ? "arrowtriangle.up.fill" : "arrowtriangle.down.fill")
+                    .font(.system(size: 7))
+                    .foregroundStyle(up ? YardageBook.arrived : YardageBook.now)
+                    .accessibilityHidden(true)
+            }
+            Text(label.text)
+                .font(YardageBook.text(.caption2, weight: .semibold).monospacedDigit())
+                .foregroundStyle(YardageBook.ink)
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 1.5)
+        .background(YardageBook.paper.opacity(0.92), in: RoundedRectangle(cornerRadius: 2))
+        .overlay {
+            if case let .height(up) = label.style {
+                RoundedRectangle(cornerRadius: 2).stroke(up ? YardageBook.arrived : YardageBook.now, lineWidth: 1)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("survey.label.\(label.id)")
+    }
+}
+
+/// The inline satellite card: a still picture of the whole hole (or the green) with an Expand button that opens the
+/// interactive full-screen view.
 struct SurveySatelliteHoleView: View {
     enum Framing { case wholeHole, green }
 
     let map: SyncSurveyHoleMap
     let elevation: SyncSurveyElevation?
     var framing: Framing = .wholeHole
+    var title: String = ""
 
-    // Overlay palette. Bright on purpose: these lines sit on photographs, not on paper.
-    private static let greenLine = Color(red: 0.42, green: 1.0, blue: 0.45)
-    private static let fairwayLine = Color(red: 0.78, green: 0.95, blue: 0.62)
-    private static let waterLine = Color(red: 0.45, green: 0.75, blue: 1.0)
+    @State private var expanded = false
 
-    private struct Layer {
-        var fairways: [[CLLocationCoordinate2D]] = []
-        var greens: [[CLLocationCoordinate2D]] = []
-        var bunkers: [[CLLocationCoordinate2D]] = []
-        var water: [[CLLocationCoordinate2D]] = []
-        var line: [CLLocationCoordinate2D] = []
-        var tee: CLLocationCoordinate2D?
-        var greenCenter: CLLocationCoordinate2D?
-        var arcs: [(yards: Int, points: [CLLocationCoordinate2D])] = []
-        var heights: [(tag: SyncSurveyElevation.Callout, at: CLLocationCoordinate2D)] = []
-        var frame: SurveyHoleFrame
-        var greenFrame: SurveyHoleFrame
-    }
-
-    private var layer: Layer? {
-        guard let hole = map.hole, let tee = hole.tee, let center = hole.green?.center else { return nil }
-        func rings(_ collection: SyncSurveyFeatureCollection?) -> [[SyncSurveyPoint]] {
-            (collection?.features ?? []).flatMap { ($0.geometry?.polygons ?? []).compactMap(\.first) }
-        }
-        let fairways = rings(map.fairway), greens = rings(map.greenShape)
-        let bunkers = rings(map.bunkers), water = rings(map.water)
-        let line = hole.centerline ?? [tee, center]
-        let frame = SurveyHoleFrame.make(tee: tee, green: center, shapes: fairways + greens + bunkers + line.map { [$0] },
-                                         paddingMeters: 22)
-        let greenFrame = SurveyHoleFrame.make(tee: tee, green: center, includeTee: false, shapes: greens + bunkers.filter { ring in
-            ring.contains { frame.projection.project($0).distance(to: frame.projection.project(center)) < 45 }
-        }, paddingMeters: 12)
-        var layer = Layer(frame: frame, greenFrame: greenFrame)
-        let c = { (p: SyncSurveyPoint) in CLLocationCoordinate2D(latitude: p.latitude, longitude: p.longitude) }
-        layer.fairways = fairways.map { $0.map(c) }
-        layer.greens = greens.map { $0.map(c) }
-        layer.bunkers = bunkers.map { $0.map(c) }
-        layer.water = water.map { $0.map(c) }
-        layer.line = line.map(c)
-        layer.tee = c(tee)
-        layer.greenCenter = c(center)
-        let lengthYards = frame.projection.project(center).y / SurveyProjection.metersPerYard
-        layer.arcs = [100, 150, 200, 250].filter { Double($0) < lengthYards - 30 }.map { yards in
-            (yards, frame.arc(yards: yards, around: center, toward: tee, halfAngleDegrees: 20).map(c))
-        }
-        if let elevation {
-            layer.heights = elevation.callouts().compactMap { tag in
-                guard tag.kind != .green else { return (tag, c(center)) }
-                return SurveyHoleFrame.point(along: line, meters: Double(tag.yardsFromTee) * SurveyProjection.metersPerYard)
-                    .map { (tag, c($0)) }
-            }
-        }
-        return layer
+    /// Corners MapKit keeps for its logo and legal link, and the Expand button: labels stay out of them.
+    static func reservedAreas(size: CGSize, expandButton: Bool) -> [SurveyLabelLayout.Rect] {
+        let w = Double(size.width), h = Double(size.height)
+        var areas = [SurveyLabelLayout.Rect(x: 0, y: h - 32, width: 130, height: 32),
+                     SurveyLabelLayout.Rect(x: w - 70, y: h - 26, width: 70, height: 26)]
+        if expandButton { areas.append(SurveyLabelLayout.Rect(x: w - 124, y: 0, width: 124, height: 58)) }
+        return areas
     }
 
     var body: some View {
-        if let layer {
+        if let layer = SatelliteHoleLayer(map: map, elevation: elevation) {
             GeometryReader { proxy in
-                Map(position: .constant(.camera(camera(layer, size: proxy.size))), interactionModes: []) {
-                    content(layer)
+                let camera = layer.camera(framing, size: proxy.size)
+                let center = SyncSurveyPoint(latitude: camera.centerCoordinate.latitude, longitude: camera.centerCoordinate.longitude)
+                ZStack(alignment: .topTrailing) {
+                    SatelliteHoleMap(layer: layer, framing: framing, position: .constant(.camera(camera)), interactive: false,
+                                     labelCenter: center, labelDistance: camera.distance, size: proxy.size,
+                                     reserved: Self.reservedAreas(size: proxy.size, expandButton: framing == .wholeHole))
+                    if framing == .wholeHole {
+                        Button { expanded = true } label: {
+                            Label("Expand", systemImage: "arrow.up.left.and.arrow.down.right")
+                                .font(YardageBook.text(.footnote, weight: .semibold))
+                                .foregroundStyle(YardageBook.ink)
+                                .padding(.horizontal, 12)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .background(YardageBook.paper, in: RoundedRectangle(cornerRadius: 6))
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(YardageBook.hairline))
+                        }
+                        .buttonStyle(.plain)
+                        .padding(8)
+                        .accessibilityLabel("Expand the satellite map to full screen")
+                        .accessibilityIdentifier("survey.expand")
+                    }
                 }
-                .mapStyle(.imagery(elevation: .flat))
-                .mapControlVisibility(.hidden)
             }
             .aspectRatio(framing == .wholeHole ? 0.62 : 1.25, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 4))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(accessibilityText)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier(framing == .wholeHole ? "survey.satellite" : "survey.satelliteGreen")
-        }
-    }
-
-    /// Fits the framed ground in the view: the map camera's distance is the height above the centre, and at pitch 0
-    /// the visible ground height is about distance x 0.46 for MapKit's field of view (measured in the simulator).
-    private func camera(_ layer: Layer, size: CGSize) -> MapCamera {
-        let frame = framing == .wholeHole ? layer.frame : layer.greenFrame
-        let aspect = max(size.width, 1) / max(size.height, 1)
-        let groundHeight = max(frame.lengthMeters, frame.widthMeters / aspect)
-        let heading = framing == .wholeHole ? frame.headingDegrees : layer.frame.headingDegrees
-        return MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: frame.center.latitude, longitude: frame.center.longitude),
-                         distance: groundHeight / 0.46, heading: heading, pitch: 0)
-    }
-
-    @MapContentBuilder
-    private func content(_ layer: Layer) -> some MapContent {
-        ForEach(Array(layer.fairways.enumerated()), id: \.offset) { _, ring in
-            MapPolygon(coordinates: ring).foregroundStyle(Self.fairwayLine.opacity(0.14))
-                .stroke(Self.fairwayLine.opacity(0.85), lineWidth: 1.2)
-        }
-        ForEach(Array(layer.water.enumerated()), id: \.offset) { _, ring in
-            MapPolygon(coordinates: ring).foregroundStyle(Self.waterLine.opacity(0.22))
-                .stroke(Self.waterLine, lineWidth: 1.5)
-        }
-        ForEach(Array(layer.bunkers.enumerated()), id: \.offset) { _, ring in
-            MapPolygon(coordinates: ring).foregroundStyle(Color.white.opacity(0.28))
-                .stroke(Color.white.opacity(0.95), lineWidth: 1.4)
-        }
-        ForEach(Array(layer.greens.enumerated()), id: \.offset) { _, ring in
-            MapPolygon(coordinates: ring).foregroundStyle(Self.greenLine.opacity(0.26))
-                .stroke(Self.greenLine, lineWidth: 2)
-        }
-        if framing == .wholeHole {
-            MapPolyline(coordinates: layer.line)
-                .stroke(Color.white.opacity(0.75), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [4, 5]))
-            ForEach(Array(layer.arcs.enumerated()), id: \.offset) { _, arc in
-                MapPolyline(coordinates: arc.points)
-                    .stroke(Color.white.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
-                if let end = arc.points.last {
-                    Annotation("", coordinate: end, anchor: .trailing) { chip("\(arc.yards)") }
-                }
-            }
-            if let tee = layer.tee {
-                Annotation("", coordinate: tee, anchor: .top) { chip("TEE") }
-            }
-            ForEach(Array(layer.heights.enumerated()), id: \.offset) { _, height in
-                Annotation("", coordinate: height.at, anchor: height.tag.kind == .green ? .trailing : .leading) {
-                    heightTag(height.tag)
-                }
+            .fullScreenCover(isPresented: $expanded) {
+                SurveySatelliteFullScreenView(layer: layer, title: title, attribution: map.attribution + (elevation?.attribution ?? []))
             }
         }
-        ForEach(Array(layer.greens.prefix(1).enumerated()), id: \.offset) { _, ring in
-            if let top = ring.max(by: { layer.frame.projection.project($0.survey).y < layer.frame.projection.project($1.survey).y }) {
-                Annotation("", coordinate: top, anchor: .bottom) { leaderLabel("GREEN") }
-            }
-        }
-        ForEach(Array(layer.bunkers.enumerated()), id: \.offset) { index, ring in
-            if let edge = ring.max(by: { layer.frame.projection.project($0.survey).x < layer.frame.projection.project($1.survey).x }) {
-                Annotation("", coordinate: edge, anchor: .bottomLeading) { leaderLabel("BUNKER \(index + 1)") }
-            }
-        }
-        ForEach(Array(layer.water.enumerated()), id: \.offset) { _, ring in
-            if let edge = ring.first {
-                Annotation("", coordinate: edge, anchor: .bottomLeading) { leaderLabel("WATER") }
-            }
-        }
-    }
-
-    /// Paper chip with carbon ink: the yardage-book voice, readable on any photograph.
-    private func chip(_ text: String) -> some View {
-        Text(text)
-            .font(YardageBook.text(.caption2, weight: .semibold).monospacedDigit())
-            .foregroundStyle(YardageBook.ink)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 1.5)
-            .background(YardageBook.paper.opacity(0.92), in: RoundedRectangle(cornerRadius: 2))
-    }
-
-    /// A thin leader line up from the shape to a small caps label.
-    private func leaderLabel(_ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            chip(text)
-            Rectangle().fill(Color.white.opacity(0.9)).frame(width: 1, height: 14)
-        }
-    }
-
-    private func heightTag(_ tag: SyncSurveyElevation.Callout) -> some View {
-        let tint = tag.feetFromTee >= 0 ? YardageBook.arrived : YardageBook.now
-        return HStack(spacing: 3) {
-            Image(systemName: tag.feetFromTee >= 0 ? "arrowtriangle.up.fill" : "arrowtriangle.down.fill")
-                .font(.system(size: 7))
-                .foregroundStyle(tint)
-            Text(tag.label)
-                .font(YardageBook.text(.caption2, weight: .semibold).monospacedDigit())
-                .foregroundStyle(YardageBook.ink)
-        }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 1.5)
-        .background(YardageBook.paper.opacity(0.92), in: RoundedRectangle(cornerRadius: 2))
-        .overlay(RoundedRectangle(cornerRadius: 2).stroke(tint, lineWidth: 1))
-        .padding(.horizontal, tag.kind == .green ? 22 : 10)
-    }
-
-    private var accessibilityText: String {
-        var text = framing == .wholeHole
-            ? "Satellite view of the whole hole, tee at the bottom and green at the top, with the fairway, green and hazards outlined"
-            : "Satellite close-up of the green with its outline and nearby bunkers"
-        if framing == .wholeHole, let net = elevation?.netChangeFt {
-            let feet = Int(net.rounded())
-            text += feet == 0 ? ". The green is level with the tee" : ". The green is \(abs(feet)) feet \(feet > 0 ? "above" : "below") the tee"
-        }
-        return text
     }
 }
 
-private extension CLLocationCoordinate2D {
-    var survey: SyncSurveyPoint { SyncSurveyPoint(latitude: latitude, longitude: longitude) }
+/// Full-screen interactive satellite hole: pinch to zoom, drag to pan (no rotation, so the hole keeps playing up),
+/// Reset to re-frame, Close to leave. On a wide window (the open Duo) the map fills the leading pane and the controls
+/// sit in the trailing pane, with the 80 pt centre gutter left empty, so nothing is tappable across the fold.
+struct SurveySatelliteFullScreenView: View {
+    let layer: SatelliteHoleLayer
+    let title: String
+    let attribution: [String]
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var position: MapCameraPosition = .automatic
+    @State private var labelCenter: SyncSurveyPoint?
+    @State private var labelDistance: Double?
+    @State private var mapSize: CGSize = .zero
+
+    private static let twoPaneMinimumWidth: CGFloat = 760
+    private static let foldGutter: CGFloat = 80
+
+    var body: some View {
+        GeometryReader { proxy in
+            // Full window width (horizontal safe area ignored) so the gutter sits exactly on the window centre.
+            let wide = proxy.size.width >= Self.twoPaneMinimumWidth
+            Group {
+                if wide {
+                    HStack(spacing: 0) {
+                        mapArea
+                            .frame(width: proxy.size.width / 2 - Self.foldGutter / 2)
+                        YardageBook.paper
+                            .frame(width: Self.foldGutter)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 16) {
+                            header
+                            controls
+                            Spacer(minLength: 0)
+                            footer
+                        }
+                        .padding(.vertical, 20)
+                        .padding(.leading, 20)
+                        .padding(.trailing, 20 + proxy.safeAreaInsets.trailing)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            header
+                            controls
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        mapArea
+                        footer
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                    }
+                }
+            }
+        }
+        .ignoresSafeArea(.container, edges: .horizontal)
+        .background(YardageBook.paper.ignoresSafeArea())
+        .accessibilityIdentifier("survey.fullscreen")
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("The hole · satellite")
+                .font(YardageBook.heading())
+                .foregroundStyle(YardageBook.ink)
+                .accessibilityAddTraits(.isHeader)
+            if !title.isEmpty {
+                Text(title)
+                    .font(YardageBook.caption)
+                    .foregroundStyle(YardageBook.quietInk)
+            }
+        }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 8) {
+            Button("Reset view") { reset() }
+                .buttonStyle(.yardage(.secondary))
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("survey.fullscreen.reset")
+            Button("Close") { dismiss() }
+                .buttonStyle(.yardage(.primary))
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("survey.fullscreen.close")
+        }
+    }
+
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Pinch to zoom, drag to move. Imagery: Apple Maps.")
+            ForEach(attribution, id: \.self) { Text($0) }
+        }
+        .font(YardageBook.caption)
+        .foregroundStyle(YardageBook.quietInk)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("survey.fullscreen.attribution")
+    }
+
+    private var mapArea: some View {
+        GeometryReader { proxy in
+            let home = layer.camera(.wholeHole, size: proxy.size)
+            let center = labelCenter ?? SyncSurveyPoint(latitude: home.centerCoordinate.latitude, longitude: home.centerCoordinate.longitude)
+            SatelliteHoleMap(layer: layer, framing: .wholeHole, position: $position, interactive: true,
+                             labelCenter: center, labelDistance: labelDistance ?? home.distance, size: proxy.size,
+                             reserved: SurveySatelliteHoleView.reservedAreas(size: proxy.size, expandButton: false)) { camera in
+                labelCenter = SyncSurveyPoint(latitude: camera.centerCoordinate.latitude, longitude: camera.centerCoordinate.longitude)
+                labelDistance = camera.distance
+            }
+            .onAppear {
+                mapSize = proxy.size
+                position = .camera(home)
+            }
+            .onChange(of: proxy.size) { _, size in
+                mapSize = size
+                reset()
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("survey.fullscreen.map")
+    }
+
+    private func reset() {
+        let home = layer.camera(.wholeHole, size: mapSize)
+        position = .camera(home)
+        labelCenter = SyncSurveyPoint(latitude: home.centerCoordinate.latitude, longitude: home.centerCoordinate.longitude)
+        labelDistance = home.distance
+    }
 }
