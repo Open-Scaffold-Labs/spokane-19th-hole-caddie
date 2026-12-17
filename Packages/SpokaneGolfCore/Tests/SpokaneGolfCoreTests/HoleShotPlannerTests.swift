@@ -9,14 +9,14 @@ final class HoleShotPlannerTests: XCTestCase {
         XCTAssertLessThan(target.y, NormalizedHolePoint.defaultTee.y)
 
         let plan = HoleShotPlanner.plan(holeLengthYards: 380, target: target)
-        XCTAssertEqual(plan.teeToTargetRawYards, 220, accuracy: 2)
-        XCTAssertEqual(plan.targetToGreenRawYards, 160, accuracy: 2)
+        XCTAssertEqual(Double(plan.teeToTargetRawYards), 220, accuracy: 2)
+        XCTAssertEqual(Double(plan.targetToGreenRawYards), 160, accuracy: 2)
     }
 
     func testShortPar4SumsAlongCenterline() {
         let target = HoleShotPlanner.defaultTarget(holeLengthYards: 292, driverCarryYards: 217)
         let plan = HoleShotPlanner.plan(holeLengthYards: 292, target: target)
-        XCTAssertEqual(plan.teeToTargetRawYards + plan.targetToGreenRawYards, 292, accuracy: 1)
+        XCTAssertEqual(Double(plan.teeToTargetRawYards + plan.targetToGreenRawYards), 292, accuracy: 1)
     }
 
     func testCompetitionModeHidesPlaysLikeWindAndClub() {

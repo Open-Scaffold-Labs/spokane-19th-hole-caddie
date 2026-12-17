@@ -480,6 +480,19 @@ struct PlayView: View {
             VStack(alignment: .leading, spacing: 14) {
                 YardageHeader(title: "Hole \(hole.number) · Caddie", subtitle: course.displayName)
 
+                // Sections, so the golfer can leave Play from the trailing pane (the sidebar steps aside on Play).
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(GolferSession.Tab.barTabs) { tab in
+                            Button(tab.title) { session.selectedTab = tab }
+                                .buttonStyle(.yardage(tab == session.selectedTab ? .primary : .secondary))
+                                .accessibilityAddTraits(tab == session.selectedTab ? .isSelected : [])
+                                .accessibilityIdentifier(tab.identifier)
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
+
                 // Green Map Card
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
