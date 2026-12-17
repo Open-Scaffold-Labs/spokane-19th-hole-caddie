@@ -56,7 +56,7 @@ struct SurveySatelliteHoleView: View {
         layer.greenCenter = c(center)
         let lengthYards = frame.projection.project(center).y / SurveyProjection.metersPerYard
         layer.arcs = [100, 150, 200, 250].filter { Double($0) < lengthYards - 30 }.map { yards in
-            (yards, frame.arc(yards: yards, around: center, toward: tee).map(c))
+            (yards, frame.arc(yards: yards, around: center, toward: tee, halfAngleDegrees: 20).map(c))
         }
         if let elevation {
             layer.heights = elevation.callouts().compactMap { tag in
@@ -86,14 +86,14 @@ struct SurveySatelliteHoleView: View {
     }
 
     /// Fits the framed ground in the view: the map camera's distance is the height above the centre, and at pitch 0
-    /// the visible ground height is about distance x 0.58 for MapKit's field of view.
+    /// the visible ground height is about distance x 0.46 for MapKit's field of view (measured in the simulator).
     private func camera(_ layer: Layer, size: CGSize) -> MapCamera {
         let frame = framing == .wholeHole ? layer.frame : layer.greenFrame
         let aspect = max(size.width, 1) / max(size.height, 1)
         let groundHeight = max(frame.lengthMeters, frame.widthMeters / aspect)
         let heading = framing == .wholeHole ? frame.headingDegrees : layer.frame.headingDegrees
         return MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: frame.center.latitude, longitude: frame.center.longitude),
-                         distance: groundHeight / 0.58, heading: heading, pitch: 0)
+                         distance: groundHeight / 0.46, heading: heading, pitch: 0)
     }
 
     @MapContentBuilder
@@ -116,19 +116,19 @@ struct SurveySatelliteHoleView: View {
         }
         if framing == .wholeHole {
             MapPolyline(coordinates: layer.line)
-                .stroke(Color.white.opacity(0.9), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [5, 4]))
+                .stroke(Color.white.opacity(0.75), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [4, 5]))
             ForEach(Array(layer.arcs.enumerated()), id: \.offset) { _, arc in
                 MapPolyline(coordinates: arc.points)
-                    .stroke(Color.white.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    .stroke(Color.white.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
                 if let end = arc.points.last {
-                    Annotation("", coordinate: end, anchor: .leading) { chip("\(arc.yards)") }
+                    Annotation("", coordinate: end, anchor: .trailing) { chip("\(arc.yards)") }
                 }
             }
             if let tee = layer.tee {
                 Annotation("", coordinate: tee, anchor: .top) { chip("TEE") }
             }
             ForEach(Array(layer.heights.enumerated()), id: \.offset) { _, height in
-                Annotation("", coordinate: height.at, anchor: height.tag.kind == .green ? .topTrailing : .trailing) {
+                Annotation("", coordinate: height.at, anchor: height.tag.kind == .green ? .trailing : .leading) {
                     heightTag(height.tag)
                 }
             }
@@ -182,7 +182,7 @@ struct SurveySatelliteHoleView: View {
         .padding(.vertical, 1.5)
         .background(YardageBook.paper.opacity(0.92), in: RoundedRectangle(cornerRadius: 2))
         .overlay(RoundedRectangle(cornerRadius: 2).stroke(tint, lineWidth: 1))
-        .padding(4)
+        .padding(.horizontal, tag.kind == .green ? 22 : 10)
     }
 
     private var accessibilityText: String {
