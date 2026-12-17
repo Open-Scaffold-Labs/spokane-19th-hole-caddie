@@ -47,35 +47,47 @@ struct UnderlineTabs<Value: Hashable>: View {
     @Binding var selection: Value
 
     var body: some View {
-        HStack(spacing: 20) {
-            ForEach(options.indices, id: \.self) { index in
-                let option = options[index]
-                let isSelected = option.value == selection
-                Button {
-                    selection = option.value
-                } label: {
-                    VStack(spacing: 4) {
-                        Text(option.title)
-                            .font(.system(.subheadline, weight: isSelected ? .semibold : .regular))
-                            .foregroundStyle(isSelected ? YardageBook.ink : YardageBook.quietInk)
-                        Rectangle()
-                            .fill(isSelected ? YardageBook.ink : Color.clear)
-                            .frame(height: 2)
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-                    .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(option.title)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
+        // Side by side when every title fits at its full width; otherwise stacked, one tab per line. The titles keep
+        // their full width (fixedSize), so a squeezed row would draw "Shared" on top of "Sample rounds" at large
+        // text sizes instead of shrinking.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 20) {
+                tabs
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 0) {
+                tabs
+            }
         }
         .overlay(alignment: .bottom) {
             Rectangle().fill(YardageBook.hairline).frame(height: 1)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
+    }
+
+    private var tabs: some View {
+        ForEach(options.indices, id: \.self) { index in
+            let option = options[index]
+            let isSelected = option.value == selection
+            Button {
+                selection = option.value
+            } label: {
+                VStack(spacing: 4) {
+                    Text(option.title)
+                        .font(.system(.subheadline, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? YardageBook.ink : YardageBook.quietInk)
+                    Rectangle()
+                        .fill(isSelected ? YardageBook.ink : Color.clear)
+                        .frame(height: 2)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(option.title)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+        }
     }
 }

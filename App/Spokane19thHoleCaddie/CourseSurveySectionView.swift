@@ -86,6 +86,8 @@ struct CourseSurveySectionView: View {
             return "Survey maps are paused until next month's budget. The sketch above still has your numbers."
         case .disabled:
             return "Survey maps: the server has surveys turned off."
+        case .misconfigured:
+            return "Survey maps aren't set up correctly on the server."
         case .other:
             return "Survey maps: something went wrong loading this hole."
         }

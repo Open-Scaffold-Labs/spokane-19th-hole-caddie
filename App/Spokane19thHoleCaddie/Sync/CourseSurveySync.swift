@@ -64,6 +64,8 @@ final class CourseSurveyModel {
         case offline
         case budgetExhausted
         case disabled
+        /// The server has surveys switched on but cannot use them (for example its survey credential was rejected).
+        case misconfigured
         case other
     }
 
@@ -143,7 +145,8 @@ final class CourseSurveyModel {
             switch code {
             case "surveys_no_data": return .noData
             case "surveys_budget_exhausted": return .budgetExhausted
-            case "surveys_disabled", "surveys_misconfigured": return .disabled
+            case "surveys_disabled": return .disabled
+            case "surveys_misconfigured": return .misconfigured
             default: return .other
             }
         case .invalidResponse, .unsupportedSchema: return .other
