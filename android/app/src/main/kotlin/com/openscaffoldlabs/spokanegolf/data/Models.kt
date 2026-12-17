@@ -21,6 +21,11 @@ data class Settings(
     val speakOnPhoneSpeaker: Boolean = false,
     /** True once the golfer has read the first-run Voice Caddie explanation (wake phrase and privacy). */
     val voiceIntroSeen: Boolean = false,
+    /**
+     * True once the golfer has finished or skipped first-run setup. A phone that already has a saved name or handicap is
+     * never sent to setup, whatever this says (see AppState.needsInitialSetup).
+     */
+    val initialSetupDone: Boolean = false,
 )
 
 /** The golfer's own details and bag, kept on the phone and synced when signed in. */
@@ -32,6 +37,8 @@ data class LocalProfile(
     val bag: List<BagEntry> = DefaultBag.standard,
     /** Said during voice setup ("I miss right"). Kept for the golfer; no advice is built from it. */
     val typicalMiss: TypicalMiss? = null,
+    /** The games the golfer said they like in first-run setup. Kept for the golfer; no game is switched on from it. */
+    val favoriteGames: List<GameKind> = emptyList(),
 )
 
 /** Who is signed in, as last confirmed. The token itself lives in the token store, not here. */

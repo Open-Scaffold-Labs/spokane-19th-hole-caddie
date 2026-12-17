@@ -42,7 +42,7 @@ class MainActivity : ComponentActivity() {
                 val bounds = foldBoundsPx
                 val density = resources.displayMetrics.density
                 val hinge = bounds?.let { Hinge(it[0] / density, it[1] / density) }
-                AppRoot(viewModel = viewModel, hinge = hinge)
+                AppRoot(viewModel = viewModel, hinge = hinge, initialSetupGate = true)
             }
         }
     }

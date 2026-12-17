@@ -36,6 +36,7 @@ import com.openscaffoldlabs.spokanegolf.ui.components.ProvideLayout
 import com.openscaffoldlabs.spokanegolf.ui.layout.FoldLayoutRules
 import com.openscaffoldlabs.spokanegolf.ui.layout.Hinge
 import com.openscaffoldlabs.spokanegolf.ui.screens.HomeScreen
+import com.openscaffoldlabs.spokanegolf.ui.screens.InitialSetupScreen
 import com.openscaffoldlabs.spokanegolf.ui.screens.MyBagScreen
 import com.openscaffoldlabs.spokanegolf.ui.screens.NineteenthHoleScreen
 import com.openscaffoldlabs.spokanegolf.ui.screens.PlayScreen
@@ -80,7 +81,14 @@ internal val TabNameSaver: Saver<String, Any> = Saver(
 )
 
 @Composable
-fun AppRoot(viewModel: AppViewModel, hinge: Hinge?, initialTab: Tab = Tab.Home, initialTabBeforeProfile: Tab = Tab.Home) {
+fun AppRoot(
+    viewModel: AppViewModel,
+    hinge: Hinge?,
+    initialTab: Tab = Tab.Home,
+    initialTabBeforeProfile: Tab = Tab.Home,
+    /** True in the real app: a brand new phone opens first-run setup. Off by default so screen tests start on Home. */
+    initialSetupGate: Boolean = false,
+) {
     // Saved by name under new keys, so adding a tab never remaps a saved one. The old key held a tab number (an Int),
     // and reading that as a name would crash, so it is not reused; the saver below also accepts any old value safely.
     var tabName by rememberSaveable(key = "tabName.v2", stateSaver = TabNameSaver) { mutableStateOf(initialTab.name) }
@@ -103,6 +111,12 @@ fun AppRoot(viewModel: AppViewModel, hinge: Hinge?, initialTab: Tab = Tab.Home, 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val layout = FoldLayoutRules.layout(maxWidth.value, hinge)
         ProvideLayout(layout) {
+            if (initialSetupGate && state.needsInitialSetup) {
+                Scaffold(containerColor = YardageColors.Paper) { padding ->
+                    Column(Modifier.fillMaxSize().padding(padding)) { InitialSetupScreen(viewModel) }
+                }
+                return@ProvideLayout
+            }
             Scaffold(
                 containerColor = YardageColors.Paper,
                 // Profile sits outside the tab bar, as on the iPhone: the bar is hidden while Profile is open, and Back returns.

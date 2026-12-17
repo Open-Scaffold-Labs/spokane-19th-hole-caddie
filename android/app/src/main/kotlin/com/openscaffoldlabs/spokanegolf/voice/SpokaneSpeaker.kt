@@ -25,6 +25,12 @@ class SpokaneSpeaker(
 
     private fun notify(speaking: Boolean) { main.post { onSpeaking(speaking) } }
 
+    /** True once an on-device voice is chosen and [speak] can talk. */
+    val isReady: Boolean get() = ready
+
+    /** True when this phone has no usable on-device voice, so nothing will ever be spoken. */
+    val isUnavailable: Boolean get() = failed
+
     /** Starts the engine early so the first reply can be spoken. */
     fun warmUp() = ensure()
 

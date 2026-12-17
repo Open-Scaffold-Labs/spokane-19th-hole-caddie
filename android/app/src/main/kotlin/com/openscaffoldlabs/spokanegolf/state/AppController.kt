@@ -22,6 +22,8 @@ import com.openscaffoldlabs.spokanegolf.core.api.SpokaneApiClient
 import com.openscaffoldlabs.spokanegolf.core.api.SyncCoordinator
 import com.openscaffoldlabs.spokanegolf.core.api.TokenStore
 import com.openscaffoldlabs.spokanegolf.core.journal.ShotJournal
+import com.openscaffoldlabs.spokanegolf.core.onboarding.VoiceSetupField
+import com.openscaffoldlabs.spokanegolf.core.onboarding.VoiceSetupValues
 import com.openscaffoldlabs.spokanegolf.core.voice.OnboardingIntake
 import com.openscaffoldlabs.spokanegolf.voice.JournalCommit
 import com.openscaffoldlabs.spokanegolf.voice.ScoreResult
@@ -65,6 +67,13 @@ data class AppState(
 ) {
     val isOnline: Boolean get() = ApiBaseUrl.normalized(settings.apiBaseUrl) != null
     val signedIn: Boolean get() = account != null
+
+    /**
+     * True for a brand new phone: setup was never finished or skipped and nothing about the golfer is saved yet. A phone
+     * that already has a name, pass ID or handicap range is never sent to setup.
+     */
+    val needsInitialSetup: Boolean
+        get() = !settings.initialSetupDone && profile.name.isBlank() && profile.coursePassID == null && profile.handicapRange == null
 
     /** The outing the 19th Hole tab shows: the shared one when joined, else the phone-only card. */
     val display: OutingDisplay?
@@ -332,6 +341,40 @@ class AppController(private val deps: AppDependencies) {
     private fun clearJournal() {
         stageJournal(ShotJournal())
         persistJournal()
+    }
+
+    /** Setup was finished or skipped: it is not offered again on its own. */
+    fun markInitialSetupDone() {
+        if (!_state.value.settings.initialSetupDone) update(settings = _state.value.settings.copy(initialSetupDone = true))
+    }
+
+    /**
+     * Saves what first-run setup captured, by voice or by hand, and marks setup done. Only answered fields change. The
+     * handicap, driver, miss and home course go through the same path a spoken setup sentence uses, so a distance the golfer
+     * set themselves is never overwritten.
+     */
+    fun applyInitialSetup(values: VoiceSetupValues) {
+        val before = _state.value.profile
+        var profile = before
+        values.name?.trim()?.takeIf { it.isNotEmpty() }?.let { profile = profile.copy(name = it.take(40)) }
+        val pass = values.coursePassID
+        if (pass != null) {
+            profile = profile.copy(coursePassID = pass.trim().take(24).ifEmpty { null })
+        } else if (VoiceSetupField.PASS_ID in values.skipped) {
+            profile = profile.copy(coursePassID = null)
+        }
+        values.favoriteGames?.let { profile = profile.copy(favoriteGames = it) }
+        if (profile != before) update(profile = profile)
+        applyVoiceIntake(
+            OnboardingIntake(
+                handicapRange = values.handicap?.range,
+                course = values.homeCourse?.let { SpokaneCourses.bySlug(it) },
+                driverYards = values.driverYards,
+                typicalMiss = values.typicalMiss,
+            ),
+        )
+        markInitialSetupDone()
+        pushProfileQuietly()
     }
 
     fun markVoiceIntroSeen() {
