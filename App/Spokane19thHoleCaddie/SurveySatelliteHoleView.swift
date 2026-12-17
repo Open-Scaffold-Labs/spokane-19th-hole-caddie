@@ -379,6 +379,7 @@ struct SurveySatelliteFullScreenView: View {
         }
         .ignoresSafeArea(.container, edges: .horizontal)
         .background(YardageBook.paper.ignoresSafeArea())
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("survey.fullscreen")
     }
 
@@ -400,11 +401,11 @@ struct SurveySatelliteFullScreenView: View {
         HStack(spacing: 8) {
             Button("Reset view") { reset() }
                 .buttonStyle(.yardage(.secondary))
-                .frame(minHeight: 44)
+                .frame(minWidth: 44, minHeight: 44)
                 .accessibilityIdentifier("survey.fullscreen.reset")
             Button("Close") { dismiss() }
                 .buttonStyle(.yardage(.primary))
-                .frame(minHeight: 44)
+                .frame(minWidth: 44, minHeight: 44)
                 .accessibilityIdentifier("survey.fullscreen.close")
         }
     }
