@@ -279,6 +279,11 @@ final class SurveyFullScreenPresenter {
     var request: Request?
 
     func open(_ request: Request) { self.request = request }
+
+    func open(map: SyncSurveyHoleMap, elevation: SyncSurveyElevation?, title: String) {
+        guard let layer = SatelliteHoleLayer(map: map, elevation: elevation) else { return }
+        open(.init(layer: layer, title: title, attribution: map.attribution + (elevation?.attribution ?? [])))
+    }
 }
 
 /// The inline satellite card: a still picture of the whole hole (or the green) with an Expand button that opens the
@@ -290,6 +295,7 @@ struct SurveySatelliteHoleView: View {
     let elevation: SyncSurveyElevation?
     var framing: Framing = .wholeHole
     var title: String = ""
+    var fullBleed: Bool = false
 
     @Environment(SurveyFullScreenPresenter.self) private var fullScreen
 
@@ -310,8 +316,8 @@ struct SurveySatelliteHoleView: View {
                 ZStack(alignment: .topTrailing) {
                     SatelliteHoleMap(layer: layer, framing: framing, position: .constant(.camera(camera)), interactive: false,
                                      labelCenter: center, labelDistance: camera.distance, size: proxy.size,
-                                     reserved: Self.reservedAreas(size: proxy.size, expandButton: framing == .wholeHole))
-                    if framing == .wholeHole {
+                                     reserved: Self.reservedAreas(size: proxy.size, expandButton: framing == .wholeHole && !fullBleed))
+                    if framing == .wholeHole && !fullBleed {
                         Button {
                             fullScreen.open(.init(layer: layer, title: title,
                                                   attribution: map.attribution + (elevation?.attribution ?? [])))
@@ -331,8 +337,7 @@ struct SurveySatelliteHoleView: View {
                     }
                 }
             }
-            .aspectRatio(framing == .wholeHole ? 0.62 : 1.25, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .modifier(FullBleedFrameModifier(fullBleed: fullBleed, aspectRatio: framing == .wholeHole ? 0.62 : 1.25))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(framing == .wholeHole ? "survey.satellite" : "survey.satelliteGreen")
         }
@@ -468,5 +473,20 @@ struct SurveySatelliteFullScreenView: View {
         position = .camera(home)
         labelCenter = SyncSurveyPoint(latitude: home.centerCoordinate.latitude, longitude: home.centerCoordinate.longitude)
         labelDistance = home.distance
+    }
+}
+
+private struct FullBleedFrameModifier: ViewModifier {
+    let fullBleed: Bool
+    let aspectRatio: CGFloat
+
+    func body(content: Content) -> some View {
+        if fullBleed {
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            content
+                .aspectRatio(aspectRatio, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 4))
+        }
     }
 }

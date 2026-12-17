@@ -55,6 +55,7 @@ struct MainTabView: View {
     private func twoPane(leading: PaneFrame, trailing: PaneFrame) -> some View {
         let band = CGFloat(trailing.minX - leading.maxX)
         let swingFullWidth = session.selectedTab == .swing && !model.swingCoachLocked
+        let playFullWidth = session.selectedTab == .play
         return Group {
             if swingFullWidth {
                 // Swing Coach uses both panes: the frame on the leading side, the coach on the trailing side. The
@@ -65,6 +66,12 @@ struct MainTabView: View {
                     showsSections: true
                 )
                 .screenRoot("swing.root")
+            } else if playFullWidth {
+                // Play uses both panes on Duo open: full-bleed satellite hole map + HUD on the leading side, matte-paper
+                // Yardage Book side rail (Green Maps, Wind, Score, Voice Caddie, Tools) on the trailing side.
+                PlayView(
+                    layout: .twoPane(leadingWidth: CGFloat(leading.width), bandWidth: band, trailingWidth: CGFloat(trailing.width))
+                )
             } else {
                 HStack(spacing: 0) {
                     SidebarView()
