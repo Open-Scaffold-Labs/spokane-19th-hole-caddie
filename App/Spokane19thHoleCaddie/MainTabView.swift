@@ -22,18 +22,21 @@ struct MainTabView: View {
             } else {
                 // Solid opaque matte Yardage Book bottom bar instead of the translucent system tab bar (no glass or blur).
                 // Each section keeps its state the way TabView kept it: sections stay alive once opened.
-                ZStack {
-                    ForEach(GolferSession.Tab.barTabs) { tab in
-                        if visitedTabs.contains(tab) || session.selectedTab == tab {
-                            content(for: tab, layout: .compact)
-                                .floatingTabBarClearance()
-                                .opacity(session.selectedTab == tab ? 1 : 0)
-                                .allowsHitTesting(session.selectedTab == tab)
-                                .accessibilityHidden(session.selectedTab != tab)
+                // The bar sits in a VStack below the content rather than in a bottom safe-area inset: inside the root
+                // GeometryReader the inset did not shrink the sections, so on the short closed Duo the bar covered
+                // Home's "Start round" button. Here each section ends exactly at the top of the bar.
+                VStack(spacing: 0) {
+                    ZStack {
+                        ForEach(GolferSession.Tab.barTabs) { tab in
+                            if visitedTabs.contains(tab) || session.selectedTab == tab {
+                                content(for: tab, layout: .compact)
+                                    .opacity(session.selectedTab == tab ? 1 : 0)
+                                    .allowsHitTesting(session.selectedTab == tab)
+                                    .accessibilityHidden(session.selectedTab != tab)
+                            }
                         }
                     }
-                }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     MatteTabBar(selection: $session.selectedTab)
                 }
                 .onAppear { visitedTabs.insert(session.selectedTab) }
@@ -189,6 +192,7 @@ struct MatteTabBar: View {
         }
         .padding(.horizontal, 6)
         .padding(.top, 4)
+        .frame(maxWidth: .infinity)
         .background(YardageBook.paper.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) {
             Rectangle().fill(YardageBook.hairline).frame(height: 1)
