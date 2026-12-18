@@ -715,6 +715,42 @@ struct PlayView: View {
                     .accessibilityIdentifier("play.score.plus")
                 }
 
+                // Putts on this hole, for putts that were not spoken. Same minus / plus controls as strokes.
+                if player == LiveRound.golferID {
+                    let putts = session.putts(hole: hole.number)
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(putts.map { "\($0) " + ($0 == 1 ? "putt" : "putts") } ?? "Putts not recorded")
+                                .font(YardageBook.text(.headline, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(YardageBook.ink)
+                                .accessibilityIdentifier("play.putts.value")
+                            Text("Putts on hole \(hole.number)")
+                                .font(YardageBook.caption)
+                                .foregroundStyle(YardageBook.quietInk)
+                        }
+                        Spacer(minLength: 0)
+                        Button {
+                            session.adjustPutts(hole: hole.number, delta: -1)
+                        } label: {
+                            Image(systemName: "minus")
+                                .frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.yardage(.secondary))
+                        .accessibilityLabel("Fewer putts")
+                        .accessibilityIdentifier("play.putts.minus")
+
+                        Button {
+                            session.adjustPutts(hole: hole.number, delta: 1)
+                        } label: {
+                            Image(systemName: "plus")
+                                .frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.yardage(.primary))
+                        .accessibilityLabel("More putts")
+                        .accessibilityIdentifier("play.putts.plus")
+                    }
+                }
+
                 if session.isConfirmingEndRound {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("End and lock this round?")
@@ -969,7 +1005,9 @@ struct PlayView: View {
     private var voiceNotesSheet: some View {
         NavigationStack {
             ScrollView {
-                PlayVoiceNotesView(course: course, courseName: course.displayName, holeNumber: hole.number)
+                PlayVoiceNotesView(course: course, courseName: course.displayName, holeNumber: hole.number, par: hole.par) {
+                        session.saveVoiceNoteStats($0)
+                    }
                     .padding(16)
             }
             .background(YardageBook.paper)

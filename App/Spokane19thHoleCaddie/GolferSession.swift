@@ -430,6 +430,40 @@ final class GolferSession {
         recordScore(player: player, hole: hole, strokes: min(max(next, ScoreRules.strokeRange.lowerBound), ScoreRules.strokeRange.upperBound))
     }
 
+    /// Putts recorded for the golfer's own hole in the live round, from the local journal: the newest active hole
+    /// result on that hole that states putts. Kept on this phone; the shared score API carries strokes only.
+    func putts(hole: Int) -> Int? {
+        for draft in journal.holeResults(roundID: roundID).reversed() where draft.hole == hole {
+            if let putts = draft.putts { return putts }
+        }
+        return nil
+    }
+
+    /// Records putts for the golfer's own hole, keeping the strokes already on the card.
+    func setPutts(hole: Int, putts: Int) {
+        guard liveRound != nil, ScoreRules.holeRange.contains(hole), (0...10).contains(putts) else { return }
+        let strokes = score(player: LiveRound.golferID, hole: hole)
+        let par = app.selectedCourse.hole(hole)?.par
+        journal.appendHoleResult(HoleDraft(hole: hole, strokes: strokes, putts: putts).inferringGIR(par: par), roundID: roundID)
+        persistJournal()
+        syncGolferScores()
+    }
+
+    /// Plus and minus on the putts control. The first plus starts at 2 putts.
+    func adjustPutts(hole: Int, delta: Int) {
+        let current = putts(hole: hole)
+        guard current != nil || delta > 0 else { return }
+        let next = current.map { $0 + delta } ?? 2
+        setPutts(hole: hole, putts: min(max(next, 0), 10))
+    }
+
+    /// Saves a confirmed voice note: every understood shot, the hole result (strokes and putts), and the note text.
+    func saveVoiceNoteStats(_ interpretation: VoiceNoteInterpretation) {
+        for shot in interpretation.shots { _ = commit(.shot(shot)) }
+        if let result = interpretation.holeResult { _ = commit(.holeResult(result)) }
+        _ = commit(.note(interpretation.transcript))
+    }
+
     /// The one funnel every change to the golfer's own card passes through (quick scoring, Voice Caddie, undo and
     /// redo), which is why the shared-outing mirror hangs here and nowhere else.
     func syncGolferScores() {

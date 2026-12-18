@@ -20,15 +20,24 @@ enum PlayVoiceNoteStore {
 /// Tools drawer > Voice Notes: hold to talk, and the words are transcribed on this iPhone by the same on-device
 /// Apple speech recognition the Voice Caddie uses. The microphone opens only while the button is held: no wake word,
 /// no background recording, no audio kept. Works the same in Competition Mode, like spoken notes in the Voice Caddie.
+///
+/// The transcription goes through the same VoiceCaddieParser the Voice Caddie uses. When it describes shots or the
+/// hole result, the golfer sees what was understood and confirms or discards it before anything is saved. The note
+/// text is always kept. When nothing parses as stats, the note is saved as plain text.
 struct PlayVoiceNotesView: View {
     let course: SpokaneCourse
     let courseName: String
     let holeNumber: Int
+    let par: Int?
+    /// Saves confirmed stats (shots, hole result) plus the note text to the round journal.
+    let onConfirmStats: (VoiceNoteInterpretation) -> Void
 
     @State private var engine = SpokaneVoiceEngine()
     @State private var notes: [String] = []
     @State private var holding = false
     @State private var status = "Hold the button and speak your note."
+    @State private var pending: VoiceNoteInterpretation?
+    @State private var typed = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -37,23 +46,21 @@ struct PlayVoiceNotesView: View {
                 .font(YardageBook.caption)
                 .foregroundStyle(YardageBook.quietInk)
 
-            HStack(spacing: 12) {
-                Label(holding ? "Listening… release to save" : "Hold to record", systemImage: holding ? "waveform" : "mic.fill")
-                    .font(YardageBook.text(.headline, weight: .semibold))
-                    .foregroundStyle(holding ? YardageBook.sheet : YardageBook.ink)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .background(holding ? YardageBook.ink : YardageBook.sheet, in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(YardageBook.ink, lineWidth: 1.5))
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { _ in if !holding { begin() } }
-                            .onEnded { _ in end() }
-                    )
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Hold to record a voice note")
-                    .accessibilityIdentifier("play.voiceNotes.record")
-            }
+            Label(holding ? "Listening… release to finish" : "Hold to record", systemImage: holding ? "waveform" : "mic.fill")
+                .font(YardageBook.text(.headline, weight: .semibold))
+                .foregroundStyle(holding ? YardageBook.sheet : YardageBook.ink)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(holding ? YardageBook.ink : YardageBook.sheet, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(YardageBook.ink, lineWidth: 1.5))
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { _ in if !holding { begin() } }
+                        .onEnded { _ in end() }
+                )
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Hold to record a voice note")
+                .accessibilityIdentifier("play.voiceNotes.record")
 
             if holding, !engine.partialTranscript.isEmpty {
                 Text(engine.partialTranscript)
@@ -61,6 +68,26 @@ struct PlayVoiceNotesView: View {
                     .foregroundStyle(YardageBook.ink)
                     .accessibilityIdentifier("play.voiceNotes.partial")
             }
+
+            HStack(spacing: 8) {
+                TextField("Or type the note", text: $typed)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("play.voiceNotes.typed")
+                Button("Use") {
+                    let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else { return }
+                    typed = ""
+                    receive(text)
+                }
+                .buttonStyle(.yardage(.secondary))
+                .accessibilityIdentifier("play.voiceNotes.useTyped")
+            }
+
+            if let pending {
+                confirmation(pending)
+            }
+
             Text(status)
                 .font(YardageBook.caption)
                 .foregroundStyle(YardageBook.quietInk)
@@ -96,19 +123,73 @@ struct PlayVoiceNotesView: View {
         .accessibilityIdentifier("play.voiceNotes")
         .onAppear {
             notes = PlayVoiceNoteStore.load(course: course, hole: holeNumber)
-            engine.onFinalTranscript = { text in
-                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { return }
-                notes.append(trimmed)
-                PlayVoiceNoteStore.save(notes, course: course, hole: holeNumber)
-                status = "Saved to \(courseName) hole \(holeNumber)."
-            }
+            engine.onFinalTranscript = { text in receive(text) }
         }
         .onDisappear {
             // Leaving the sheet always closes the microphone.
             engine.stopEverything()
             holding = false
         }
+    }
+
+    private func confirmation(_ interpretation: VoiceNoteInterpretation) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Heard: “\(interpretation.transcript)”")
+                .font(YardageBook.body)
+                .foregroundStyle(YardageBook.ink)
+            Text("Understood")
+                .font(YardageBook.text(.subheadline, weight: .semibold))
+                .foregroundStyle(YardageBook.quietInk)
+            ForEach(Array(interpretation.summaryLines.enumerated()), id: \.offset) { _, line in
+                Text("• \(line)")
+                    .font(YardageBook.body)
+                    .foregroundStyle(YardageBook.ink)
+            }
+            Text("The note text is saved too.")
+                .font(YardageBook.caption)
+                .foregroundStyle(YardageBook.quietInk)
+            HStack(spacing: 10) {
+                Button("Confirm and save") { confirm(interpretation) }
+                    .buttonStyle(.yardage(.primary))
+                    .accessibilityIdentifier("play.voiceNotes.confirm")
+                Button("Discard") {
+                    pending = nil
+                    status = "Discarded. Nothing was saved."
+                }
+                .buttonStyle(.yardage(.secondary))
+                .accessibilityIdentifier("play.voiceNotes.discard")
+            }
+        }
+        .padding(12)
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(YardageBook.ink, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("play.voiceNotes.confirmation")
+    }
+
+    private func receive(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let context = VoiceContext(currentHole: holeNumber, par: par)
+        let interpretation = VoiceNoteInterpreter.interpret(trimmed, context: context)
+        if interpretation.hasStats {
+            pending = interpretation
+            status = "Check what was understood, then confirm or discard."
+        } else {
+            keepNote(trimmed)
+            status = "Saved as a note to \(courseName) hole \(holeNumber)."
+        }
+    }
+
+    private func confirm(_ interpretation: VoiceNoteInterpretation) {
+        onConfirmStats(interpretation)
+        keepNote(interpretation.transcript)
+        pending = nil
+        status = "Saved stats and note to \(courseName) hole \(holeNumber)."
+    }
+
+    private func keepNote(_ text: String) {
+        notes.append(text)
+        PlayVoiceNoteStore.save(notes, course: course, hole: holeNumber)
     }
 
     private func begin() {
@@ -126,6 +207,5 @@ struct PlayVoiceNotesView: View {
         guard holding else { return }
         holding = false
         engine.stopPushToTalk()
-        status = "Hold the button and speak your note."
     }
 }
