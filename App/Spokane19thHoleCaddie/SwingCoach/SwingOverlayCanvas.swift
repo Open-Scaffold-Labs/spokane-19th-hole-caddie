@@ -123,8 +123,8 @@ struct SwingOverlayCanvas: View {
         }
         guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return SheetZoom() }
         // Room around the content for key-position labels, the plane label above the line and the ground line below.
-        let left = minX - 0.17, right = maxX + 0.17
-        let top = minY - 0.13, bottom = max(maxY, 0.92) + 0.05
+        let left = minX - 0.15, right = maxX + 0.15
+        let top = minY - 0.085, bottom = max(maxY, 0.92) + 0.03
         let w = max(0.05, right - left), h = max(0.05, bottom - top)
         let scale = max(1, min(1.7, CGFloat(min(1 / w, 1 / h))))
         guard scale > 1.02 else { return SheetZoom() }
