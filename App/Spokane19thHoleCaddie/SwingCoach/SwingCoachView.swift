@@ -272,7 +272,8 @@ struct SwingCoachView: View {
     private var canvasMaxHeight: CGFloat {
         guard viewportHeight > 0 else { return 460 }
         if viewportHeight >= 720 { return 460 }
-        return min(460, max(220, viewportHeight * 0.42))
+        // Leave about 80 pt under the drawing for the wrapped legend above the tab bar.
+        return min(460, max(200, viewportHeight * 0.42 - 36))
     }
 
     private var compareBar: some View {
