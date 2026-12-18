@@ -180,6 +180,8 @@ public struct SyncSurveyHoleMap: Codable, Equatable, Sendable {
 /// Shared tolerant `fetchedAt` decoding for every survey response type.
 extension KeyedDecodingContainer {
     fileprivate func surveyDate(forKey key: Key) throws -> Date {
+        // Cached payloads saved without the proxy's cache metadata carry no fetchedAt; treat that as unknown.
+        guard contains(key), try !decodeNil(forKey: key) else { return Date(timeIntervalSince1970: 0) }
         let raw = try decode(String.self, forKey: key)
         guard let date = SyncSurveyISO8601.parse(raw) else {
             throw DecodingError.dataCorruptedError(forKey: key, in: self,
