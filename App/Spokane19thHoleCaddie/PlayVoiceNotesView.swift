@@ -38,8 +38,10 @@ struct PlayVoiceNotesView: View {
     @State private var status = "Hold the button and speak your note."
     @State private var pending: VoiceNoteInterpretation?
     @State private var typed = ""
+    @FocusState private var typing: Bool
 
     var body: some View {
+        ScrollViewReader { proxy in
         VStack(alignment: .leading, spacing: 12) {
             CardTitle(text: "Voice Notes · Hole \(holeNumber)")
             Text("Transcribed on this iPhone. Audio is not saved and never leaves the phone.")
@@ -71,6 +73,9 @@ struct PlayVoiceNotesView: View {
 
             HStack(spacing: 8) {
                 TextField("Or type the note", text: $typed)
+                    .focused($typing)
+                    .submitLabel(.done)
+                    .onSubmit { typing = false }
                     .textFieldStyle(.roundedBorder)
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("play.voiceNotes.typed")
@@ -78,6 +83,7 @@ struct PlayVoiceNotesView: View {
                     let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !text.isEmpty else { return }
                     typed = ""
+                    typing = false
                     receive(text)
                 }
                 .buttonStyle(.yardage(.secondary))
@@ -125,6 +131,14 @@ struct PlayVoiceNotesView: View {
             notes = PlayVoiceNoteStore.load(course: course, hole: holeNumber)
             engine.onFinalTranscript = { text in receive(text) }
         }
+        .onChange(of: pending != nil) { _, showing in
+            if showing {
+                typing = false
+                withAnimation { proxy.scrollTo("play.voiceNotes.confirmation", anchor: .bottom) }
+            }
+        }
+        }
+        .scrollDismissesKeyboard(.interactively)
         .onDisappear {
             // Leaving the sheet always closes the microphone.
             engine.stopEverything()
@@ -164,6 +178,7 @@ struct PlayVoiceNotesView: View {
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(YardageBook.ink, lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("play.voiceNotes.confirmation")
+        .id("play.voiceNotes.confirmation")
     }
 
     private func receive(_ text: String) {
@@ -172,6 +187,8 @@ struct PlayVoiceNotesView: View {
         let context = VoiceContext(currentHole: holeNumber, par: par)
         let interpretation = VoiceNoteInterpreter.interpret(trimmed, context: context)
         if interpretation.hasStats {
+            // Drop the keyboard so Confirm and save and Discard are visible under the card.
+            typing = false
             pending = interpretation
             status = "Check what was understood, then confirm or discard."
         } else {

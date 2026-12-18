@@ -201,6 +201,12 @@ struct SatelliteHoleLayer {
                                           width: chipWidth, height: estimate.height, priority: label.priority,
                                           prefersCentered: centered)
         }
+        var reserved = reserved
+        if playHUDBottomBand != nil, let tee = items.first(where: { $0.id == "tee" }) {
+            // The tee-shot callout (the black yardage circle and its Plays Like pill) sits on the shot line just
+            // above the tee. Keep the TEE label out of that footprint so the two never touch.
+            reserved.append(SurveyLabelLayout.Rect(x: tee.anchorX - 120, y: tee.anchorY - 125, width: 230, height: 118))
+        }
         let bounds = SurveyLabelLayout.Rect(x: 4, y: 4, width: width - 8, height: height - 8)
         let byID = Dictionary(uniqueKeysWithValues: wanted.map { ($0.id, $0) })
         return SurveyLabelLayout.place(items, in: bounds, avoiding: reserved).compactMap { placement in
