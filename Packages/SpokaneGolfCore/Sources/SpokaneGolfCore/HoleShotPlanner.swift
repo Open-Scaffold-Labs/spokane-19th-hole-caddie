@@ -91,6 +91,15 @@ public enum HoleShotPlanner {
         tee: NormalizedHolePoint = .defaultTee,
         green: NormalizedHolePoint = .defaultGreen
     ) -> NormalizedHolePoint {
+        let fraction = defaultTargetFraction(holeLengthYards: holeLengthYards, driverCarryYards: driverCarryYards)
+        return NormalizedHolePoint(
+            x: tee.x + (green.x - tee.x) * fraction,
+            y: tee.y + (green.y - tee.y) * fraction
+        ).clampedToPlayableCanvas()
+    }
+
+    /// Share of the hole length (from the tee) where the initial target sits: the planned tee shot.
+    public static func defaultTargetFraction(holeLengthYards: Int, driverCarryYards: Int? = nil) -> Double {
         let length = max(holeLengthYards, 1)
         let fraction: Double
         if length <= 210 {
@@ -101,10 +110,7 @@ public enum HoleShotPlanner {
             let chosen = min(carry, min(Double(length) * 0.74, maxTarget))
             fraction = min(max(chosen / Double(length), 0.30), 0.80)
         }
-        return NormalizedHolePoint(
-            x: tee.x + (green.x - tee.x) * fraction,
-            y: tee.y + (green.y - tee.y) * fraction
-        ).clampedToPlayableCanvas()
+        return fraction
     }
 
     /// Computes raw yardages, Competition-Mode-aware Plays Like yardages, and recommended approach club.

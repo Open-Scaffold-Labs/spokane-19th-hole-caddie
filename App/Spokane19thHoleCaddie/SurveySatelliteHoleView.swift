@@ -36,6 +36,10 @@ struct SatelliteHoleLayer {
     /// Surveyed tee and middle of the green, so the Play HUD target can sit on the real hole.
     let teePoint: SyncSurveyPoint
     let greenPoint: SyncSurveyPoint
+    /// Surveyed centreline from the tee to the green: the line of play the default target sits on.
+    let centerlinePoints: [SyncSurveyPoint]
+    /// Full-bleed Play HUD: height from the bottom of the map to just above the hole switcher. Nil elsewhere.
+    var playHUDBottomBand: Double?
 
     init?(map: SyncSurveyHoleMap, elevation: SyncSurveyElevation?) {
         guard let data = map.hole, let tee = data.tee, let center = data.green?.center else { return nil }
@@ -53,6 +57,7 @@ struct SatelliteHoleLayer {
         self.hole = hole
         self.teePoint = tee
         self.greenPoint = center
+        self.centerlinePoints = line
         self.green = SurveyHoleFrame.make(tee: tee, green: center, includeTee: false, shapes: greens + nearGreen,
                                           paddingMeters: 12)
         let c = { (p: SyncSurveyPoint) in CLLocationCoordinate2D(latitude: p.latitude, longitude: p.longitude) }
@@ -115,8 +120,48 @@ struct SatelliteHoleLayer {
         let frame = framing == .wholeHole ? hole : green
         let aspect = max(size.width, 1) / max(size.height, 1)
         let ground = max(frame.lengthMeters, frame.widthMeters / aspect)
-        return MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: frame.center.latitude, longitude: frame.center.longitude),
-                         distance: ground / Self.groundPerDistance, heading: hole.headingDegrees, pitch: 0)
+        let base = MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: frame.center.latitude, longitude: frame.center.longitude),
+                             distance: ground / Self.groundPerDistance, heading: hole.headingDegrees, pitch: 0)
+        guard framing == .wholeHole, let band = playHUDBottomBand else { return base }
+        return playHUDCamera(base: base, size: size, bottomBand: band)
+    }
+
+    /// Full-bleed Play HUD framing: the whole hole fits between the top hole-stats bar and the hole switcher, with the
+    /// surveyed tee (and room for its TEE label) just above the switcher instead of behind or below it.
+    private func playHUDCamera(base: MapCamera, size: CGSize, bottomBand: Double) -> MapCamera {
+        let height = Double(size.height)
+        guard height > 200 else { return base }
+        let topLimit = 92.0
+        // Tee dot plus a gap and the TEE chip above the switcher footprint.
+        let teeLimit = height - bottomBand - 40
+        guard teeLimit - topLimit > 80 else { return base }
+        let projection = hole.projection
+        let teeY = projection.project(teePoint).y
+        // Top of the framed ground (green end plus padding).
+        let c0 = projection.project(hole.center)
+        let topY = c0.y + hole.lengthMeters / 2
+        let span = max(topY - teeY, 1)
+        let neededMetersPerPoint = span / (teeLimit - topLimit)
+        let baseMetersPerPoint = base.distance * Self.groundPerDistance / height
+        let metersPerPoint = max(baseMetersPerPoint, neededMetersPerPoint)
+        // Put the tee on its limit; extra room (when width sets the scale) stays above the green.
+        let camY = teeY - metersPerPoint * (height / 2 - teeLimit)
+        let camX = c0.x
+        let center = projection.unproject(SurveyXY(x: camX, y: camY))
+        return MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: center.latitude, longitude: center.longitude),
+                         distance: metersPerPoint * height / Self.groundPerDistance,
+                         heading: hole.headingDegrees, pitch: 0)
+    }
+
+    /// Point on the surveyed centreline a `fraction` of the way along it from the tee (the line of play).
+    func centerlinePoint(fraction: Double) -> SyncSurveyPoint? {
+        guard centerlinePoints.count > 1 else { return nil }
+        let local = SurveyProjection(reference: centerlinePoints[0], rotationRadians: 0)
+        var total = 0.0
+        for i in 1..<centerlinePoints.count {
+            total += local.project(centerlinePoints[i - 1]).distance(to: local.project(centerlinePoints[i]))
+        }
+        return SurveyHoleFrame.point(along: centerlinePoints, meters: total * min(max(fraction, 0), 1))
     }
 
     /// Screen placement of every label for a camera centre and scale, avoiding the reserved areas. Pure arithmetic on
@@ -142,8 +187,17 @@ struct SatelliteHoleLayer {
             case .yardage: centered = true
             case .feature: break
             }
+            var anchorY = height / 2 - (p.y - c.y) / metersPerPoint
+            if label.id == "tee" {
+                // On the full-bleed Play HUD the surveyed tee can sit behind the hole switcher near the bottom.
+                // Lift the TEE label's anchor to just above the switcher footprint so it is always placed, clear of it.
+                for area in reserved where area.width < width - 1 && area.maxY >= height - 1
+                    && area.y < height - 40 && anchorY > area.y - 10 {
+                    anchorY = area.y - 12
+                }
+            }
             return SurveyLabelLayout.Item(id: label.id, anchorX: width / 2 + (p.x - c.x) / metersPerPoint,
-                                          anchorY: height / 2 - (p.y - c.y) / metersPerPoint,
+                                          anchorY: anchorY,
                                           width: chipWidth, height: estimate.height, priority: label.priority,
                                           prefersCentered: centered)
         }
@@ -190,6 +244,7 @@ struct SatelliteHoleMap: View {
     let size: CGSize
     let reserved: [SurveyLabelLayout.Rect]
     var onCameraEnd: ((MapCamera) -> Void)?
+    var showArcs: Bool = true
 
     // Overlay palette. Bright on purpose: these lines sit on photographs, not on paper.
     static let greenLine = Color(red: 0.42, green: 1.0, blue: 0.45)
@@ -218,7 +273,7 @@ struct SatelliteHoleMap: View {
             if framing == .wholeHole {
                 MapPolyline(coordinates: layer.line)
                     .stroke(Color.white.opacity(0.75), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [4, 5]))
-                ForEach(Array(layer.arcs.enumerated()), id: \.offset) { _, arc in
+                ForEach(Array(showArcs ? layer.arcs.enumerated() : [].enumerated()), id: \.offset) { _, arc in
                     MapPolyline(coordinates: arc.points)
                         .stroke(Color.white.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
                 }
@@ -317,6 +372,7 @@ struct SurveySatelliteHoleView: View {
     var fullBleed: Bool = false
     /// Height of the reserved switcher footprint for a full-bleed map (compact vs two-pane).
     var bottomBand: Double = SurveySatelliteHoleView.playHUDBottomBand
+    var showArcs: Bool = true
 
     @Environment(SurveyFullScreenPresenter.self) private var fullScreen
 
@@ -348,7 +404,8 @@ struct SurveySatelliteHoleView: View {
     static let playHUDSwitcherWidth: Double = 236
 
     var body: some View {
-        if let layer = SatelliteHoleLayer(map: map, elevation: elevation) {
+        if var layer = SatelliteHoleLayer(map: map, elevation: elevation) {
+            if fullBleed && framing == .wholeHole { layer.playHUDBottomBand = bottomBand }
             GeometryReader { proxy in
                 let camera = layer.camera(framing, size: proxy.size)
                 let center = SyncSurveyPoint(latitude: camera.centerCoordinate.latitude, longitude: camera.centerCoordinate.longitude)
@@ -357,7 +414,8 @@ struct SurveySatelliteHoleView: View {
                                      labelCenter: center, labelDistance: camera.distance, size: proxy.size,
                                      reserved: Self.reservedAreas(size: proxy.size, expandButton: framing == .wholeHole && !fullBleed,
                                                          fullBleed: fullBleed && framing == .wholeHole,
-                                                         bottomBand: bottomBand))
+                                                         bottomBand: bottomBand),
+                                     showArcs: showArcs)
                     if framing == .wholeHole && !fullBleed {
                         Button {
                             fullScreen.open(.init(layer: layer, title: title,
