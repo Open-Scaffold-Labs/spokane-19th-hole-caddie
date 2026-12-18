@@ -233,6 +233,7 @@ struct SwingCoachView: View {
                     comparison: coach.comparisonPath
                 )
             } legend: {
+              VStack(alignment: .leading, spacing: 10) {
                 SwingOverlayLegend(
                     showHandPath: coach.session.visibleOverlays.contains(.handPath),
                     showSwingPlane: coach.session.visibleOverlays.contains(.swingPlane) && coach.resolvedSwingPlane != nil,
@@ -243,6 +244,7 @@ struct SwingCoachView: View {
                 if !coach.comparableHistory.isEmpty {
                     compareBar
                 }
+              }
             }
 
         })
