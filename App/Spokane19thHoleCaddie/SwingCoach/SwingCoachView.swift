@@ -207,26 +207,31 @@ struct SwingCoachView: View {
             return AnyView(playbackPreview(time: previewTime, report: report))
         }
         return AnyView(VStack(alignment: .leading, spacing: 8) {
-            SwingOverlayCanvas(
-                frame: coach.frame(for: phase),
-                still: coach.stills[phase],
+            SwingOverlayStage(
                 aspectRatio: coach.capture.aspectRatio,
-                overlay: coach.report?.overlay,
-                keyframes: coach.report?.keyframes,
-                phase: phase,
-                visible: coach.session.visibleOverlays,
-                hipShiftLabel: coach.report?.metric(.hipShiftTowardBall)?.formattedValue,
-                swingPlaneOverride: coach.resolvedSwingPlane,
-                comparison: coach.comparisonPath
-            )
-            .frame(maxWidth: .infinity, maxHeight: canvasMaxHeight)
-
-            SwingOverlayLegend(
-                showHandPath: coach.session.visibleOverlays.contains(.handPath),
-                showSwingPlane: coach.session.visibleOverlays.contains(.swingPlane) && coach.resolvedSwingPlane != nil,
-                comparisonLabel: coach.comparisonPath?.label,
-                onClearComparison: { coach.clearComparison() }
-            )
+                stackedMaxHeight: canvasMaxHeight,
+                sideMaxHeight: sideCanvasMaxHeight
+            ) {
+                SwingOverlayCanvas(
+                    frame: coach.frame(for: phase),
+                    still: coach.stills[phase],
+                    aspectRatio: coach.capture.aspectRatio,
+                    overlay: coach.report?.overlay,
+                    keyframes: coach.report?.keyframes,
+                    phase: phase,
+                    visible: coach.session.visibleOverlays,
+                    hipShiftLabel: coach.report?.metric(.hipShiftTowardBall)?.formattedValue,
+                    swingPlaneOverride: coach.resolvedSwingPlane,
+                    comparison: coach.comparisonPath
+                )
+            } legend: {
+                SwingOverlayLegend(
+                    showHandPath: coach.session.visibleOverlays.contains(.handPath),
+                    showSwingPlane: coach.session.visibleOverlays.contains(.swingPlane) && coach.resolvedSwingPlane != nil,
+                    comparisonLabel: coach.comparisonPath?.label,
+                    onClearComparison: { coach.clearComparison() }
+                )
+            }
 
             if !coach.comparableHistory.isEmpty {
                 compareBar
@@ -244,26 +249,32 @@ struct SwingCoachView: View {
                 .font(.system(.caption, weight: .semibold))
                 .foregroundStyle(YardageBook.quietInk)
                 .accessibilityIdentifier("swing-playback-preview-label")
-            SwingOverlayCanvas(
-                frame: SwingOverlayMath.poseFrame(in: coach.capture, at: time),
-                still: nil,
+            SwingOverlayStage(
                 aspectRatio: coach.capture.aspectRatio,
-                overlay: report.overlay,
-                keyframes: report.keyframes,
-                phase: .impact,
-                visible: coach.session.visibleOverlays,
-                hipShiftLabel: nil,
-                splitHandPathOverride: livePath,
-                swingPlaneOverride: coach.resolvedSwingPlane,
-                comparison: coach.comparisonPath,
-                isOverVideo: false
-            )
-            .frame(maxWidth: .infinity, maxHeight: canvasMaxHeight)
-            SwingOverlayLegend(
-                showHandPath: true,
-                showSwingPlane: coach.session.visibleOverlays.contains(.swingPlane) && coach.resolvedSwingPlane != nil,
-                comparisonLabel: coach.comparisonPath?.label
-            )
+                stackedMaxHeight: canvasMaxHeight,
+                sideMaxHeight: sideCanvasMaxHeight
+            ) {
+                SwingOverlayCanvas(
+                    frame: SwingOverlayMath.poseFrame(in: coach.capture, at: time),
+                    still: nil,
+                    aspectRatio: coach.capture.aspectRatio,
+                    overlay: report.overlay,
+                    keyframes: report.keyframes,
+                    phase: .impact,
+                    visible: coach.session.visibleOverlays,
+                    hipShiftLabel: nil,
+                    splitHandPathOverride: livePath,
+                    swingPlaneOverride: coach.resolvedSwingPlane,
+                    comparison: coach.comparisonPath,
+                    isOverVideo: false
+                )
+            } legend: {
+                SwingOverlayLegend(
+                    showHandPath: true,
+                    showSwingPlane: coach.session.visibleOverlays.contains(.swingPlane) && coach.resolvedSwingPlane != nil,
+                    comparisonLabel: coach.comparisonPath?.label
+                )
+            }
         }
     }
 
@@ -274,6 +285,14 @@ struct SwingCoachView: View {
         if viewportHeight >= 720 { return 460 }
         // Leave about 80 pt under the drawing for the wrapped legend above the tab bar.
         return min(460, max(200, viewportHeight * 0.42 - 36))
+    }
+
+    /// When the legend sits beside the drawing instead of under it, the drawing can use the height the legend used
+    /// to take, so it grows on short screens such as the closed iPhone Duo.
+    private var sideCanvasMaxHeight: CGFloat {
+        guard viewportHeight > 0 else { return 460 }
+        if viewportHeight >= 720 { return 460 }
+        return min(460, max(220, viewportHeight * 0.42 + 44))
     }
 
     private var compareBar: some View {
@@ -548,5 +567,62 @@ struct SwingSectionsList: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("swing.sections")
+    }
+}
+
+/// Places the swing drawing and its legend. On a wide column the legend stays under the drawing. On a narrow column
+/// where the drawing is limited by its height cap (a tall 9:16 card), the legend moves to the right of the drawing and
+/// the drawing is allowed to grow up to sideMaxHeight, using the empty space beside it.
+struct SwingOverlayStage<CanvasContent: View, LegendContent: View>: View {
+    let aspectRatio: Double
+    let stackedMaxHeight: CGFloat
+    let sideMaxHeight: CGFloat
+    @ViewBuilder let canvas: () -> CanvasContent
+    @ViewBuilder let legend: () -> LegendContent
+
+    @State private var availableWidth: CGFloat = 0
+    private let gap: CGFloat = 12
+    /// Narrowest legend column beside the drawing; legend text wraps within it.
+    private let sideLegendWidth: CGFloat = 124
+
+    private var ratio: CGFloat { CGFloat(aspectRatio > 0 ? aspectRatio : 0.5625) }
+
+    private var stackedWidth: CGFloat {
+        availableWidth > 0 ? min(availableWidth, stackedMaxHeight * ratio) : 0
+    }
+
+    private var sideWidth: CGFloat {
+        guard availableWidth > 0 else { return 0 }
+        return min(availableWidth - sideLegendWidth - gap, sideMaxHeight * ratio)
+    }
+
+    private var usesSideLegend: Bool {
+        availableWidth > 0 && sideWidth > stackedWidth + 12
+    }
+
+    var body: some View {
+        Group {
+            if usesSideLegend {
+                HStack(alignment: .top, spacing: gap) {
+                    canvas()
+                        .frame(width: sideWidth, height: sideWidth / ratio)
+                    legend()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 4)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    canvas()
+                        .frame(maxWidth: .infinity, maxHeight: stackedMaxHeight)
+                    legend()
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { width in
+            availableWidth = width
+        }
     }
 }

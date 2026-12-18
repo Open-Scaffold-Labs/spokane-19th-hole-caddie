@@ -48,10 +48,12 @@ struct SwingOverlayCanvas: View {
             if visible.contains(.addressLine) { drawAddressLine(&context, rect) }
             if visible.contains(.swingPlane) { drawSwingPlane(&context, rect) }
             if visible.contains(.handPath) {
-                if let comparison { drawComparisonHandPath(&context, rect, comparison: comparison) }
                 drawHandPath(&context, rect, frame: frame)
             }
             if visible.contains(.skeleton) { drawSkeleton(&context, rect, frame: frame) }
+            if visible.contains(.handPath), let comparison {
+                drawComparisonHandPath(&context, rect, comparison: comparison)
+            }
             if visible.contains(.handPath), let split = effectiveSplitPath {
                 drawKeyPositionMarkers(&context, rect, markers: split.markers)
             }
@@ -184,15 +186,39 @@ struct SwingOverlayCanvas: View {
         context.fill(ring, with: .color(YardageBook.sheet))
         context.stroke(ring, with: .color(YardageBook.arrived), lineWidth: 1.4)
 
-        let anchor: UnitPoint = endPt.x > rect.midX ? .bottomTrailing : .bottomLeading
-        label(
-            &context,
-            plane.label,
-            color: YardageBook.arrived,
-            at: CGPoint(x: endPt.x, y: endPt.y - 4),
-            anchor: anchor,
-            rect: rect
-        )
+        drawPlaneLabel(&context, plane.label, near: endPt, rect: rect)
+    }
+
+
+    /// The plane label ("HANDS-SHOULDERS PLANE") sits above the upper end of the plane line. On a narrow drawing it
+    /// wraps onto two lines ("HANDS-SHOULDERS" / "PLANE") instead of running past the card edge, and the whole block
+    /// is kept inside the card.
+    private func drawPlaneLabel(_ context: inout GraphicsContext, _ text: String, near endPt: CGPoint, rect: CGRect) {
+        let font = Font.system(.caption2, weight: .semibold)
+        let inset: CGFloat = 5
+        let maxWidth = max(10, rect.width - inset * 2)
+        func measure(_ line: String) -> (GraphicsContext.ResolvedText, CGSize) {
+            let resolved = context.resolve(Text(line).font(font).foregroundStyle(YardageBook.arrived))
+            return (resolved, resolved.measure(in: CGSize(width: 1000, height: 200)))
+        }
+        var lines = [measure(text)]
+        if lines[0].1.width > maxWidth, let space = text.lastIndex(of: " ") {
+            lines = [measure(String(text[..<space])), measure(String(text[text.index(after: space)...]))]
+        }
+        let lineHeight = lines.map(\.1.height).max() ?? 0
+        let blockWidth = lines.map(\.1.width).max() ?? 0
+        let blockHeight = lineHeight * CGFloat(lines.count)
+        var x = endPt.x - blockWidth / 2
+        x = min(max(rect.minX + inset, x), max(rect.minX + inset, rect.maxX - blockWidth - inset))
+        var y = endPt.y - 5 - blockHeight
+        y = min(max(rect.minY + inset, y), max(rect.minY + inset, rect.maxY - blockHeight - inset))
+        let box = CGRect(x: x, y: y, width: blockWidth, height: blockHeight).insetBy(dx: -3, dy: -1)
+        context.fill(Path(roundedRect: box, cornerRadius: 3), with: .color(YardageBook.sheet.opacity(0.92)))
+        for (index, line) in lines.enumerated() {
+            let lx = x + (blockWidth - line.1.width) / 2
+            let ly = y + CGFloat(index) * lineHeight
+            context.draw(line.0, in: CGRect(x: lx, y: ly, width: line.1.width, height: line.1.height))
+        }
     }
 
     private func drawComparisonHandPath(
@@ -202,17 +228,17 @@ struct SwingOverlayCanvas: View {
     ) {
         if comparison.backswing.count > 1 {
             let path = smoothPath(for: comparison.backswing, in: rect)
-            inkStroke(&context, path, color: YardageBook.booked.opacity(0.8), width: 2.25, dash: [7, 4])
+            inkStroke(&context, path, color: YardageBook.now, width: 2.6, dash: [6, 4], forceHalo: true)
         }
         if comparison.downswing.count > 1 {
             let path = smoothPath(for: comparison.downswing, in: rect)
-            inkStroke(&context, path, color: YardageBook.ink.opacity(0.7), width: 2.25, dash: [7, 4])
+            inkStroke(&context, path, color: YardageBook.now, width: 2.6, dash: [6, 4], forceHalo: true)
         }
         for marker in comparison.markers where marker.phase == .top || marker.phase == .finish {
             let c = point(marker.point, rect)
             let dot = Path(ellipseIn: CGRect(x: c.x - 2.5, y: c.y - 2.5, width: 5, height: 5))
             context.fill(dot, with: .color(YardageBook.sheet))
-            let strokeColor = marker.phase == .top ? YardageBook.booked.opacity(0.6) : YardageBook.quietInk
+            let strokeColor = YardageBook.now
             context.stroke(dot, with: .color(strokeColor), lineWidth: 1.2)
         }
     }
@@ -400,7 +426,7 @@ struct SwingOverlayLegend: View {
                 }
                 if let comparisonLabel {
                     HStack(spacing: 8) {
-                        legendItem(color: YardageBook.quietInk, dashed: true, text: "Compare: \(comparisonLabel) (aligned at Address)")
+                        legendItem(color: YardageBook.now, dashed: true, text: "Compare: \(comparisonLabel) (aligned at Address)")
                         Spacer(minLength: 4)
                         if let onClearComparison {
                             Button("Clear", action: onClearComparison)
