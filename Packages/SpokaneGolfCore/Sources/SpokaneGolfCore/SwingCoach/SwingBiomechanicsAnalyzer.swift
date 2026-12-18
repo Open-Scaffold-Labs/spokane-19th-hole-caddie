@@ -361,7 +361,7 @@ public enum SwingBiomechanicsAnalyzer {
             return min(1, max(0, x - ballDirection * offset))
         }
         let handPath = track[keyframes.address...keyframes.finish].map { NormalizedPoint(x: $0.x / aspect, y: $0.y) }
-        let swingPlane = SwingOverlayMath.swingPlane(cameraView: cameraView, addressFrame: address)
+        let swingPlane = SwingOverlayMath.swingPlane(cameraView: cameraView, addressFrame: frames[keyframes.address])
         let overlay = SwingOverlayGeometry(
             addressLineX: addressLineX, wallLineX: wallLineX,
             hipCenterAtAddress: hipAtAddress, hipCenterAtImpact: hipAtImpact,
