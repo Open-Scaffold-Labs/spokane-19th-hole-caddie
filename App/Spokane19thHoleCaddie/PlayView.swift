@@ -1030,7 +1030,12 @@ struct PlayView: View {
                             showGreenMap = true
                         },
                         onVoiceNotes: {
-                            showVoiceNotes = true
+                            // Close the Tools sheet first; a second sheet cannot open while it is still up.
+                            showToolsSheet = false
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(450))
+                                showVoiceNotes = true
+                            }
                         }
                     )
                     toolsCardContent
