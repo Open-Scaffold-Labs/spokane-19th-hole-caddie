@@ -218,7 +218,8 @@ struct SwingCoachView: View {
                 aspectRatio: coach.capture.aspectRatio,
                 stackedMaxHeight: canvasMaxHeight,
                 sideMaxHeight: sideCanvasMaxHeight,
-                visibleBottomY: visibleBottomY
+                visibleBottomY: visibleBottomY,
+                reservesSelectorRoom: reservesSelectorRoom
             ) {
                 SwingOverlayCanvas(
                     frame: coach.frame(for: phase),
@@ -264,7 +265,8 @@ struct SwingCoachView: View {
                 aspectRatio: coach.capture.aspectRatio,
                 stackedMaxHeight: canvasMaxHeight,
                 sideMaxHeight: sideCanvasMaxHeight,
-                visibleBottomY: visibleBottomY
+                visibleBottomY: visibleBottomY,
+                reservesSelectorRoom: reservesSelectorRoom
             ) {
                 SwingOverlayCanvas(
                     frame: SwingOverlayMath.poseFrame(in: coach.capture, at: time),
@@ -308,6 +310,13 @@ struct SwingCoachView: View {
     }
 
     private static let tabBarClearance: CGFloat = 6
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    /// On tall phones in portrait (iPhone 16, viewport 640 pt and up) the drawing may otherwise grow until its bottom
+    /// is just above the tab bar, which pushes the keyframe selector under the tab bar when a line above the drawing
+    /// (the saved-swing label in comparison, the preview label) moves the drawing down. Reserve room for the selector.
+    /// Short screens such as the closed iPhone Duo keep their current sizing.
+    private var reservesSelectorRoom: Bool { viewportHeight >= 640 && verticalSizeClass != .compact }
 
     private var sideCanvasMaxHeight: CGFloat {
         guard viewportHeight > 0 else { return 460 }
@@ -602,6 +611,8 @@ struct SwingOverlayStage<CanvasContent: View, LegendContent: View>: View {
     let sideMaxHeight: CGFloat
     /// Global y of the top of the floating tab bar; 0 until measured.
     var visibleBottomY: CGFloat = 0
+    /// Keep room under the drawing for the keyframe selector and a gap above the tab bar.
+    var reservesSelectorRoom: Bool = false
     @ViewBuilder let canvas: () -> CanvasContent
     @ViewBuilder let legend: () -> LegendContent
 
@@ -621,8 +632,12 @@ struct SwingOverlayStage<CanvasContent: View, LegendContent: View>: View {
     /// drawing starts (a reopened swing or the playback preview adds a line above it).
     private var sideHeightLimit: CGFloat {
         guard visibleBottomY > 0, topY > 0 else { return sideMaxHeight }
-        return min(sideMaxHeight, max(160, visibleBottomY - topY - 6))
+        let below = reservesSelectorRoom ? selectorRoom : 6
+        return min(sideMaxHeight, max(160, visibleBottomY - topY - below))
     }
+
+    /// Keyframe selector (about 44 pt) plus the gaps above it and above the tab bar.
+    private var selectorRoom: CGFloat { 68 }
 
     private var sideWidth: CGFloat {
         guard availableWidth > 0 else { return 0 }
