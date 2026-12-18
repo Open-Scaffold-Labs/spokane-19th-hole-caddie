@@ -226,7 +226,7 @@ private fun MarkChips(coach: SwingCoachModel) {
                 val planeUnavailable = kind == SwingOverlayKind.SWING_PLANE && coach.resolvedSwingPlane == null
                 val selected = kind in coach.session.visibleOverlays && !planeUnavailable
                 YbChip(
-                    label = kind.title,
+                    text = kind.title,
                     selected = selected,
                     onClick = { if (!planeUnavailable) coach.toggle(kind) },
                     modifier = Modifier.weight(1f),
@@ -334,7 +334,7 @@ private fun SwingHistorySection(coach: SwingCoachModel) {
                     }
                     if (!isCurrent) {
                         YbChip(
-                            label = if (isComparing) "Comparing" else "Compare",
+                    text = if (isComparing) "Comparing" else "Compare",
                             selected = isComparing,
                             onClick = { coach.compareEntry(row.id) },
                         )
@@ -484,7 +484,7 @@ private fun SwingVideoOverlayDialog(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (phase in SwingKeyframePhase.entries) {
                         YbChip(
-                            label = phase.title,
+                    text = phase.title,
                             selected = false,
                             onClick = {
                                 val idx = report.keyframes.index(phase)
