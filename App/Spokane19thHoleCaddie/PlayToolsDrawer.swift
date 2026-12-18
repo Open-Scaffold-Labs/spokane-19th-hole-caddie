@@ -69,6 +69,7 @@ struct PlayToolsDrawer: View {
 
     private func row(title: String, detail: String, symbol: String, pinned: Bool, pinEnabled: Bool, id: String,
                      onPin: @escaping () -> Void, action: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 10) {
             Button(action: onPin) {
                 Image(systemName: pinned ? "pin.fill" : "pin")
@@ -114,5 +115,6 @@ struct PlayToolsDrawer: View {
             .accessibilityIdentifier("play.tools.row.\(id)")
         }
         Divider().overlay(YardageBook.hairline)
+        }
     }
 }
