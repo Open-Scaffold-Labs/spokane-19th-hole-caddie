@@ -371,6 +371,17 @@ struct SwingOverlayCanvas: View {
         )
         let placed = SwingOverlayMath.layoutMarkerLabels(markers: markers, labelSizes: sizes, margin: 0.02, obstacles: obstacles)
 
+        // Lay out every marker first, in card points, so leader ticks can be routed around the other label pills.
+        struct MarkerDraw {
+            let item: SwingPlacedLabel
+            let dot: CGPoint
+            let color: Color
+            let isSelected: Bool
+            let radius: CGFloat
+            var box: CGRect
+            var leaderEnd: CGPoint?
+        }
+        var draws: [MarkerDraw] = []
         for item in placed {
             let dotCenter = point(item.anchor, rect)
             let color = markerColor(for: item.phase)
@@ -382,34 +393,90 @@ struct SwingOverlayCanvas: View {
             let bx = min(max(rect.minX + 2, box.minX), max(rect.minX + 2, rect.maxX - box.width - 2))
             let by = min(max(rect.minY + 2, box.minY), max(rect.minY + 2, rect.maxY - box.height - 2))
             box = CGRect(x: bx, y: by, width: box.width, height: box.height)
+            draws.append(MarkerDraw(item: item, dot: dotCenter, color: color, isSelected: isSelected, radius: radius, box: box))
+        }
 
-            // Draw a subtle leader tick from the marker dot to the nearest edge of its label pill.
-            let nearest = CGPoint(
-                x: min(max(dotCenter.x, box.minX), box.maxX),
-                y: min(max(dotCenter.y, box.minY), box.maxY)
-            )
-            if hypot(nearest.x - dotCenter.x, nearest.y - dotCenter.y) > radius + 2 {
+        let others: (Int) -> [CGRect] = { i in draws.indices.filter { $0 != i }.map { draws[$0].box } }
+        for i in draws.indices {
+            draws[i].leaderEnd = leaderEnd(from: draws[i].dot, to: draws[i].box, radius: draws[i].radius, avoiding: others(i))
+        }
+        // Pass 1: leader ticks and marker dots.
+        for d in draws {
+            if let end = d.leaderEnd {
                 var leader = Path()
-                leader.move(to: dotCenter)
-                leader.addLine(to: nearest)
-                inkStroke(&context, leader, color: color.opacity(0.65), width: 1)
+                leader.move(to: d.dot)
+                leader.addLine(to: end)
+                inkStroke(&context, leader, color: d.color.opacity(0.65), width: 1)
             }
+            let dot = Path(ellipseIn: CGRect(x: d.dot.x - d.radius, y: d.dot.y - d.radius, width: d.radius * 2, height: d.radius * 2))
+            context.fill(dot, with: .color(d.isSelected ? d.color : YardageBook.sheet))
+            context.stroke(dot, with: .color(d.color), lineWidth: 1.8)
+        }
 
-            let dot = Path(ellipseIn: CGRect(x: dotCenter.x - radius, y: dotCenter.y - radius, width: radius * 2, height: radius * 2))
-            context.fill(dot, with: .color(isSelected ? color : YardageBook.sheet))
-            context.stroke(dot, with: .color(color), lineWidth: 1.8)
-
+        // Pass 2: label pills on top, so no tick or dot ever paints over a pill.
+        for d in draws {
+            let box = d.box
             context.fill(Path(roundedRect: box, cornerRadius: 3), with: .color(YardageBook.sheet.opacity(0.94)))
             context.stroke(
                 Path(roundedRect: box, cornerRadius: 3),
-                with: .color(isSelected ? color : YardageBook.hairline),
-                lineWidth: isSelected ? 1.2 : 0.8
+                with: .color(d.isSelected ? d.color : YardageBook.hairline),
+                lineWidth: d.isSelected ? 1.2 : 0.8
             )
-            if let resolved = resolvedMap[item.phase] {
+            if let resolved = resolvedMap[d.item.phase] {
                 let textRect = box.insetBy(dx: 4, dy: 2)
                 context.draw(resolved, in: textRect)
             }
         }
+    }
+
+    /// End of the leader tick from a marker dot to its pill: the nearest pill edge point, unless the straight tick would
+    /// cross another pill; then the clear edge point that needs the shortest tick. Nil when the pill sits on its dot.
+    private func leaderEnd(from dot: CGPoint, to box: CGRect, radius: CGFloat, avoiding others: [CGRect]) -> CGPoint? {
+        let nearest = CGPoint(x: min(max(dot.x, box.minX), box.maxX), y: min(max(dot.y, box.minY), box.maxY))
+        guard hypot(nearest.x - dot.x, nearest.y - dot.y) > radius + 2 else { return nil }
+        let padded = others.map { $0.insetBy(dx: -1.5, dy: -1.5) }
+        func clear(_ end: CGPoint) -> Bool { !padded.contains { segmentHits(dot, end, $0) } }
+        if clear(nearest) { return nearest }
+        var best: CGPoint?
+        var bestLen = CGFloat.infinity
+        let steps = 12
+        for k in 0...steps {
+            let t = CGFloat(k) / CGFloat(steps)
+            let x = box.minX + box.width * t
+            let y = box.minY + box.height * t
+            for c in [CGPoint(x: x, y: box.minY), CGPoint(x: x, y: box.maxY), CGPoint(x: box.minX, y: y), CGPoint(x: box.maxX, y: y)] {
+                let len = hypot(c.x - dot.x, c.y - dot.y)
+                if len < bestLen && clear(c) {
+                    bestLen = len
+                    best = c
+                }
+            }
+        }
+        return best ?? nearest
+    }
+
+    /// Liang-Barsky: true when the segment from a to b touches the rectangle.
+    private func segmentHits(_ a: CGPoint, _ b: CGPoint, _ r: CGRect) -> Bool {
+        var t0: CGFloat = 0
+        var t1: CGFloat = 1
+        let dx = b.x - a.x
+        let dy = b.y - a.y
+        let checks: [(CGFloat, CGFloat)] = [(-dx, a.x - r.minX), (dx, r.maxX - a.x), (-dy, a.y - r.minY), (dy, r.maxY - a.y)]
+        for (p, q) in checks {
+            if abs(p) < 1e-9 {
+                if q < 0 { return false }
+            } else {
+                let t = q / p
+                if p < 0 {
+                    if t > t1 { return false }
+                    if t > t0 { t0 = t }
+                } else {
+                    if t < t0 { return false }
+                    if t < t1 { t1 = t }
+                }
+            }
+        }
+        return true
     }
 
     private func markerColor(for phase: SwingKeyframePhase) -> Color {

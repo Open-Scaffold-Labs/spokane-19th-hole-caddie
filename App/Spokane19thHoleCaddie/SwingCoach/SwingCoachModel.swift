@@ -78,6 +78,7 @@ final class SwingCoachModel {
         return SwingHistoryStore(directory: base.appendingPathComponent("SwingHistoryScreenshots", isDirectory: true))
     }
 
+#if DEBUG
     /// Applies the screenshot launch arguments above. Does nothing unless one of them is present.
     func applyScreenshotLaunchArguments(_ arguments: [String] = ProcessInfo.processInfo.arguments) {
         let wantsComparison = arguments.contains(Self.seedComparisonArgument)
@@ -110,6 +111,7 @@ final class SwingCoachModel {
             playbackPreviewTime = top + (impact - top) * 0.55
         }
     }
+#endif
 
     nonisolated static func defaultHistoryStore() -> SwingHistoryStore {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first

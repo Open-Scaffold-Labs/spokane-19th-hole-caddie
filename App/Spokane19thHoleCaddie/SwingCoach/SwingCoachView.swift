@@ -85,7 +85,9 @@ struct SwingCoachView: View {
             viewportBottomY = y
         }
         .task {
+            #if DEBUG
             coach.applyScreenshotLaunchArguments()
+            #endif
             await coach.refreshHistory()
         }
         .sheet(item: Binding(get: { coach.playback }, set: { if $0 == nil { coach.closePlayback() } })) { playback in
@@ -424,6 +426,10 @@ struct SwingCoachView: View {
             Text(prompt.pillTitle)
                 .font(.system(.subheadline, weight: .semibold))
                 .foregroundStyle(isActive ? YardageBook.sheet : YardageBook.booked)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                // Horizontal inset so longer titles such as "Coaching compare" keep clear space inside the capsule.
+                .padding(.horizontal, 12)
                 .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
                 .background(isActive ? YardageBook.booked : YardageBook.sheet, in: Capsule())
                 .overlay(Capsule().stroke(YardageBook.booked.opacity(0.6), lineWidth: 1))
