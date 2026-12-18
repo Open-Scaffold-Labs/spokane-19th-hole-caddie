@@ -298,12 +298,12 @@ struct SwingCoachView: View {
 
     /// When the legend sits beside the drawing instead of under it, the drawing can use the height the legend used
     /// to take, so it grows on short screens such as the closed iPhone Duo.
-    /// Global y the drawing must stay above: the floating tab bar covers the bottom of the scroll area.
+    /// Global y the drawing must stay above. The scroll area already ends at the top of the tab bar, so only a small gap is kept.
     private var visibleBottomY: CGFloat {
         viewportBottomY > 0 ? viewportBottomY - Self.tabBarClearance : 0
     }
 
-    private static let tabBarClearance: CGFloat = 88
+    private static let tabBarClearance: CGFloat = 6
 
     private var sideCanvasMaxHeight: CGFloat {
         guard viewportHeight > 0 else { return 460 }
