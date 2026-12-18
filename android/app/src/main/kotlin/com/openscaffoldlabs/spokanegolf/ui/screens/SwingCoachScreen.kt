@@ -185,6 +185,34 @@ fun SwingCoachScreen(viewModel: AppViewModel) {
 @Composable
 private fun FrameView(coach: SwingCoachModel) {
     val phase = coach.session.selectedPhase
+    val previewTime = coach.playbackPreviewTime
+    val previewReport = coach.report
+    if (previewTime != null && previewReport != null) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Quiet("Playback overlay preview · sample swing")
+            SwingOverlayCanvas(
+                frame = SwingOverlayMath.poseFrame(coach.capture, previewTime),
+                still = null,
+                aspectRatio = coach.capture.aspectRatio,
+                overlay = previewReport.overlay,
+                phase = SwingKeyframePhase.IMPACT,
+                visible = coach.session.visibleOverlays,
+                hipShiftLabel = null,
+                keyframes = previewReport.keyframes,
+                splitHandPathOverride = SwingOverlayMath.handPathUpTo(
+                    previewReport.overlay.handPath, previewReport.keyframes, coach.capture.frames, previewTime,
+                ),
+                swingPlaneOverride = coach.resolvedSwingPlane,
+                comparison = coach.comparisonPath,
+            )
+            SwingOverlayLegend(
+                showHandPath = true,
+                showSwingPlane = SwingOverlayKind.SWING_PLANE in coach.session.visibleOverlays && coach.resolvedSwingPlane != null,
+                comparisonLabel = coach.comparisonPath?.label,
+            )
+        }
+        return
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SwingOverlayCanvas(
             frame = coach.frameFor(phase),

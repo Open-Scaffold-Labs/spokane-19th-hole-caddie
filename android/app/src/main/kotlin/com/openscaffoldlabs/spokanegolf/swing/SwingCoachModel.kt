@@ -90,6 +90,46 @@ class SwingCoachModel(
             return SwingOverlayMath.alignedComparison(currentSplit, refSplit, "$formatted · ${ref.score}")
         }
 
+    /** Seconds into the sample clip for the screenshot-only playback overlay preview; null otherwise. */
+    var playbackPreviewTime: Double? by mutableStateOf(null)
+        private set
+    private var screenshotStore: SwingHistoryStore? = null
+
+    /**
+     * Screenshot hook (debug builds only, via the launch intent extra "swing_screenshot" = "compare" or "playback").
+     * "compare" seeds two built-in sample swings into a separate folder and opens the later one compared with the
+     * earlier one; "playback" draws the playback overlay part-way through the downswing on the sample swing.
+     */
+    fun applyScreenshotHook(context: Context, mode: String?) {
+        if (mode == null) return
+        attachStore(context)
+        if (mode == "compare") {
+            val store = SwingHistoryStore(File(context.applicationContext.filesDir, "swing_history_screenshots"))
+            store.deleteAll()
+            val earlierCap = SampleSwingSequence.capture(SampleSwingSequence.Style.CLEAN)
+            val laterCap = SampleSwingSequence.capture(SampleSwingSequence.Style.EARLY_EXTENSION)
+            val earlierRep = runCatching { SwingAnalysis.analyze(earlierCap) }.getOrNull() ?: return
+            val laterRep = runCatching { SwingAnalysis.analyze(laterCap) }.getOrNull() ?: return
+            val now = System.currentTimeMillis()
+            val earlier = SwingHistoryEntry(savedAtEpochMs = now - 7L * 86_400_000L, report = earlierRep, capture = earlierCap)
+            val later = SwingHistoryEntry(savedAtEpochMs = now, report = laterRep, capture = laterCap)
+            store.save(earlier)
+            store.save(later)
+            screenshotStore = store
+            history = store.list()
+            apply(laterCap, laterRep, emptyMap(), uri = null)
+            currentEntry = later
+            comparedEntry = store.load(earlier.id)
+        }
+        if (mode == "playback") {
+            val r = report ?: return
+            val kf = r.keyframes
+            val top = capture.frames.getOrNull(kf.top)?.timestamp ?: return
+            val impact = capture.frames.getOrNull(kf.impact)?.timestamp ?: return
+            playbackPreviewTime = top + (impact - top) * 0.55
+        }
+    }
+
     fun attachStore(context: Context) {
         if (historyStore == null) {
             historyStore = SwingHistoryStore(File(context.applicationContext.filesDir, "swing_history"))
@@ -98,6 +138,7 @@ class SwingCoachModel(
     }
 
     fun refreshHistory() {
+        if (screenshotStore != null) return
         history = historyStore?.list().orEmpty()
     }
 
@@ -155,7 +196,7 @@ class SwingCoachModel(
             comparedEntry = null
             return
         }
-        val entry = historyStore?.load(id)
+        val entry = (screenshotStore ?: historyStore)?.load(id)
         comparedEntry = entry
         if (entry != null && SwingOverlayKind.HAND_PATH !in session.visibleOverlays) {
             session = session.toggle(SwingOverlayKind.HAND_PATH)

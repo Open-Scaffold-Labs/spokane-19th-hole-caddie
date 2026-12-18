@@ -210,8 +210,6 @@ private fun LegendItem(color: Color, dashed: Boolean, text: String, modifier: Mo
             text,
             style = MaterialTheme.typography.bodySmall,
             color = YardageColors.QuietInk,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -306,10 +304,10 @@ private fun DrawScope.swingPlane(plane: SwingPlaneLine?, halo: Boolean, m: TextM
 private fun DrawScope.comparisonHandPath(comparison: SwingComparisonPath, halo: Boolean) {
     val dash = floatArrayOf(6.dp.toPx(), 4.dp.toPx())
     if (comparison.backswing.size > 1) {
-        ink(smoothPath(comparison.backswing), YardageColors.Booked.copy(alpha = 0.55f), 1.75f.dp.toPx(), halo, dash)
+        ink(smoothPath(comparison.backswing), YardageColors.Booked.copy(alpha = 0.8f), 2.25f.dp.toPx(), halo, dash)
     }
     if (comparison.downswing.size > 1) {
-        ink(smoothPath(comparison.downswing), YardageColors.QuietInk.copy(alpha = 0.85f), 1.75f.dp.toPx(), halo, dash)
+        ink(smoothPath(comparison.downswing), YardageColors.Ink.copy(alpha = 0.7f), 2.25f.dp.toPx(), halo, dash)
     }
     for (marker in comparison.markers) {
         if (marker.phase != SwingKeyframePhase.TOP && marker.phase != SwingKeyframePhase.FINISH) continue
