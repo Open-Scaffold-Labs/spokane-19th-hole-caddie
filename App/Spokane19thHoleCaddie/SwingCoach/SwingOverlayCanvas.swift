@@ -80,7 +80,69 @@ struct SwingOverlayCanvas: View {
     // MARK: Geometry
 
     private func point(_ p: NormalizedPoint, _ rect: CGRect) -> CGPoint {
-        CGPoint(x: rect.minX + CGFloat(p.x) * rect.width, y: rect.minY + CGFloat(p.y) * rect.height)
+        let z = sheetZoom
+        let x = z.x(CGFloat(p.x))
+        let y = z.y(CGFloat(p.y))
+        return CGPoint(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height)
+    }
+
+    /// Uniform zoom applied to the plain-sheet drawing (sample swing, reopened or saved swings without a still) so the
+    /// golfer fills the card instead of sitting small in the middle of a 9:16 frame. Never applied over a video still or
+    /// live video, where the overlay must stay registered with the picture.
+    struct SheetZoom {
+        var scale: CGFloat = 1
+        var cx: CGFloat = 0.5
+        var cy: CGFloat = 0.5
+        var shiftX: CGFloat = 0
+        var shiftY: CGFloat = 0
+        func x(_ v: CGFloat) -> CGFloat { 0.5 + (v - cx) * scale + shiftX }
+        func y(_ v: CGFloat) -> CGFloat { 0.5 + (v - cy) * scale + shiftY }
+    }
+
+    private var sheetZoom: SheetZoom {
+        guard still == nil, !isOverVideo else { return SheetZoom() }
+        var xs: [Double] = []
+        var ys: [Double] = []
+        func add(_ p: NormalizedPoint?) { if let p { xs.append(p.x); ys.append(p.y) } }
+        if let frame { for joint in SwingJoint.allCases { add(frame[joint]) } }
+        if let overlay {
+            overlay.handPath.forEach { add($0) }
+        }
+        if let split = effectiveSplitPath {
+            split.backswing.forEach { add($0) }
+            split.downswing.forEach { add($0) }
+            split.markers.forEach { add($0.point) }
+        }
+        if let comparison {
+            comparison.backswing.forEach { add($0) }
+            comparison.downswing.forEach { add($0) }
+            comparison.markers.forEach { add($0.point) }
+        }
+        if let plane = effectiveSwingPlane {
+            add(plane.start); add(plane.through); add(plane.end)
+        }
+        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return SheetZoom() }
+        // Room around the content for key-position labels, the plane label above the line and the ground line below.
+        let left = minX - 0.17, right = maxX + 0.17
+        let top = minY - 0.13, bottom = max(maxY, 0.92) + 0.05
+        let w = max(0.05, right - left), h = max(0.05, bottom - top)
+        let scale = max(1, min(1.7, CGFloat(min(1 / w, 1 / h))))
+        guard scale > 1.02 else { return SheetZoom() }
+        var z = SheetZoom(scale: scale, cx: CGFloat((left + right) / 2), cy: CGFloat((top + bottom) / 2))
+        // Keep the padded content inside the card.
+        let zl = z.x(CGFloat(left)), zr = z.x(CGFloat(right))
+        if zl < 0.01 { z.shiftX += 0.01 - zl } else if zr > 0.99 { z.shiftX -= zr - 0.99 }
+        let zt = z.y(CGFloat(top)), zb = z.y(CGFloat(bottom))
+        if zt < 0.01 { z.shiftY += 0.01 - zt } else if zb > 0.99 { z.shiftY -= zb - 0.99 }
+        return z
+    }
+
+    /// Maps a normalized rect (label pill) with the sheet zoom, keeping the pill's own size.
+    private func zoomedRect(_ r: SwingNormalizedRect, _ rect: CGRect) -> CGRect {
+        let w = CGFloat(r.width) * rect.width
+        let h = CGFloat(r.height) * rect.height
+        let c = point(NormalizedPoint(x: r.x + r.width / 2, y: r.y + r.height / 2), rect)
+        return CGRect(x: c.x - w / 2, y: c.y - h / 2, width: w, height: h)
     }
 
     private func smoothPath(for points: [NormalizedPoint], in rect: CGRect) -> Path {
@@ -144,7 +206,7 @@ struct SwingOverlayCanvas: View {
 
     private func drawGroundLine(_ context: inout GraphicsContext, _ rect: CGRect) {
         var ground = Path()
-        let y = rect.minY + rect.height * 0.92
+        let y = rect.minY + rect.height * sheetZoom.y(0.92)
         ground.move(to: CGPoint(x: rect.minX + 12, y: y))
         ground.addLine(to: CGPoint(x: rect.maxX - 12, y: y))
         context.stroke(ground, with: .color(YardageBook.hairline), lineWidth: 1)
@@ -194,16 +256,28 @@ struct SwingOverlayCanvas: View {
     /// wraps onto two lines ("HANDS-SHOULDERS" / "PLANE") instead of running past the card edge, and the whole block
     /// is kept inside the card.
     private func drawPlaneLabel(_ context: inout GraphicsContext, _ text: String, near endPt: CGPoint, rect: CGRect) {
-        let font = Font.system(.caption2, weight: .semibold)
-        let inset: CGFloat = 5
-        let maxWidth = max(10, rect.width - inset * 2)
+        let inset: CGFloat = 4
+        // Room for the text plus the background box padding on both sides.
+        let maxWidth = max(10, rect.width - inset * 2 - 8)
+        var fontSize: CGFloat = 11
         func measure(_ line: String) -> (GraphicsContext.ResolvedText, CGSize) {
-            let resolved = context.resolve(Text(line).font(font).foregroundStyle(YardageBook.arrived))
+            let resolved = context.resolve(
+                Text(line).font(.system(size: fontSize, weight: .semibold)).foregroundStyle(YardageBook.arrived)
+            )
             return (resolved, resolved.measure(in: CGSize(width: 1000, height: 200)))
         }
-        var lines = [measure(text)]
-        if lines[0].1.width > maxWidth, let space = text.lastIndex(of: " ") {
-            lines = [measure(String(text[..<space])), measure(String(text[text.index(after: space)...]))]
+        var parts = [text]
+        if measure(text).1.width > maxWidth, let space = text.lastIndex(of: " ") {
+            parts = [String(text[..<space]), String(text[text.index(after: space)...])]
+        }
+        var lines = parts.map(measure)
+        // On a very narrow card even "HANDS-SHOULDERS" can be wider than the card; shrink the type until it fits
+        // instead of letting the card clip the last letters.
+        var guardCount = 0
+        while (lines.map(\.1.width).max() ?? 0) > maxWidth, fontSize > 7, guardCount < 8 {
+            fontSize -= 0.5
+            lines = parts.map(measure)
+            guardCount += 1
         }
         let lineHeight = lines.map(\.1.height).max() ?? 0
         let blockWidth = lines.map(\.1.width).max() ?? 0
@@ -303,12 +377,11 @@ struct SwingOverlayCanvas: View {
             let isSelected = !isOverVideo && item.phase == phase
             let radius: CGFloat = isSelected ? 4.5 : 3.2
 
-            let box = CGRect(
-                x: rect.minX + CGFloat(item.rect.x) * rect.width,
-                y: rect.minY + CGFloat(item.rect.y) * rect.height,
-                width: CGFloat(item.rect.width) * rect.width,
-                height: CGFloat(item.rect.height) * rect.height
-            )
+            var box = zoomedRect(item.rect, rect)
+            // Keep the pill inside the card after zooming.
+            let bx = min(max(rect.minX + 2, box.minX), max(rect.minX + 2, rect.maxX - box.width - 2))
+            let by = min(max(rect.minY + 2, box.minY), max(rect.minY + 2, rect.maxY - box.height - 2))
+            box = CGRect(x: bx, y: by, width: box.width, height: box.height)
 
             // Draw a subtle leader tick from the marker dot to the nearest edge of its label pill.
             let nearest = CGPoint(
@@ -348,30 +421,31 @@ struct SwingOverlayCanvas: View {
 
     private func verticalLine(_ x: Double, _ rect: CGRect) -> Path {
         var path = Path()
-        let px = rect.minX + CGFloat(x) * rect.width
-        path.move(to: CGPoint(x: px, y: rect.minY + rect.height * 0.22))
-        path.addLine(to: CGPoint(x: px, y: rect.minY + rect.height * 0.95))
+        let z = sheetZoom
+        let px = rect.minX + z.x(CGFloat(x)) * rect.width
+        path.move(to: CGPoint(x: px, y: rect.minY + rect.height * z.y(0.22)))
+        path.addLine(to: CGPoint(x: px, y: rect.minY + rect.height * z.y(0.95)))
         return path
     }
 
     private func drawAddressLine(_ context: inout GraphicsContext, _ rect: CGRect) {
         guard let x = overlay?.addressLineX else { return }
         inkStroke(&context, verticalLine(x, rect), color: YardageBook.arrived, width: 1.5)
-        let top = CGPoint(x: rect.minX + CGFloat(x) * rect.width + 4, y: rect.minY + rect.height * 0.22)
+        let top = CGPoint(x: rect.minX + sheetZoom.x(CGFloat(x)) * rect.width + 4, y: rect.minY + rect.height * sheetZoom.y(0.22))
         label(&context, "ADDRESS LINE", color: YardageBook.arrived, at: top, anchor: .bottomLeading, rect: rect)
     }
 
     private func drawWall(_ context: inout GraphicsContext, _ rect: CGRect) {
         guard let x = overlay?.wallLineX else { return }
         inkStroke(&context, verticalLine(x, rect), color: YardageBook.booked, width: 2, dash: [6, 4])
-        let top = CGPoint(x: rect.minX + CGFloat(x) * rect.width - 4, y: rect.minY + rect.height * 0.22)
+        let top = CGPoint(x: rect.minX + sheetZoom.x(CGFloat(x)) * rect.width - 4, y: rect.minY + rect.height * sheetZoom.y(0.22))
         label(&context, "WALL", color: YardageBook.booked, at: top, anchor: .bottomTrailing, rect: rect)
     }
 
     private func drawHipShift(_ context: inout GraphicsContext, _ rect: CGRect) {
         guard let from = overlay?.hipCenterAtAddress, let to = overlay?.hipCenterAtImpact else { return }
         let start = point(NormalizedPoint(x: from.x, y: from.y), rect)
-        let end = CGPoint(x: rect.minX + CGFloat(to.x) * rect.width, y: start.y)
+        let end = CGPoint(x: rect.minX + sheetZoom.x(CGFloat(to.x)) * rect.width, y: start.y)
         guard abs(end.x - start.x) > 2 else { return }
         var arrow = Path()
         arrow.move(to: start)
