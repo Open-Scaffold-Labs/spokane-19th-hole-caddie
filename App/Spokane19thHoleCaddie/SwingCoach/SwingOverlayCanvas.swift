@@ -415,7 +415,14 @@ struct SwingOverlayLegend: View {
     let showHandPath: Bool
     let showSwingPlane: Bool
     let comparisonLabel: String?
+    /// Short date of the earlier swing, used for the compact caption. Falls back to comparisonLabel when nil.
+    var comparisonShortLabel: String? = nil
     var onClearComparison: (() -> Void)? = nil
+
+    private var comparisonCaption: String {
+        if let comparisonShortLabel { return "Earlier swing · \(comparisonShortLabel)" }
+        return "Earlier swing"
+    }
 
     var body: some View {
         if showHandPath || showSwingPlane || comparisonLabel != nil {
@@ -425,19 +432,24 @@ struct SwingOverlayLegend: View {
                     VStack(alignment: .leading, spacing: 4) { pathLegendItems }
                 }
                 if let comparisonLabel {
-                    HStack(spacing: 8) {
-                        legendItem(color: YardageBook.now, dashed: true, text: "Compare: \(comparisonLabel) (aligned at Address)")
-                        Spacer(minLength: 4)
+                    VStack(alignment: .leading, spacing: 2) {
+                        legendItem(color: YardageBook.now, dashed: true, text: comparisonCaption)
+                        Text("Aligned at Address")
+                            .font(YardageBook.caption)
+                            .foregroundStyle(YardageBook.quietInk)
+                            .padding(.leading, 21)
                         if let onClearComparison {
-                            Button("Clear", action: onClearComparison)
+                            Button("Clear comparison", action: onClearComparison)
                                 .font(.system(.caption, weight: .semibold))
                                 .foregroundStyle(YardageBook.booked)
-                                .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
+                                .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt, alignment: .leading)
                                 .contentShape(Rectangle())
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("swing-compare-clear")
                         }
                     }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Earlier swing \(comparisonLabel), aligned at Address")
                 }
             }
             .accessibilityIdentifier("swing-overlay-legend")
