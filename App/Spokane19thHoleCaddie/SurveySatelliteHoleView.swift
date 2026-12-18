@@ -33,6 +33,9 @@ struct SatelliteHoleLayer {
     let labels: [Label]
     let hole: SurveyHoleFrame
     let green: SurveyHoleFrame
+    /// Surveyed tee and middle of the green, so the Play HUD target can sit on the real hole.
+    let teePoint: SyncSurveyPoint
+    let greenPoint: SyncSurveyPoint
 
     init?(map: SyncSurveyHoleMap, elevation: SyncSurveyElevation?) {
         guard let data = map.hole, let tee = data.tee, let center = data.green?.center else { return nil }
@@ -48,6 +51,8 @@ struct SatelliteHoleLayer {
             ring.contains { hole.projection.project($0).distance(to: hole.projection.project(center)) < 45 }
         }
         self.hole = hole
+        self.teePoint = tee
+        self.greenPoint = center
         self.green = SurveyHoleFrame.make(tee: tee, green: center, includeTee: false, shapes: greens + nearGreen,
                                           paddingMeters: 12)
         let c = { (p: SyncSurveyPoint) in CLLocationCoordinate2D(latitude: p.latitude, longitude: p.longitude) }
@@ -147,6 +152,20 @@ struct SatelliteHoleLayer {
         return SurveyLabelLayout.place(items, in: bounds, avoiding: reserved).compactMap { placement in
             byID[placement.id].map { ($0, placement) }
         }
+    }
+
+    /// Where a survey point lands on screen for the still whole-hole camera of a view this size, as a fraction of
+    /// the view (0...1 across, 0...1 down). Nil when the view is too small to place anything.
+    func normalizedScreenPoint(of point: SyncSurveyPoint, size: CGSize) -> NormalizedHolePoint? {
+        guard size.width > 1, size.height > 1 else { return nil }
+        let camera = camera(.wholeHole, size: size)
+        let metersPerPoint = camera.distance * Self.groundPerDistance / Double(size.height)
+        let c = hole.projection.project(SyncSurveyPoint(latitude: camera.centerCoordinate.latitude,
+                                                        longitude: camera.centerCoordinate.longitude))
+        let q = hole.projection.project(point)
+        let x = Double(size.width) / 2 + (q.x - c.x) / metersPerPoint
+        let y = Double(size.height) / 2 - (q.y - c.y) / metersPerPoint
+        return NormalizedHolePoint(x: x / Double(size.width), y: y / Double(size.height))
     }
 
     /// Screen point back to a coordinate, for the same camera.
@@ -296,26 +315,37 @@ struct SurveySatelliteHoleView: View {
     var framing: Framing = .wholeHole
     var title: String = ""
     var fullBleed: Bool = false
+    /// Height of the reserved switcher footprint for a full-bleed map (compact vs two-pane).
+    var bottomBand: Double = SurveySatelliteHoleView.playHUDBottomBand
 
     @Environment(SurveyFullScreenPresenter.self) private var fullScreen
 
     /// Corners MapKit keeps for its logo and legal link, and the Expand button: labels stay out of them.
-    static func reservedAreas(size: CGSize, expandButton: Bool, fullBleed: Bool = false) -> [SurveyLabelLayout.Rect] {
+    static func reservedAreas(size: CGSize, expandButton: Bool, fullBleed: Bool = false,
+                              bottomBand: Double = playHUDBottomBand) -> [SurveyLabelLayout.Rect] {
         let w = Double(size.width), h = Double(size.height)
         var areas = [SurveyLabelLayout.Rect(x: 0, y: h - 32, width: 130, height: 32),
                      SurveyLabelLayout.Rect(x: w - 70, y: h - 26, width: 70, height: 26)]
         if expandButton { areas.append(SurveyLabelLayout.Rect(x: w - 124, y: 0, width: 124, height: 58)) }
         if fullBleed {
-            // Play HUD chrome drawn over the full-bleed map: the top hole-stats bar, and the bottom band holding the
-            // "< Hole N >" switcher (plus the compact tab bar clearance), so the TEE label is never covered by it.
+            // Play HUD chrome drawn over the full-bleed map: the top hole-stats bar, and only the footprint of the
+            // centred "< Hole N >" switcher at the bottom. A full-width bottom band left the TEE label nowhere to go
+            // on Downriver 7, so it was dropped; beside and just above the switcher the label can still be placed.
             areas.append(SurveyLabelLayout.Rect(x: 0, y: 0, width: w, height: 76))
-            areas.append(SurveyLabelLayout.Rect(x: 0, y: h - playHUDBottomBand, width: w, height: playHUDBottomBand))
+            let switcherWidth = min(w, playHUDSwitcherWidth)
+            let band = min(h, bottomBand)
+            areas.append(SurveyLabelLayout.Rect(x: (w - switcherWidth) / 2, y: h - band, width: switcherWidth, height: band))
         }
         return areas
     }
 
-    /// Height of the bottom band the Play HUD's hole switcher occupies over a full-bleed map.
-    static let playHUDBottomBand: Double = 150
+    /// Height from the bottom of the map to just above the Play HUD's hole switcher, compact portrait (the switcher
+    /// sits above the 64 pt tab-bar clearance). Only the switcher's own width is reserved.
+    static let playHUDBottomBand: Double = 124
+    /// Same, for the two-pane layout, where the switcher sits 14 pt above the bottom of the leading pane.
+    static let playHUDTwoPaneBottomBand: Double = 66
+    /// Width of the "< Hole N >" switcher (48 + ~120 + 48 pt) plus a small margin, centred at the bottom.
+    static let playHUDSwitcherWidth: Double = 236
 
     var body: some View {
         if let layer = SatelliteHoleLayer(map: map, elevation: elevation) {
@@ -326,7 +356,8 @@ struct SurveySatelliteHoleView: View {
                     SatelliteHoleMap(layer: layer, framing: framing, position: .constant(.camera(camera)), interactive: false,
                                      labelCenter: center, labelDistance: camera.distance, size: proxy.size,
                                      reserved: Self.reservedAreas(size: proxy.size, expandButton: framing == .wholeHole && !fullBleed,
-                                                         fullBleed: fullBleed && framing == .wholeHole))
+                                                         fullBleed: fullBleed && framing == .wholeHole,
+                                                         bottomBand: bottomBand))
                     if framing == .wholeHole && !fullBleed {
                         Button {
                             fullScreen.open(.init(layer: layer, title: title,

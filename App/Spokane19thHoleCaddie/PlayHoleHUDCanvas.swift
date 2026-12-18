@@ -166,6 +166,8 @@ struct StylizedHoleCanvasView: View {
 /// Interactive draggable target crosshair and two-segment shot planner overlay sitting directly over the hole map.
 struct HoleTargetOverlayView: View {
     let plan: HoleShotPlan
+    /// On the live satellite map the tee can sit near the bottom edge, so the drag uses the looser on-screen clamp.
+    var looseClamp: Bool = false
     let onMoveTarget: (NormalizedHolePoint) -> Void
 
     var body: some View {
@@ -189,7 +191,8 @@ struct HoleTargetOverlayView: View {
                                 guard w > 1, h > 1 else { return }
                                 let nx = Double(value.location.x / w)
                                 let ny = Double(value.location.y / h)
-                                onMoveTarget(NormalizedHolePoint(x: nx, y: ny).clampedToPlayableCanvas())
+                                let point = NormalizedHolePoint(x: nx, y: ny)
+                                onMoveTarget(looseClamp ? point.clampedToVisibleCanvas() : point.clampedToPlayableCanvas())
                             }
                     )
                     .accessibilityIdentifier("play.hud.targetDragLayer")

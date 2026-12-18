@@ -23,6 +23,8 @@ struct PlayView: View {
     @State private var wind = WindCondition.gentleDefault
     @State private var targetPoint: NormalizedHolePoint = HoleShotPlanner.defaultTarget(holeLengthYards: 350)
     @State private var targetHoleKey = ""
+    /// False until the golfer drags the crosshair; until then it sits at the planned layup on the real tee-green line.
+    @State private var targetMoved = false
     @State private var useSketchMap = false
 
     @State private var showHolePicker = false
@@ -31,6 +33,10 @@ struct PlayView: View {
     @State private var showScoreSheet = false
     @State private var showToolsSheet = false
     @State private var shotNoteDraft = ""
+    private var twoPaneLayout: Bool {
+        if case .twoPane = layout { return true }
+        return false
+    }
 
     private var course: SpokaneCourse { model.selectedCourse }
     private var hole: HoleInfo { course.hole(model.selectedHole) ?? course.holes[0] }
@@ -64,14 +70,57 @@ struct PlayView: View {
     }
 
     private var shotPlan: HoleShotPlan {
-        HoleShotPlanner.plan(
+        shotPlan(tee: .defaultTee, green: .defaultGreen, size: .zero)
+    }
+
+    /// The surveyed satellite layer currently drawn under the HUD, if any.
+    private var liveSatelliteLayer: SatelliteHoleLayer? {
+        guard let loaded = loadedSurvey, !useSketchMap, !session.competitionMode else { return nil }
+        return SatelliteHoleLayer(map: loaded.map, elevation: surveys.elevation(course: course, hole: hole.number))
+    }
+
+    /// Shot plan anchored on the real tee and green when the live satellite map is showing, otherwise on the
+    /// stylized canvas anchors. The size is the map view size, used so sideways offsets measure true distances.
+    private func shotPlan(tee: NormalizedHolePoint, green: NormalizedHolePoint, size: CGSize) -> HoleShotPlan {
+        let aligned = size.width > 1 && size.height > 1
+        let target = targetMoved || !aligned
+            ? targetPoint
+            : HoleShotPlanner.defaultTarget(holeLengthYards: holeLengthYards, driverCarryYards: driverCarryYards,
+                                            tee: tee, green: green)
+        return HoleShotPlanner.plan(
             holeLengthYards: holeLengthYards,
             elevationDeltaFeet: hole.elevationDeltaFeet,
             wind: wind,
-            target: targetPoint,
+            target: target,
+            tee: tee,
+            green: green,
             competitionMode: session.competitionMode,
-            tendencies: session.tendencies
+            tendencies: session.tendencies,
+            horizontalScale: aligned ? Double(size.width / size.height) : 1,
+            clampTarget: !aligned
         )
+    }
+
+    /// Target overlay that follows the live satellite map: tee, green and the crosshair are placed where the
+    /// surveyed tee and green actually appear, and dragging updates both distances live.
+    private var targetOverlay: some View {
+        GeometryReader { proxy in
+            let anchors = satelliteAnchors(size: proxy.size)
+            let tee = anchors?.tee ?? .defaultTee
+            let green = anchors?.green ?? .defaultGreen
+            HoleTargetOverlayView(plan: shotPlan(tee: tee, green: green, size: anchors == nil ? .zero : proxy.size),
+                                  looseClamp: anchors != nil) { moved in
+                targetMoved = true
+                targetPoint = moved
+            }
+        }
+    }
+
+    private func satelliteAnchors(size: CGSize) -> (tee: NormalizedHolePoint, green: NormalizedHolePoint)? {
+        guard let layer = liveSatelliteLayer,
+              let tee = layer.normalizedScreenPoint(of: layer.teePoint, size: size),
+              let green = layer.normalizedScreenPoint(of: layer.greenPoint, size: size) else { return nil }
+        return (tee, green)
     }
 
     var body: some View {
@@ -112,6 +161,7 @@ struct PlayView: View {
     private func resetTargetIfNeeded(force: Bool) {
         guard force || targetHoleKey != currentHoleKey else { return }
         targetHoleKey = currentHoleKey
+        targetMoved = false
         targetPoint = HoleShotPlanner.defaultTarget(holeLengthYards: holeLengthYards, driverCarryYards: driverCarryYards)
     }
 
@@ -125,9 +175,7 @@ struct PlayView: View {
             holeMapBackdrop
                 .ignoresSafeArea(edges: .top)
 
-            HoleTargetOverlayView(plan: shotPlan) { moved in
-                targetPoint = moved
-            }
+            targetOverlay
 
             VStack(spacing: 0) {
                 topHUDBar
@@ -159,9 +207,7 @@ struct PlayView: View {
             ZStack {
                 holeMapBackdrop
 
-                HoleTargetOverlayView(plan: shotPlan) { moved in
-                    targetPoint = moved
-                }
+                targetOverlay
 
                 VStack(spacing: 0) {
                     topHUDBar
@@ -206,7 +252,9 @@ struct PlayView: View {
                 elevation: elevation,
                 framing: .wholeHole,
                 title: "\(course.displayName) · Hole \(hole.number)",
-                fullBleed: true
+                fullBleed: true,
+                bottomBand: twoPaneLayout ? SurveySatelliteHoleView.playHUDTwoPaneBottomBand
+                                          : SurveySatelliteHoleView.playHUDBottomBand
             )
         } else {
             StylizedHoleCanvasView(
@@ -500,19 +548,21 @@ struct PlayView: View {
                 YardageHeader(title: "Hole \(hole.number) · Caddie", subtitle: course.displayName)
 
                 // Sections, so the golfer can leave Play from the trailing pane (the sidebar steps aside on Play).
-                ScrollView(.horizontal) {
+                // One row when the pane is wide enough; otherwise the sections wrap onto a second row so
+                // "19th Hole" is never clipped at the trailing edge (landscape iPhone two-pane).
+                ViewThatFits(in: .horizontal) {
                     HStack(spacing: 6) {
-                        ForEach(GolferSession.Tab.barTabs) { tab in
-                            Button(tab.title) { session.selectedTab = tab }
-                                .buttonStyle(.yardage(tab == session.selectedTab ? .primary : .secondary))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .accessibilityAddTraits(tab == session.selectedTab ? .isSelected : [])
-                                .accessibilityIdentifier(tab.identifier)
+                        ForEach(GolferSession.Tab.barTabs) { tab in sectionTabButton(tab) }
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            ForEach(Array(GolferSession.Tab.barTabs.prefix(3))) { tab in sectionTabButton(tab) }
+                        }
+                        HStack(spacing: 6) {
+                            ForEach(Array(GolferSession.Tab.barTabs.dropFirst(3))) { tab in sectionTabButton(tab) }
                         }
                     }
                 }
-                .scrollIndicators(.hidden)
 
                 // Green Map Card
                 VStack(alignment: .leading, spacing: 10) {
@@ -582,6 +632,15 @@ struct PlayView: View {
             .padding(16)
         }
         .scrollIndicators(.hidden)
+    }
+
+    private func sectionTabButton(_ tab: GolferSession.Tab) -> some View {
+        Button(tab.title) { session.selectedTab = tab }
+            .buttonStyle(.yardage(tab == session.selectedTab ? .primary : .secondary))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityAddTraits(tab == session.selectedTab ? .isSelected : [])
+            .accessibilityIdentifier(tab.identifier)
     }
 
     // MARK: Shared Card & Sheet Content

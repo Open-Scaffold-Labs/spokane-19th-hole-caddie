@@ -22,6 +22,11 @@ public struct NormalizedHolePoint: Equatable, Hashable, Sendable, Codable {
         )
     }
 
+    /// Keeps a dragged target on screen without pulling it away from a tee or green that sits near an edge.
+    public func clampedToVisibleCanvas() -> NormalizedHolePoint {
+        NormalizedHolePoint(x: min(max(x, 0.03), 0.97), y: min(max(y, 0.03), 0.97))
+    }
+
     public func midpoint(to other: NormalizedHolePoint) -> NormalizedHolePoint {
         NormalizedHolePoint(x: (x + other.x) * 0.5, y: (y + other.y) * 0.5)
     }
@@ -111,20 +116,23 @@ public enum HoleShotPlanner {
         tee: NormalizedHolePoint = .defaultTee,
         green: NormalizedHolePoint = .defaultGreen,
         competitionMode: Bool = false,
-        tendencies: ClubTendencies = ClubTendencies()
+        tendencies: ClubTendencies = ClubTendencies(),
+        horizontalScale: Double = 1,
+        clampTarget: Bool = true
     ) -> HoleShotPlan {
-        let clampedTarget = target.clampedToPlayableCanvas()
+        // horizontalScale = view width / view height, so x and y fractions measure the same on-screen distance.
+        let clampedTarget = clampTarget ? target.clampedToPlayableCanvas() : target.clampedToVisibleCanvas()
         let length = max(holeLengthYards, 1)
-        let axisDx = green.x - tee.x
+        let axisDx = (green.x - tee.x) * horizontalScale
         let axisDy = green.y - tee.y
         let axisLen = max(hypot(axisDx, axisDy), 0.0001)
         let yardsPerUnit = Double(length) / axisLen
 
-        let seg1Dx = clampedTarget.x - tee.x
+        let seg1Dx = (clampedTarget.x - tee.x) * horizontalScale
         let seg1Dy = clampedTarget.y - tee.y
         let seg1Len = hypot(seg1Dx, seg1Dy)
 
-        let seg2Dx = green.x - clampedTarget.x
+        let seg2Dx = (green.x - clampedTarget.x) * horizontalScale
         let seg2Dy = green.y - clampedTarget.y
         let seg2Len = hypot(seg2Dx, seg2Dy)
 
