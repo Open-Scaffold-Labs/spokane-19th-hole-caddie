@@ -403,9 +403,15 @@ struct SurveySatelliteHoleView: View {
     /// Width of the "< Hole N >" switcher (48 + ~120 + 48 pt) plus a small margin, centred at the bottom.
     static let playHUDSwitcherWidth: Double = 236
 
+    private static func framed(_ layer: SatelliteHoleLayer, fullBleed: Bool, framing: Framing, bottomBand: Double) -> SatelliteHoleLayer {
+        var copy = layer
+        if fullBleed && framing == .wholeHole { copy.playHUDBottomBand = bottomBand }
+        return copy
+    }
+
     var body: some View {
-        if var layer = SatelliteHoleLayer(map: map, elevation: elevation) {
-            if fullBleed && framing == .wholeHole { layer.playHUDBottomBand = bottomBand }
+        if let built = SatelliteHoleLayer(map: map, elevation: elevation) {
+            let layer = Self.framed(built, fullBleed: fullBleed, framing: framing, bottomBand: bottomBand)
             GeometryReader { proxy in
                 let camera = layer.camera(framing, size: proxy.size)
                 let center = SyncSurveyPoint(latitude: camera.centerCoordinate.latitude, longitude: camera.centerCoordinate.longitude)
