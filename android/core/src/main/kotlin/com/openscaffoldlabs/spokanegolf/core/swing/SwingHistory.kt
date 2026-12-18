@@ -7,7 +7,6 @@ import java.io.File
 import java.util.UUID
 
 /** One saved swing on this phone: pose points, analysis report, and optional media reference (never video bytes). */
-@Serializable
 data class SwingHistoryEntry(
     val id: String = UUID.randomUUID().toString(),
     val savedAtEpochMs: Long,
@@ -35,6 +34,54 @@ data class SwingHistorySummary(
     val hasVideoLink: Boolean,
 )
 
+@Serializable
+private data class SavedPoseFrameDto(
+    val timestamp: Double,
+    val joints: Map<SwingJoint, NormalizedPoint>,
+)
+
+@Serializable
+private data class SavedCaptureDto(
+    val frames: List<SavedPoseFrameDto>,
+    val aspectRatio: Double,
+    val isSampleData: Boolean,
+)
+
+@Serializable
+private data class SavedHistoryEntryDto(
+    val id: String,
+    val savedAtEpochMs: Long,
+    val report: SwingAnalysisReport,
+    val capture: SavedCaptureDto,
+    val videoUri: String? = null,
+) {
+    fun toEntry(): SwingHistoryEntry = SwingHistoryEntry(
+        id = id,
+        savedAtEpochMs = savedAtEpochMs,
+        report = report,
+        capture = SwingCapture(
+            frames = capture.frames.map { SwingPoseFrame(it.timestamp, it.joints) },
+            aspectRatio = capture.aspectRatio,
+            isSampleData = capture.isSampleData,
+        ),
+        videoUri = videoUri,
+    )
+
+    companion object {
+        fun from(entry: SwingHistoryEntry): SavedHistoryEntryDto = SavedHistoryEntryDto(
+            id = entry.id,
+            savedAtEpochMs = entry.savedAtEpochMs,
+            report = entry.report,
+            capture = SavedCaptureDto(
+                frames = entry.capture.frames.map { SavedPoseFrameDto(it.timestamp, it.joints) },
+                aspectRatio = entry.capture.aspectRatio,
+                isSampleData = entry.capture.isSampleData,
+            ),
+            videoUri = entry.videoUri,
+        )
+    }
+}
+
 /** On-device JSON store for saved swings. Keeps at most [maxEntries] newest swings, poses and readings only. */
 class SwingHistoryStore(
     private val directory: File,
@@ -45,21 +92,21 @@ class SwingHistoryStore(
     fun list(): List<SwingHistorySummary> {
         val files = directory.listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: return emptyList()
         return files.mapNotNull { file ->
-            runCatching { json.decodeFromString<SwingHistoryEntry>(file.readText()).summary }.getOrNull()
+            runCatching { json.decodeFromString<SavedHistoryEntryDto>(file.readText()).toEntry().summary }.getOrNull()
         }.sortedWith(compareByDescending<SwingHistorySummary> { it.savedAtEpochMs }.thenBy { it.id })
     }
 
     fun load(id: String): SwingHistoryEntry? {
         val file = fileFor(id)
         if (!file.exists()) return null
-        return runCatching { json.decodeFromString<SwingHistoryEntry>(file.readText()) }.getOrNull()
+        return runCatching { json.decodeFromString<SavedHistoryEntryDto>(file.readText()).toEntry() }.getOrNull()
     }
 
     fun save(entry: SwingHistoryEntry) {
         if (!directory.exists()) directory.mkdirs()
         val target = fileFor(entry.id)
         val tmp = File(directory, "${entry.id}.tmp")
-        tmp.writeText(json.encodeToString(entry))
+        tmp.writeText(json.encodeToString(SavedHistoryEntryDto.from(entry)))
         if (!tmp.renameTo(target)) {
             target.writeText(tmp.readText())
             tmp.delete()
