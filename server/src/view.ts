@@ -33,7 +33,7 @@ export interface OutingData {
   /** In join order. */
   players: { golferId: string; name: string; joinedAt: Date }[];
   /** Active scores only. A cleared score stays in the database as a tombstone but is not settled or ranked. */
-  scores: { golferId: string; hole: number; strokes: number; enteredByGolferId: string; enteredAt: Date }[];
+  scores: { golferId: string; hole: number; strokes: number; putts?: number | null; enteredByGolferId: string; enteredAt: Date }[];
   /** Append-only score history, oldest first. */
   scoreEvents: ScoreEvent[];
   games: GameConfig[];
@@ -113,7 +113,7 @@ export function buildOutingView(data: OutingData) {
     players: data.players.map((p) => ({ golferId: p.golferId, name: p.name, joinedAt: iso(p.joinedAt) })),
     scores: [...data.scores]
       .sort((a, b) => (order.get(a.golferId) ?? 0) - (order.get(b.golferId) ?? 0) || a.hole - b.hole)
-      .map((s) => ({ golferId: s.golferId, hole: s.hole, strokes: s.strokes, enteredByGolferId: s.enteredByGolferId, enteredAt: iso(s.enteredAt) })),
+      .map((s) => ({ golferId: s.golferId, hole: s.hole, strokes: s.strokes, putts: s.putts ?? null, enteredByGolferId: s.enteredByGolferId, enteredAt: iso(s.enteredAt) })),
     scoreEvents: [...data.scoreEvents]
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
       .map((e) => ({

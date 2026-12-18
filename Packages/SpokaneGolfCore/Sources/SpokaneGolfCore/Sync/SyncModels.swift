@@ -217,11 +217,14 @@ public struct SyncScoreRequest: Codable, Equatable, Sendable {
     public var hole: Int
     public var strokes: Int
     public var golferId: String?
+    /// Putts on the hole, when recorded. Nil leaves the shared scorecard's putts unchanged.
+    public var putts: Int?
 
-    public init(hole: Int, strokes: Int, golferId: String? = nil) {
+    public init(hole: Int, strokes: Int, golferId: String? = nil, putts: Int? = nil) {
         self.hole = hole
         self.strokes = strokes
         self.golferId = golferId
+        self.putts = putts
     }
 }
 

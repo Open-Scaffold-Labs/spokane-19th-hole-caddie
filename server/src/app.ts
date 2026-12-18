@@ -437,14 +437,20 @@ export function createApp(config: Config, pool: Pool): Server {
 
   async function putScore(s: Session, ip: string, rawCode: string, raw: unknown) {
     const body = expectObject(raw);
-    strictKeys(body, ["hole", "strokes", "golferId"]);
+    strictKeys(body, ["hole", "strokes", "golferId", "putts"]);
     const { hole, golferId } = scoreTarget(body, s);
     const strokes = requireInt(body, "strokes", "The strokes", 1, 20, "Enter strokes from 1 to 20.");
+    // Optional putts. Left out: the stored putts stay as they are. Null: putts are cleared.
+    let putts: number | null | undefined = undefined;
+    if ("putts" in body && body.putts !== undefined) {
+      if (body.putts === null) putts = null;
+      else putts = requireInt(body, "putts", "The putts", 0, 10, "Enter putts from 0 to 10.");
+    }
     return withTx(pool, T, s.golferId, async (c) => {
       const found = await findMemberOuting(c, s, ip, rawCode);
       await requireOpenOuting(c, found);
       try {
-        await repo.upsertScore(c, T, found.id, golferId, hole, strokes, s.golferId);
+        await repo.upsertScore(c, T, found.id, golferId, hole, strokes, s.golferId, putts);
       } catch (err) {
         mapOutingWriteError(err);
       }

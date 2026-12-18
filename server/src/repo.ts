@@ -149,12 +149,14 @@ export async function joinOuting(c: Conn, tenantId: string, golferId: string, ou
   );
 }
 
-export async function upsertScore(c: Conn, tenantId: string, outingId: string, golferId: string, hole: number, strokes: number, enteredBy: string): Promise<void> {
+export async function upsertScore(c: Conn, tenantId: string, outingId: string, golferId: string, hole: number, strokes: number, enteredBy: string, putts?: number | null): Promise<void> {
+  // putts undefined leaves a stored putts value alone; null clears it; a number sets it.
   await c.query(
-    `INSERT INTO ${S}.outing_hole_scores (tenant_id, outing_id, golfer_id, hole_number, strokes, entered_by_golfer_id) VALUES ($1, $2, $3, $4, $5, $6)
+    `INSERT INTO ${S}.outing_hole_scores (tenant_id, outing_id, golfer_id, hole_number, strokes, entered_by_golfer_id, putts) VALUES ($1, $2, $3, $4, $5, $6, $7)
      ON CONFLICT (outing_id, golfer_id, hole_number) DO UPDATE SET strokes = EXCLUDED.strokes, entered_by_golfer_id = EXCLUDED.entered_by_golfer_id,
-       entered_at = now(), cleared_at = NULL, cleared_by_golfer_id = NULL`,
-    [tenantId, outingId, golferId, hole, strokes, enteredBy],
+       entered_at = now(), cleared_at = NULL, cleared_by_golfer_id = NULL,
+       putts = CASE WHEN $8::boolean THEN EXCLUDED.putts ELSE ${S}.outing_hole_scores.putts END`,
+    [tenantId, outingId, golferId, hole, strokes, enteredBy, putts ?? null, putts !== undefined],
   );
 }
 
@@ -223,7 +225,7 @@ export async function loadOutingData(c: Conn, outingId: string): Promise<OutingD
     [outingId],
   );
   const scores = await c.query(
-    `SELECT golfer_id, hole_number, strokes, entered_by_golfer_id, entered_at FROM ${S}.outing_hole_scores
+    `SELECT golfer_id, hole_number, strokes, putts, entered_by_golfer_id, entered_at FROM ${S}.outing_hole_scores
       WHERE outing_id = $1 AND cleared_at IS NULL`,
     [outingId],
   );
@@ -264,6 +266,7 @@ export async function loadOutingData(c: Conn, outingId: string): Promise<OutingD
     players: players.rows.map((p) => ({ golferId: p.golfer_id as string, name: p.display_name as string, joinedAt: p.joined_at as Date })),
     scores: scores.rows.map((s) => ({
       golferId: s.golfer_id as string, hole: s.hole_number as number, strokes: s.strokes as number,
+      putts: (s.putts ?? null) as number | null,
       enteredByGolferId: s.entered_by_golfer_id as string, enteredAt: s.entered_at as Date,
     })),
     scoreEvents: scoreEvents.rows.map((e) => ({
