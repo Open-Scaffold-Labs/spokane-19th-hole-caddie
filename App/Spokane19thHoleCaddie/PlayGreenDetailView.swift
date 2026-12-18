@@ -10,7 +10,7 @@ struct PlayGreenDetailView: View {
     enum Mode: String, CaseIterable, Identifiable {
         case threeD, heatmap
         var id: String { rawValue }
-        var title: String { self == .threeD ? "3D Green" : "Green Heatmap" }
+        var title: String { self == .threeD ? "3D Green" : "Heatmap" }
     }
 
     let holeNumber: Int
@@ -23,9 +23,13 @@ struct PlayGreenDetailView: View {
     @State private var mode: Mode
     @State private var magnification: Double = 1
     @State private var editingPin = false
+    /// True when the view is given a fixed pane size (Duo detail pane) and may switch to a side-by-side layout on short panes.
+    let fitsPane: Bool
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     init(holeNumber: Int, green: SyncSurveyGreen?, competitionMode: Bool, pin: Binding<CGPoint?>,
-         startInHeatmap: Bool = false, onClose: @escaping () -> Void) {
+         startInHeatmap: Bool = false, fitsPane: Bool = false, onClose: @escaping () -> Void) {
+        self.fitsPane = fitsPane
         self.holeNumber = holeNumber
         self.green = green
         self.competitionMode = competitionMode
@@ -35,22 +39,104 @@ struct PlayGreenDetailView: View {
     }
 
     var body: some View {
+        if !fitsPane {
+            stackedBody
+        } else {
+        if let green, !competitionMode {
+            shortLayout(green, paneSize: .zero)
+        } else {
+            ScrollView {
+                stackedBody
+                    .padding(.bottom, 8)
+            }
+            .scrollIndicators(.visible)
+        }
+        }
+    }
+
+    /// Short panes (iPhone landscape): controls on the left, the whole green on the right, no empty gap and no scrolling.
+    private func shortLayout(_ green: SyncSurveyGreen, paneSize: CGSize) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                holeNumberLabel
+                Spacer(minLength: 0)
+                modePicker
+            }
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
+                    heightLegend
+                        .fixedSize()
+                    Button(editingPin ? "Done" : "Edit Pin") { editingPin.toggle() }
+                        .buttonStyle(.yardage(editingPin ? .primary : .secondary))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .accessibilityLabel(editingPin ? "Done Editing Pin" : "Edit Pin Location")
+                        .accessibilityIdentifier("play.green.editPin")
+                }
+                .frame(width: 76, alignment: .leading)
+                greenCanvas(green, fillsPane: true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("play.green.detail")
+    }
+
+    private var holeNumberLabel: some View {
+        Text("# \(holeNumber)")
+            .font(YardageBook.heading(.title3).monospacedDigit())
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .foregroundStyle(YardageBook.ink)
+            .accessibilityIdentifier("play.green.hole")
+    }
+
+    private var modePicker: some View {
+        HStack(spacing: 4) {
+            ForEach(Mode.allCases) { item in
+                Button(item.title) { mode = item }
+                    .font(YardageBook.text(.footnote, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(item == mode ? YardageBook.sheet : YardageBook.ink)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+                    .background(item == mode ? YardageBook.ink : Color.clear, in: Capsule())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(item == .threeD ? "3D Green" : "Green Heatmap")
+                    .accessibilityAddTraits(item == mode ? .isSelected : [])
+                    .accessibilityIdentifier(item == .threeD ? "play.green.mode.3d" : "play.green.mode.heatmap")
+            }
+        }
+        .padding(3)
+        .overlay(Capsule().stroke(YardageBook.hairline, lineWidth: 1))
+    }
+
+    private var stackedBody: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 Text("# \(holeNumber)")
                     .font(YardageBook.heading(.title3).monospacedDigit())
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(YardageBook.ink)
                     .accessibilityIdentifier("play.green.hole")
                 Spacer(minLength: 0)
                 HStack(spacing: 4) {
                     ForEach(Mode.allCases) { item in
                         Button(item.title) { mode = item }
-                            .font(YardageBook.text(.subheadline, weight: .semibold))
+                            .font(YardageBook.text(.footnote, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .foregroundStyle(item == mode ? YardageBook.sheet : YardageBook.ink)
-                            .padding(.horizontal, 12)
+                            .padding(.horizontal, 10)
                             .frame(minHeight: 44)
                             .background(item == mode ? YardageBook.ink : Color.clear, in: Capsule())
                             .buttonStyle(.plain)
+                            .accessibilityLabel(item == .threeD ? "3D Green" : "Green Heatmap")
                             .accessibilityAddTraits(item == mode ? .isSelected : [])
                             .accessibilityIdentifier(item == .threeD ? "play.green.mode.3d" : "play.green.mode.heatmap")
                     }
@@ -74,7 +160,6 @@ struct PlayGreenDetailView: View {
                 }
                 greenCanvas(green)
                     .frame(maxWidth: .infinity)
-                    .frame(minHeight: 260)
                 magnificationControl
                 Text(mode == .threeD
                      ? "Surveyed green heights · arrows show the fall · height exaggerated"
@@ -146,9 +231,10 @@ struct PlayGreenDetailView: View {
         }
     }
 
-    private func greenCanvas(_ green: SyncSurveyGreen) -> some View {
+    private func greenCanvas(_ green: SyncSurveyGreen, fillsPane: Bool = false) -> some View {
         let model = GreenGridModel(grid: green.grid, outline: green.outline)
-        let scale = [0.8, 1.0, 1.35][Int(magnification)]
+        // Short side-by-side panes draw the 3D green larger so it fills its slot.
+        let scale = [0.8, 1.0, 1.35][Int(magnification)] * (fillsPane && mode == .threeD ? 1.55 : 1.0)
         return GeometryReader { proxy in
             let size = proxy.size
             Canvas { context, _ in
@@ -191,7 +277,7 @@ struct PlayGreenDetailView: View {
             .accessibilityLabel(mode == .threeD ? "3D Green from the surveyed elevation grid" : "Green Heatmap from the surveyed elevation grid")
             .accessibilityIdentifier(mode == .threeD ? "play.green.3d" : "play.green.heatmap")
         }
-        .aspectRatio(mode == .threeD ? 1.25 : 1.0, contentMode: .fit)
+        .modifier(GreenCanvasAspect(ratio: fillsPane ? nil : (mode == .threeD ? 1.25 : 1.0)))
     }
 }
 
@@ -755,6 +841,18 @@ struct GreenGridModel {
                 head.closeSubpath()
                 context.fill(head, with: .color(.black.opacity(0.8)))
             }
+        }
+    }
+}
+
+/// Keeps the green canvas at a fixed aspect ratio in stacked layouts; no constraint when it fills a short pane slot.
+private struct GreenCanvasAspect: ViewModifier {
+    let ratio: CGFloat?
+    func body(content: Content) -> some View {
+        if let ratio {
+            content.aspectRatio(ratio, contentMode: .fit)
+        } else {
+            content
         }
     }
 }

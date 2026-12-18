@@ -168,6 +168,7 @@ struct HoleTargetOverlayView: View {
     let plan: HoleShotPlan
     /// On the live satellite map the tee can sit near the bottom edge, so the drag uses the looser on-screen clamp.
     var looseClamp: Bool = false
+    var hasFloatingRightRail: Bool = true
     let onMoveTarget: (NormalizedHolePoint) -> Void
 
     var body: some View {
@@ -244,7 +245,7 @@ struct HoleTargetOverlayView: View {
 
                 // Tee → Target callout pill (dark raw badge + white Plays Like pill)
                 teeShotCallout
-                    .position(PlayHUDCalloutLayout.teeShotCenter(plan: plan, size: proxy.size))
+                    .position(PlayHUDCalloutLayout.teeShotCenter(plan: plan, size: proxy.size, hasFloatingRightRail: hasFloatingRightRail))
                     .allowsHitTesting(false)
             }
         }
@@ -395,13 +396,12 @@ enum PlayHUDCalloutLayout {
         return preferred
     }
 
-    static func teeShotCenter(plan: HoleShotPlan, size: CGSize) -> CGPoint {
+    static func teeShotCenter(plan: HoleShotPlan, size: CGSize, hasFloatingRightRail: Bool = true) -> CGPoint {
         let w = size.width, h = size.height
         let mid = CGPoint(x: w * plan.teeToTargetMidpoint.x, y: h * plan.teeToTargetMidpoint.y)
-        // Portrait: the floating right rail (68 pt wide, 10 pt from the edge) must not cover the Plays Like pill.
-        // Keep the callout's right edge at least 6 pt left of the rail. On the wide layout the rail lives in the
-        // trailing pane, so the map keeps the old limit.
-        let railInset: CGFloat = w < 600 ? 68 + 10 + 6 : 63
+        // Compact portrait: the floating right rail (68 pt wide, 10 pt from the edge) must not cover the Plays Like pill.
+        // On Duo open and closed, all controls live in the side column off the course.
+        let railInset: CGFloat = (hasFloatingRightRail && w < 600) ? 68 + 10 + 6 : 16
         let maxX = max(96, w - railInset - teeShotSize.width / 2)
         return CGPoint(x: min(max(mid.x + 58, 96), maxX),
                        y: min(max(mid.y, 160), max(160, h - 118)))
@@ -416,14 +416,23 @@ enum PlayHUDCalloutLayout {
                width: targetClearRadius * 2, height: targetClearRadius * 2)
     }
 
-    /// The callouts and the target reticle, as areas the satellite labels must stay out of.
-    static func obstacles(plan: HoleShotPlan, size: CGSize) -> [SurveyLabelLayout.Rect] {
+    /// The callouts, target reticle, and (on compact portrait) floating right rail, as areas satellite labels stay out of.
+    static func obstacles(plan: HoleShotPlan, size: CGSize, hasFloatingRightRail: Bool = false) -> [SurveyLabelLayout.Rect] {
         let w = size.width, h = size.height
         guard w > 1, h > 1 else { return [] }
         let approach = rect(center: approachCenter(plan: plan, size: size), size: approachSize).insetBy(dx: -3, dy: -3)
-        let teeShot = rect(center: teeShotCenter(plan: plan, size: size), size: teeShotSize).insetBy(dx: -3, dy: -3)
+        let teeShot = rect(center: teeShotCenter(plan: plan, size: size, hasFloatingRightRail: hasFloatingRightRail), size: teeShotSize).insetBy(dx: -3, dy: -3)
         let target = targetRect(CGPoint(x: w * plan.target.x, y: h * plan.target.y))
-        return [approach, teeShot, target].map {
+        var rects = [approach, teeShot, target]
+        if hasFloatingRightRail {
+            // Reserve the floating right-rail column (Green Maps, Wind, Zoom/Score/Tools) so yardage arc labels
+            // like "250" move clear of it instead of being clipped behind it.
+            let railWidth: CGFloat = 86
+            let topY: CGFloat = max(80, h * 0.20)
+            let railHeight: CGFloat = min(h - topY - 120, max(320, h * 0.56))
+            rects.append(CGRect(x: max(0, w - railWidth), y: topY, width: railWidth, height: max(0, railHeight)))
+        }
+        return rects.map {
             SurveyLabelLayout.Rect(x: Double($0.minX), y: Double($0.minY), width: Double($0.width), height: Double($0.height))
         }
     }

@@ -83,4 +83,15 @@ final class DuoLayoutRulesTests: XCTestCase {
         XCTAssertFalse(DuoLayoutRules.meetsMinTouchTarget(width: 43.9, height: 44))
         XCTAssertFalse(DuoLayoutRules.meetsMinTouchTarget(width: 44, height: 30))
     }
+
+    func testSideControlRailByAvailableSpace() {
+        // Regular portrait phones keep the standard bottom tab bar and portrait layout.
+        XCTAssertFalse(DuoLayoutRules.usesSideControlRail(windowWidth: 393, windowHeight: 852))
+        XCTAssertFalse(DuoLayoutRules.usesSideControlRail(windowWidth: 440, windowHeight: 956))
+        XCTAssertFalse(DuoLayoutRules.usesSideControlRail(windowWidth: 375, windowHeight: 667))
+        // Short, wide single-pane windows (closed outer display) and two-pane windows use the side column.
+        XCTAssertTrue(DuoLayoutRules.usesSideControlRail(windowWidth: 466, windowHeight: 678))
+        XCTAssertTrue(DuoLayoutRules.usesSideControlRail(windowWidth: 951, windowHeight: 669))
+        XCTAssertTrue(DuoLayoutRules.usesSideControlRail(windowWidth: 669, windowHeight: 951))
+    }
 }

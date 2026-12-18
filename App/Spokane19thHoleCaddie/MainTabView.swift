@@ -10,6 +10,7 @@ struct MainTabView: View {
     @Environment(GolferSession.self) private var session
     let mode: LayoutMode
     let windowWidth: CGFloat
+    var usesSideRail: Bool = false
     @State private var visitedTabs: Set<GolferSession.Tab> = []
 
     var body: some View {
@@ -37,7 +38,9 @@ struct MainTabView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    MatteTabBar(selection: $session.selectedTab)
+                    if !(usesSideRail && session.selectedTab == .play) {
+                        MatteTabBar(selection: $session.selectedTab)
+                    }
                 }
                 .onAppear { visitedTabs.insert(session.selectedTab) }
                 .onChange(of: session.selectedTab) { _, tab in visitedTabs.insert(tab) }
@@ -53,7 +56,7 @@ struct MainTabView: View {
     private func content(for tab: GolferSession.Tab, layout: SwingCoachView.Layout) -> some View {
         switch tab {
         case .home: HomeView()
-        case .play: PlayView()
+        case .play: PlayView(layout: usesSideRail ? .compactWithSideRail : .compact)
         case .swing: SwingTabView(layout: layout)
         case .nineteenth: NineteenthHoleHubView()
         case .bag: MyBagView()

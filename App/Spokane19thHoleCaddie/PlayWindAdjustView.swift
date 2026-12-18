@@ -12,28 +12,163 @@ struct PlayWindAdjustView: View {
     let onBack: () -> Void
 
     var body: some View {
+        GeometryReader { proxy in
+            if proxy.size.height < Self.shortPaneHeight, proxy.size.width >= 200 {
+                shortWindLayout(paneHeight: proxy.size.height)
+            } else {
+                windScroll(compassHeight: Self.compassHeight(forPaneHeight: proxy.size.height))
+            }
+        }
+    }
+
+    /// 250 pt compass when the pane is tall; on short panes (iPhone landscape) shrink it, down to 110 pt,
+    /// so the whole direction compass is visible without scrolling.
+    static func compassHeight(forPaneHeight height: CGFloat) -> CGFloat {
+        min(250, max(110, height - 250))
+    }
+
+    /// Below this pane height the stacked layout cannot show the compass, so a side-by-side layout is used.
+    static let shortPaneHeight: CGFloat = 520
+
+    private var directionBinding: Binding<Double> {
+        Binding(
+            get: { wind.directionDegrees },
+            set: { wind = WindCondition(speedMph: wind.speedMph, directionDegrees: $0) }
+        )
+    }
+
+    /// Short panes (iPhone landscape): readouts, speed and conditions on the left, the whole direction
+    /// compass on the right. Falls back to a scroll view with a visible indicator if even that is too tall.
+    private func shortWindLayout(paneHeight: CGFloat) -> some View {
         ScrollView {
-            VStack(spacing: 16) {
-                HStack(alignment: .top) {
-                    stat("Actual Distance", "\(actualYards)", suffix: "Yds", id: "play.wind.actual")
-                    Spacer(minLength: 4)
-                    VStack(spacing: 2) {
+            VStack(spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 0) {
                         Text("Plays Like")
-                            .font(YardageBook.text(.subheadline, weight: .semibold))
+                            .font(YardageBook.caption)
                             .foregroundStyle(YardageBook.quietInk)
-                        HStack(alignment: .firstTextBaseline, spacing: 3) {
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                        HStack(alignment: .firstTextBaseline, spacing: 2) {
                             Text("\(playsLikeYards)")
-                                .font(.system(size: 52, weight: .bold).monospacedDigit())
+                                .font(.system(size: 30, weight: .bold).monospacedDigit())
                                 .foregroundStyle(YardageBook.ink)
                             Text("Yds")
-                                .font(YardageBook.text(.headline, weight: .semibold))
+                                .font(YardageBook.caption)
                                 .foregroundStyle(YardageBook.quietInk)
                         }
+                        .lineLimit(1)
+                        .fixedSize()
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("play.wind.playsLike")
-                    Spacer(minLength: 4)
-                    stat("Club Recommendation", clubCode ?? "—", suffix: nil, id: "play.wind.club")
+                    Spacer(minLength: 2)
+                    stat("Actual", "\(actualYards)", suffix: "Yds", id: "play.wind.actual")
+                    stat("Club", clubCode ?? "—", suffix: nil, id: "play.wind.club")
+                }
+                HStack(spacing: 6) {
+                    Text("Wind Direction")
+                        .font(YardageBook.text(.footnote, weight: .semibold))
+                        .foregroundStyle(YardageBook.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Spacer(minLength: 0)
+                    Button { wind = .gentleDefault } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(YardageBook.ink)
+                            .frame(width: 44, height: 44)
+                            .background(YardageBook.sheet, in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Reset wind")
+                    .accessibilityIdentifier("play.wind.reset")
+                }
+                WindCompass(directionDegrees: directionBinding)
+                    .frame(width: 104, height: 104)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("play.wind.compass")
+                speedControls
+                conditionsBlock
+            }
+            .padding(.leading, 10)
+            .padding(.trailing, 12)
+            .padding(.vertical, 4)
+        }
+        .scrollIndicators(.visible)
+    }
+
+    private var speedControls: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Adjust Wind Speed")
+                .font(YardageBook.text(.subheadline, weight: .semibold))
+                .foregroundStyle(YardageBook.ink)
+            HStack(spacing: 10) {
+                Slider(value: Binding(
+                    get: { Double(wind.speedMph) },
+                    set: { wind = WindCondition(speedMph: Int($0.rounded()), directionDegrees: wind.directionDegrees) }
+                ), in: 0...30, step: 1)
+                .tint(YardageBook.booked)
+                .accessibilityLabel("Adjust wind speed")
+                .accessibilityValue("\(wind.speedMph) miles per hour")
+                .accessibilityIdentifier("play.wind.speed")
+                Text("30+")
+                    .font(YardageBook.caption)
+                    .foregroundStyle(YardageBook.quietInk)
+            }
+            .frame(minHeight: 44)
+        }
+    }
+
+    private var conditionsBlock: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text("Conditions")
+                    .font(YardageBook.text(.subheadline, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                Text("\(wind.speedMph) mph")
+                    .font(YardageBook.text(.subheadline, weight: .bold).monospacedDigit())
+                let delta = playsLikeYards - actualYards
+                Text("\(delta > 0 ? "+" : "")\(delta) yds")
+                    .font(YardageBook.text(.subheadline, weight: .bold).monospacedDigit())
+            }
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.up")
+                    .rotationEffect(.degrees(wind.directionDegrees))
+                    .accessibilityHidden(true)
+                Text(wind.directionLabel)
+                    .font(YardageBook.text(.subheadline, weight: .semibold))
+                    .lineLimit(1)
+            }
+        }
+        .foregroundStyle(YardageBook.ink)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("play.wind.conditions")
+    }
+
+    private func windScroll(compassHeight: CGFloat) -> some View {
+        // Always show the scroll indicator so it is clear the speed controls below can be reached.
+        ScrollView {
+            VStack(spacing: 16) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 8) {
+                        stat("Actual Distance", "\(actualYards)", suffix: "Yds", id: "play.wind.actual")
+                        Spacer(minLength: 4)
+                        playsLikeReadout(fontSize: 48)
+                        Spacer(minLength: 4)
+                        stat("Club Recommendation", clubCode ?? "—", suffix: nil, id: "play.wind.club")
+                    }
+                    VStack(spacing: 10) {
+                        playsLikeReadout(fontSize: 40)
+                        HStack(alignment: .top, spacing: 12) {
+                            stat("Actual", "\(actualYards)", suffix: "Yds", id: "play.wind.actual")
+                            Spacer(minLength: 8)
+                            stat("Club", clubCode ?? "—", suffix: nil, id: "play.wind.club")
+                        }
+                    }
                 }
                 .padding(.top, 4)
 
@@ -51,8 +186,9 @@ struct PlayWindAdjustView: View {
                         get: { wind.directionDegrees },
                         set: { wind = WindCondition(speedMph: wind.speedMph, directionDegrees: $0) }
                     ))
-                    .frame(height: 250)
+                    .frame(height: compassHeight)
                     .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("play.wind.compass")
 
                     Text("Adjust Wind Speed")
                         .font(YardageBook.text(.headline, weight: .semibold))
@@ -108,9 +244,32 @@ struct PlayWindAdjustView: View {
             }
             .padding(16)
         }
+        .scrollIndicators(.visible)
         .background(YardageBook.paper)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("play.wind.screen")
+    }
+
+    private func playsLikeReadout(fontSize: CGFloat) -> some View {
+        VStack(spacing: 2) {
+            Text("Plays Like")
+                .font(YardageBook.text(.subheadline, weight: .semibold))
+                .foregroundStyle(YardageBook.quietInk)
+                .lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text("\(playsLikeYards)")
+                    .font(.system(size: fontSize, weight: .bold).monospacedDigit())
+                    .foregroundStyle(YardageBook.ink)
+                    .lineLimit(1)
+                Text("Yds")
+                    .font(YardageBook.text(.headline, weight: .semibold))
+                    .foregroundStyle(YardageBook.quietInk)
+                    .lineLimit(1)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("play.wind.playsLike")
     }
 
     private func stat(_ label: String, _ value: String, suffix: String?, id: String) -> some View {
@@ -125,6 +284,8 @@ struct PlayWindAdjustView: View {
                 Text(value)
                     .font(YardageBook.heading(.title2).monospacedDigit())
                     .foregroundStyle(YardageBook.ink)
+                    .lineLimit(1)
+                    .fixedSize()
                 if let suffix {
                     Text(suffix)
                         .font(YardageBook.caption)
@@ -132,7 +293,7 @@ struct PlayWindAdjustView: View {
                 }
             }
         }
-        .frame(minWidth: 80)
+        .frame(minWidth: 44)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(id)
     }

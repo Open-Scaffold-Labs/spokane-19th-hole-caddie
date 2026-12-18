@@ -4,6 +4,7 @@ import SwiftUI
 /// Window geometry in points. Read from the window's own layout, never from `UIScreen`.
 private struct WindowMetrics: Hashable {
     var width: Double
+    var height: Double
     var leadingInset: Double
     var trailingInset: Double
 }
@@ -36,6 +37,7 @@ struct AppRootView: View {
             // The reader sits inside the safe area, so add the insets back to get the full window width.
             let metrics = WindowMetrics(
                 width: Double(proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing),
+                height: Double(proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom),
                 leadingInset: Double(proxy.safeAreaInsets.leading),
                 trailingInset: Double(proxy.safeAreaInsets.trailing)
             )
@@ -44,11 +46,12 @@ struct AppRootView: View {
                 trailingSafeInset: metrics.trailingInset,
                 leadingSafeInset: metrics.leadingInset
             )
+            let usesSideRail = DuoLayoutRules.usesSideControlRail(windowWidth: metrics.width, windowHeight: metrics.height)
             Group {
                 if session.showsOnboarding {
                     OnboardingFlowView(mode: mode)
                 } else {
-                    MainTabView(mode: mode, windowWidth: proxy.size.width)
+                    MainTabView(mode: mode, windowWidth: proxy.size.width, usesSideRail: usesSideRail)
                 }
             }
             .statusBarBacking()

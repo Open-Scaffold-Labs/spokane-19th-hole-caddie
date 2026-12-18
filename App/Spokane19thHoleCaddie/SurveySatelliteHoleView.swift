@@ -214,7 +214,7 @@ struct SatelliteHoleLayer {
             let pts = greenRing.map { hole.projection.project(SyncSurveyPoint(latitude: $0.latitude, longitude: $0.longitude)) }
             let xs = pts.map { width / 2 + ($0.x - c.x) / metersPerPoint }
             let ys = pts.map { height / 2 - ($0.y - c.y) / metersPerPoint }
-            let margin = 6.0
+            let margin = 12.0
             if let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() {
                 reserved.append(SurveyLabelLayout.Rect(x: minX - margin, y: minY - margin,
                                                        width: maxX - minX + margin * 2, height: maxY - minY + margin * 2))
@@ -389,29 +389,35 @@ struct SurveySatelliteHoleView: View {
     var framing: Framing = .wholeHole
     var title: String = ""
     var fullBleed: Bool = false
-    /// Height of the reserved switcher footprint for a full-bleed map (compact vs two-pane).
+    /// Whether floating top stats and bottom hole-switcher chrome sit on top of the full-bleed map.
+    /// False on Duo open/closed where all controls live off the course in the right column and detail pane.
+    var floatingChrome: Bool = true
+    /// Height of the reserved switcher footprint for a full-bleed map when floatingChrome is true.
     var bottomBand: Double = SurveySatelliteHoleView.playHUDBottomBand
     var showArcs: Bool = true
-    /// Areas drawn over the map by the Play HUD (shot callouts, target reticle) that labels must stay out of.
+    /// Areas drawn over the map by the Play HUD (shot callouts, target reticle, floating rail) that labels stay out of.
     var hudObstacles: [SurveyLabelLayout.Rect] = []
 
     @Environment(SurveyFullScreenPresenter.self) private var fullScreen
 
     /// Corners MapKit keeps for its logo and legal link, and the Expand button: labels stay out of them.
     static func reservedAreas(size: CGSize, expandButton: Bool, fullBleed: Bool = false,
+                              floatingChrome: Bool = true,
                               bottomBand: Double = playHUDBottomBand) -> [SurveyLabelLayout.Rect] {
         let w = Double(size.width), h = Double(size.height)
         var areas = [SurveyLabelLayout.Rect(x: 0, y: h - 32, width: 130, height: 32),
                      SurveyLabelLayout.Rect(x: w - 70, y: h - 26, width: 70, height: 26)]
         if expandButton { areas.append(SurveyLabelLayout.Rect(x: w - 124, y: 0, width: 124, height: 58)) }
-        if fullBleed {
+        if fullBleed && floatingChrome {
             // Play HUD chrome drawn over the full-bleed map: the top hole-stats bar, and only the footprint of the
             // centred "< Hole N >" switcher at the bottom. A full-width bottom band left the TEE label nowhere to go
             // on Downriver 7, so it was dropped; beside and just above the switcher the label can still be placed.
             areas.append(SurveyLabelLayout.Rect(x: 0, y: 0, width: w, height: 76))
-            let switcherWidth = min(w, playHUDSwitcherWidth)
-            let band = min(h, bottomBand)
-            areas.append(SurveyLabelLayout.Rect(x: (w - switcherWidth) / 2, y: h - band, width: switcherWidth, height: band))
+            if bottomBand > 0 {
+                let switcherWidth = min(w, playHUDSwitcherWidth)
+                let band = min(h, bottomBand)
+                areas.append(SurveyLabelLayout.Rect(x: (w - switcherWidth) / 2, y: h - band, width: switcherWidth, height: band))
+            }
         }
         return areas
     }
@@ -424,15 +430,15 @@ struct SurveySatelliteHoleView: View {
     /// Width of the "< Hole N >" switcher (48 + ~120 + 48 pt) plus a small margin, centred at the bottom.
     static let playHUDSwitcherWidth: Double = 236
 
-    private static func framed(_ layer: SatelliteHoleLayer, fullBleed: Bool, framing: Framing, bottomBand: Double) -> SatelliteHoleLayer {
+    private static func framed(_ layer: SatelliteHoleLayer, fullBleed: Bool, floatingChrome: Bool, framing: Framing, bottomBand: Double) -> SatelliteHoleLayer {
         var copy = layer
-        if fullBleed && framing == .wholeHole { copy.playHUDBottomBand = bottomBand }
+        if fullBleed && floatingChrome && framing == .wholeHole { copy.playHUDBottomBand = bottomBand }
         return copy
     }
 
     var body: some View {
         if let built = SatelliteHoleLayer(map: map, elevation: elevation) {
-            let layer = Self.framed(built, fullBleed: fullBleed, framing: framing, bottomBand: bottomBand)
+            let layer = Self.framed(built, fullBleed: fullBleed, floatingChrome: floatingChrome, framing: framing, bottomBand: bottomBand)
             GeometryReader { proxy in
                 let camera = layer.camera(framing, size: proxy.size)
                 let center = SyncSurveyPoint(latitude: camera.centerCoordinate.latitude, longitude: camera.centerCoordinate.longitude)
@@ -441,6 +447,7 @@ struct SurveySatelliteHoleView: View {
                                      labelCenter: center, labelDistance: camera.distance, size: proxy.size,
                                      reserved: Self.reservedAreas(size: proxy.size, expandButton: framing == .wholeHole && !fullBleed,
                                                          fullBleed: fullBleed && framing == .wholeHole,
+                                                         floatingChrome: floatingChrome,
                                                          bottomBand: bottomBand) + hudObstacles,
                                      showArcs: showArcs)
                     if framing == .wholeHole && !fullBleed {

@@ -8,7 +8,17 @@ import SwiftUI
 struct PlayView: View {
     enum Layout: Equatable {
         case compact
+        case compactWithSideRail
         case twoPane(leadingWidth: CGFloat, bandWidth: CGFloat, trailingWidth: CGFloat)
+    }
+
+    private enum DuoDetailPane: Equatable {
+        case overview
+        case greenMaps
+        case wind
+        case score
+        case voiceNotes
+        case tools
     }
 
     var layout: Layout = .compact
@@ -39,9 +49,19 @@ struct PlayView: View {
     @State private var showToolsSheet = false
     @State private var showVoiceNotes = false
     @State private var shotNoteDraft = ""
+    @State private var duoDetailPane: DuoDetailPane = .overview
     private var twoPaneLayout: Bool {
         if case .twoPane = layout { return true }
         return false
+    }
+    private var usesSideControlColumn: Bool {
+        switch layout {
+        case .compact: return false
+        case .compactWithSideRail, .twoPane: return true
+        }
+    }
+    private var hasMapFloatingChrome: Bool {
+        layout == .compact
     }
 
     private var course: SpokaneCourse { model.selectedCourse }
@@ -84,12 +104,12 @@ struct PlayView: View {
         guard let loaded = loadedSurvey, !useSketchMap, !session.competitionMode else { return nil }
         guard var layer = SatelliteHoleLayer(map: loaded.map, elevation: surveys.elevation(course: course, hole: hole.number)) else { return nil }
         // Same full-bleed framing as the map underneath, so tee, green and target land where they are drawn.
-        layer.playHUDBottomBand = satelliteBottomBand
+        layer.playHUDBottomBand = hasMapFloatingChrome ? satelliteBottomBand : nil
         return layer
     }
 
     private var satelliteBottomBand: Double {
-        twoPaneLayout ? SurveySatelliteHoleView.playHUDTwoPaneBottomBand : SurveySatelliteHoleView.playHUDBottomBand
+        hasMapFloatingChrome ? SurveySatelliteHoleView.playHUDBottomBand : 0
     }
 
     /// Shot plan anchored on the real tee and green when the live satellite map is showing, otherwise on the
@@ -127,7 +147,8 @@ struct PlayView: View {
             let tee = anchors?.tee ?? .defaultTee
             let green = anchors?.green ?? .defaultGreen
             HoleTargetOverlayView(plan: shotPlan(tee: tee, green: green, size: anchors == nil ? .zero : proxy.size),
-                                  looseClamp: anchors != nil) { moved in
+                                  looseClamp: anchors != nil,
+                                  hasFloatingRightRail: hasMapFloatingChrome) { moved in
                 targetMoved = true
                 targetPoint = moved
             }
@@ -154,6 +175,8 @@ struct PlayView: View {
             switch layout {
             case .compact:
                 compactHUD
+            case .compactWithSideRail:
+                closedDuoHUD
             case let .twoPane(leadingWidth, bandWidth, trailingWidth):
                 twoPaneHUD(leadingWidth: leadingWidth, bandWidth: bandWidth, trailingWidth: trailingWidth)
             }
@@ -226,29 +249,129 @@ struct PlayView: View {
         }
     }
 
-    // MARK: Duo Open Two-Pane HUD (STD-22 fold-safe)
+    // MARK: Closed Duo HUD (Course + Far-Right Vertical Control Column)
+
+    private var closedDuoHUD: some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                closedDuoStatsBar
+                ZStack {
+                    holeMapBackdrop
+                    targetOverlay
+                }
+                .clipped()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            duoControlColumn(inlineDetail: false)
+                .frame(width: CGFloat(DuoLayoutRules.controlColumnWidthPt))
+        }
+        .background(YardageBook.paper)
+    }
+
+    /// Compact matte Yardage Book strip above the course on closed Duo (never floating on top of the hole).
+    private var closedDuoStatsBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                showHolePicker = true
+            } label: {
+                HStack(spacing: 4) {
+                    Text("Hole \(hole.number)")
+                        .font(YardageBook.text(.subheadline, weight: .bold).monospacedDigit())
+                    Image(systemName: "arrowtriangle.down.fill")
+                        .font(.system(size: 8))
+                        .foregroundStyle(YardageBook.quietInk)
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(YardageBook.ink)
+                .padding(.horizontal, 8)
+                .frame(minHeight: DuoLayoutRules.minTouchTargetPt)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            // The visible hole button is the HUD hole dropdown, so it is a real button under that identifier.
+            .accessibilityLabel("Select hole, currently hole \(hole.number)")
+            .accessibilityIdentifier("play.hud.holeDropdown")
+            .accessibilityInputLabels(["Select hole", "Hole \(hole.number)"])
+            // Keeps the "current hole" identifier available on closed Duo as a button the same size as the
+            // visible hole button (an accessibility-only element, so the hole button stays the tap target).
+            .overlay(
+                Color.clear
+                    .accessibilityElement()
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityLabel("Hole \(hole.number)")
+                    .accessibilityIdentifier("play.hud.currentHole")
+                    .allowsHitTesting(false)
+            )
+
+            Rectangle().fill(YardageBook.hairline).frame(width: 1, height: 22)
+
+            duoCompactStat("Mid", "\(holeLengthYards)y", id: "play.hud.midGreen")
+            duoCompactStat("Par", hole.par.map(String.init) ?? "—", id: "play.hud.par")
+            duoCompactStat(effectiveTee.displayName, hole.yards[effectiveTee].map(String.init) ?? "—", id: "play.hud.teeYards")
+            duoCompactStat("Hcp", hole.strokeIndex.map(String.init) ?? "—", id: "play.hud.handicap")
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
+        .background(YardageBook.paper)
+        .overlay(alignment: .trailing) {
+            // Full-screen satellite Expand, pinned to the trailing edge of the stats strip so the stats can never
+            // squeeze it out. Shown only when the surveyed satellite is drawn, as on the regular iPhone HUD.
+            if let loaded = loadedSurvey, !useSketchMap, !session.competitionMode {
+                Button {
+                    let elev = surveys.elevation(course: course, hole: hole.number)
+                    fullScreen.open(map: loaded.map, elevation: elev, title: "\(course.displayName) · Hole \(hole.number)")
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(YardageBook.ink)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 4)
+                .accessibilityLabel("Expand the satellite map to full screen")
+                .accessibilityIdentifier("survey.expand")
+            }
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(YardageBook.hairline).frame(height: 1)
+        }
+    }
+
+    private func duoCompactStat(_ label: String, _ value: String, id: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(label)
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(YardageBook.quietInk)
+                .lineLimit(1)
+            Text(value)
+                .font(.system(size: 13, weight: .bold).monospacedDigit())
+                .foregroundStyle(YardageBook.ink)
+                .lineLimit(1)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(id)
+    }
+
+    // MARK: Duo Open Two-Pane HUD (STD-22 fold-safe, controls off the course)
 
     private func twoPaneHUD(leadingWidth: CGFloat, bandWidth: CGFloat, trailingWidth: CGFloat) -> some View {
-        HStack(spacing: 0) {
-            // Leading pane: full-bleed hole map + top HUD + crosshair + bottom hole switcher, wholly left of fold band
+        // At least 90 pt so the previous and next hole buttons at the bottom are each 44 pt wide or more.
+        let columnWidth = min(CGFloat(DuoLayoutRules.controlColumnWidthPt), max(90, trailingWidth * 0.28))
+        let detailWidth = max(0, trailingWidth - columnWidth)
+        return HStack(spacing: 0) {
+            // Leading pane: satellite view of the hole only (target line, crosshair, distance labels), wholly left of fold band
             ZStack {
                 holeMapBackdrop
-
                 targetOverlay
-
-                VStack(spacing: 0) {
-                    topHUDBar
-                        .padding(.horizontal, 10)
-                        .padding(.top, 10)
-                    Spacer(minLength: 0)
-                    bottomHoleSwitcher
-                        .padding(.bottom, 14)
-                }
             }
             .frame(width: leadingWidth)
             .clipped()
             // Keeps the satellite map's accessibility frame a point inside the leading pane, so pixel rounding
-            // (327.33 pt on landscape iPhone 16) never reports it crossing into the fold keep-out band.
+            // never reports it crossing into the fold keep-out band.
             .padding(.trailing, 1)
             .frame(width: leadingWidth)
 
@@ -261,10 +384,18 @@ struct PlayView: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
 
-            // Trailing pane: matte-paper Yardage Book side rail
-            duoRightRail
-                .frame(width: trailingWidth)
-                .background(YardageBook.paper)
+            // Trailing area: Yardage Book detail pane beside the course + far-right vertical control column
+            HStack(spacing: 0) {
+                duoDetailContent
+                    // Keeps detail text such as "Hole 1 · Caddie" clear of the fold keep-out band after rounding.
+                    .padding(.leading, 16)
+                    .frame(width: detailWidth).frame(maxHeight: .infinity)
+                    .background(YardageBook.paper)
+
+                duoControlColumn(inlineDetail: true)
+                    .frame(width: columnWidth)
+            }
+            .frame(width: trailingWidth)
         }
     }
 
@@ -282,7 +413,7 @@ struct PlayView: View {
     private func hudObstacles(size: CGSize) -> [SurveyLabelLayout.Rect] {
         guard let anchors = satelliteAnchors(size: size) else { return [] }
         let plan = shotPlan(tee: anchors.tee, green: anchors.green, size: size)
-        return PlayHUDCalloutLayout.obstacles(plan: plan, size: size)
+        return PlayHUDCalloutLayout.obstacles(plan: plan, size: size, hasFloatingRightRail: hasMapFloatingChrome)
     }
 
     @ViewBuilder
@@ -295,8 +426,8 @@ struct PlayView: View {
                 framing: .wholeHole,
                 title: "\(course.displayName) · Hole \(hole.number)",
                 fullBleed: true,
-                bottomBand: twoPaneLayout ? SurveySatelliteHoleView.playHUDTwoPaneBottomBand
-                                          : SurveySatelliteHoleView.playHUDBottomBand,
+                floatingChrome: hasMapFloatingChrome,
+                bottomBand: satelliteBottomBand,
                 showArcs: showDistanceArcs,
                 hudObstacles: obstacles
             )
@@ -586,48 +717,187 @@ struct PlayView: View {
         .accessibilityIdentifier("play.hud.holeSwitcher")
     }
 
-    // MARK: Duo Open Trailing Matte-Paper Rail
+    // MARK: Duo Open Right Detail Pane & Far-Right Vertical Control Column
 
-    private var duoRightRail: some View {
+    @ViewBuilder
+    private var duoDetailContent: some View {
+        switch duoDetailPane {
+        case .overview:
+            duoOverviewPane
+        case .greenMaps:
+            VStack(spacing: 0) {
+                playSheetHeader(title: "Green Maps") { duoDetailPane = .overview }
+                PlayGreenDetailView(
+                    holeNumber: hole.number,
+                    green: loadedSurvey?.green,
+                    competitionMode: session.competitionMode,
+                    pin: $greenPin,
+                    startInHeatmap: greenStartsInHeatmap,
+                    fitsPane: true,
+                    onClose: { duoDetailPane = .overview }
+                )
+                .padding(.horizontal, 10).padding(.vertical, 6)
+            }
+            .background(YardageBook.paper)
+        case .wind:
+            if session.competitionMode {
+                duoOverviewPane
+            } else {
+                let plan = shotPlan
+                VStack(spacing: 0) {
+                    playSheetHeader(title: "Wind") { duoDetailPane = .overview }
+                    PlayWindAdjustView(
+                        wind: $wind,
+                        actualYards: plan.targetToGreenRawYards,
+                        playsLikeYards: plan.targetToGreenPlaysLikeYards ?? plan.targetToGreenRawYards,
+                        clubCode: plan.recommendedClubShortCode,
+                        onBack: { duoDetailPane = .overview }
+                    )
+                }
+                .background(YardageBook.paper)
+            }
+        case .score:
+            VStack(spacing: 0) {
+                playSheetHeader(title: "Score & Notes") { duoDetailPane = .overview }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        scoreCardContent
+                        VStack(alignment: .leading, spacing: 8) {
+                            CardTitle(text: "Shot note")
+                            TextField("e.g. Pulled 7i left of green, chipped to 6 ft", text: $shotNoteDraft)
+                                .textFieldStyle(.plain)
+                                .font(YardageBook.body)
+                                .padding(10)
+                                .background(YardageBook.paper, in: RoundedRectangle(cornerRadius: 6))
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(YardageBook.hairline, lineWidth: 1))
+                                .accessibilityIdentifier("play.score.noteField")
+                            Button("Save note to Voice Caddie") {
+                                let trimmed = shotNoteDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !trimmed.isEmpty else { return }
+                                session.logUtterance("Hole \(hole.number) note: \(trimmed)", confidence: 1.0)
+                                shotNoteDraft = ""
+                            }
+                            .buttonStyle(.yardage(.secondary, fillsWidth: true))
+                            .disabled(shotNoteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .accessibilityIdentifier("play.score.saveNote")
+                        }
+                        .sheetCard()
+                    }
+                    .padding(16)
+                }
+                .scrollIndicators(.hidden)
+            }
+            .background(YardageBook.paper)
+        case .voiceNotes:
+            VStack(spacing: 0) {
+                playSheetHeader(title: "Voice Notes") { duoDetailPane = .overview }
+                ScrollView {
+                    PlayVoiceNotesView(
+                        course: course,
+                        courseName: course.displayName,
+                        holeNumber: hole.number,
+                        par: hole.par,
+                        onConfirmStats: { session.saveVoiceNoteStats($0) }
+                    )
+                    .padding(16)
+                }
+                .scrollIndicators(.hidden)
+            }
+            .background(YardageBook.paper)
+        case .tools:
+            VStack(spacing: 0) {
+                playSheetHeader(title: "Tools") { duoDetailPane = .overview }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        PlayToolsDrawer(
+                            useSketchMap: $useSketchMap,
+                            showDistanceArcs: $showDistanceArcs,
+                            showGreenMapsButton: $showGreenMapsButton,
+                            competitionMode: session.competitionMode,
+                            onOpenGreenMaps: {
+                                greenStartsInHeatmap = false
+                                duoDetailPane = .greenMaps
+                            },
+                            onVoiceNotes: {
+                                duoDetailPane = .voiceNotes
+                            }
+                        )
+                        toolsCardContent
+                        VoiceCaddieBar()
+                    }
+                    .padding(16)
+                }
+                .scrollIndicators(.hidden)
+            }
+            .background(YardageBook.paper)
+        }
+    }
+
+    private var duoOverviewPane: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 YardageHeader(title: "Hole \(hole.number) · Caddie", subtitle: course.displayName)
 
-                // Sections, so the golfer can leave Play from the trailing pane (the sidebar steps aside on Play).
-                // One row when the pane is wide enough; otherwise the sections wrap onto a second row so
-                // "19th Hole" is never clipped at the trailing edge (landscape iPhone two-pane).
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) {
-                        ForEach(GolferSession.Tab.barTabs) { tab in sectionTabButton(tab) }
+                // Hole stats and hole picker moved off the course into the Yardage Book detail pane.
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        CardTitle(text: "Hole details")
+                        Spacer(minLength: 0)
+                        Button {
+                            showHolePicker = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("Hole \(hole.number)")
+                                    .font(YardageBook.text(.footnote, weight: .semibold).monospacedDigit())
+                                Image(systemName: "arrowtriangle.down.fill")
+                                    .font(.system(size: 8))
+                                    .accessibilityHidden(true)
+                            }
+                            .foregroundStyle(YardageBook.booked)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: DuoLayoutRules.minTouchTargetPt)
+                            .background(YardageBook.paper, in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Hole \(hole.number)")
+                        .accessibilityIdentifier("play.hud.currentHole")
                     }
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            ForEach(Array(GolferSession.Tab.barTabs.prefix(3))) { tab in sectionTabButton(tab) }
-                        }
-                        HStack(spacing: 6) {
-                            ForEach(Array(GolferSession.Tab.barTabs.dropFirst(3))) { tab in sectionTabButton(tab) }
-                        }
+                    HStack(spacing: 0) {
+                        duoOverviewStat("Mid Green", "\(holeLengthYards) Yds", emphasized: true, id: "play.hud.midGreen")
+                        Spacer(minLength: 6)
+                        duoOverviewStat("Par", hole.par.map(String.init) ?? "—", emphasized: false, id: "play.hud.par")
+                        Spacer(minLength: 6)
+                        duoOverviewStat(effectiveTee.displayName, hole.yards[effectiveTee].map(String.init) ?? "—", emphasized: false, id: "play.hud.teeYards")
+                        Spacer(minLength: 6)
+                        duoOverviewStat("Handicap", hole.strokeIndex.map(String.init) ?? "—", emphasized: false, id: "play.hud.handicap")
                     }
                 }
+                .sheetCard()
 
-                // Green Map Card
+                // Green Distances Card
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         CardTitle(text: "Green Maps")
                         Spacer(minLength: 0)
-                        Button("Open") { showGreenMap = true }
-                            .buttonStyle(.yardage(.secondary))
-                            .accessibilityIdentifier("play.hud.greenMaps")
+                        Button("Open") {
+                            greenStartsInHeatmap = false
+                            duoDetailPane = .greenMaps
+                        }
+                        .buttonStyle(.yardage(.secondary))
+                        .accessibilityIdentifier("play.overview.greenMaps")
                     }
-                    HStack(spacing: 14) {
+                    HStack(spacing: 10) {
                         GreenContourPreviewGraphic()
-                            .frame(width: 54, height: 60)
-                            .padding(6)
-                            .background(PlayHUDPalette.carbon, in: RoundedRectangle(cornerRadius: 10))
+                            .frame(width: 44, height: 50)
+                            .padding(5)
+                            .background(PlayHUDPalette.carbon, in: RoundedRectangle(cornerRadius: 8))
                         if let d = session.displayedDistances {
-                            HStack(spacing: 16) {
+                            HStack(spacing: 8) {
                                 yardageStat("Front", d.front)
+                                Spacer(minLength: 2)
                                 yardageStat("Mid", d.center)
+                                Spacer(minLength: 2)
                                 yardageStat("Back", d.back)
                             }
                         } else {
@@ -646,47 +916,313 @@ struct PlayView: View {
                             CardTitle(text: "Wind")
                             Spacer(minLength: 0)
                             Text("\(wind.speedMph) mph · \(wind.directionLabel)")
-                                .font(YardageBook.text(.subheadline, weight: .semibold).monospacedDigit())
+                                .font(YardageBook.text(.footnote, weight: .semibold).monospacedDigit())
                                 .foregroundStyle(YardageBook.ink)
+                                .lineLimit(1)
                         }
-                        HStack(spacing: 8) {
-                            Button("-2 mph") { wind = WindCondition(speedMph: wind.speedMph - 2, directionDegrees: wind.directionDegrees) }
+                        HStack(spacing: 6) {
+                            Button("-2") { wind = WindCondition(speedMph: wind.speedMph - 2, directionDegrees: wind.directionDegrees) }
                                 .buttonStyle(.yardage(.secondary))
+                                .accessibilityLabel("Decrease wind 2 mph")
                                 .accessibilityIdentifier("play.wind.minus")
-                            Button("+2 mph") { wind = WindCondition(speedMph: wind.speedMph + 2, directionDegrees: wind.directionDegrees) }
+                            Button("+2") { wind = WindCondition(speedMph: wind.speedMph + 2, directionDegrees: wind.directionDegrees) }
                                 .buttonStyle(.yardage(.secondary))
+                                .accessibilityLabel("Increase wind 2 mph")
                                 .accessibilityIdentifier("play.wind.plus")
                             Button("Rotate") { wind = WindCondition(speedMph: wind.speedMph, directionDegrees: wind.directionDegrees + 45) }
                                 .buttonStyle(.yardage(.secondary))
                                 .accessibilityIdentifier("play.wind.rotate")
+                            Spacer(minLength: 0)
+                            Button("Adjust") { duoDetailPane = .wind }
+                                .buttonStyle(.yardage(.secondary))
+                                .accessibilityIdentifier("play.overview.wind")
                         }
                     }
                     .sheetCard()
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("play.hud.wind")
                 }
 
                 // Quick Score & Round Card
                 scoreCardContent
 
-                // Voice Caddie
-                VoiceCaddieBar()
+                // Voice Caddie & Voice Notes
+                VStack(alignment: .leading, spacing: 8) {
+                    VoiceCaddieBar()
+                    Button("Open Voice Notes") { duoDetailPane = .voiceNotes }
+                        .buttonStyle(.yardage(.secondary, fillsWidth: true))
+                        .accessibilityIdentifier("play.overview.voiceNotes")
+                }
 
                 // Tools, Competition Mode, Tees, Map Style & Elevation Details
                 toolsCardContent
             }
-            .padding(16)
+            .padding(14)
         }
         .scrollIndicators(.hidden)
     }
 
-    private func sectionTabButton(_ tab: GolferSession.Tab) -> some View {
-        Button(tab.title) { session.selectedTab = tab }
-            .buttonStyle(.yardage(tab == session.selectedTab ? .primary : .secondary))
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            .accessibilityAddTraits(tab == session.selectedTab ? .isSelected : [])
-            .accessibilityIdentifier(tab.identifier)
+    private func duoOverviewStat(_ label: String, _ value: String, emphasized: Bool, id: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(YardageBook.caption)
+                .foregroundStyle(YardageBook.quietInk)
+                .lineLimit(1)
+            Text(value)
+                .font(YardageBook.text(emphasized ? .headline : .subheadline, weight: .bold).monospacedDigit())
+                .foregroundStyle(YardageBook.ink)
+                .lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(id)
+    }
+
+    /// Far-right vertical control column for Open Duo and Closed Duo, styled in matte Yardage Book paper & carbon ink.
+    /// Order from top to bottom:
+    /// 1. Back
+    /// 2. Home, Play, Swing, 19th Hole, My Bag
+    /// 3. Green Maps, Wind, Score, Voice Notes, Tools
+    /// 4. Previous and next hole at the bottom
+    private func duoControlColumn(inlineDetail: Bool) -> some View {
+        VStack(spacing: 0) {
+            // Prefer the full labelled stack. When the window is too short for it (for example iPhone landscape,
+            // about 393 pt tall), pair the same items side by side in the same order so nothing scrolls out of view.
+            ViewThatFits(in: .vertical) {
+                stackedColumnItems(inlineDetail: inlineDetail)
+                pairedColumnItems(inlineDetail: inlineDetail)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+
+            // 4. Bottom pinned hole navigation: Previous and Next hole (44x44 pt each)
+            Rectangle().fill(YardageBook.hairline).frame(height: 1)
+            HStack(spacing: 0) {
+                holeStepButton(previous: true)
+                Rectangle().fill(YardageBook.hairline).frame(width: 1, height: 24)
+                holeStepButton(previous: false)
+            }
+            .background(YardageBook.paper)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("play.hud.holeSwitcher")
+        }
+        .background(YardageBook.paper)
+        .overlay(alignment: .leading) {
+            Rectangle().fill(YardageBook.hairline).frame(width: 1)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("play.duo.controlColumn")
+    }
+
+    private func stackedColumnItems(inlineDetail: Bool) -> some View {
+        VStack(spacing: 2) {
+            backColumnButton(inlineDetail: inlineDetail)
+            columnDivider
+            ForEach(GolferSession.Tab.barTabs) { tab in sectionColumnButton(tab) }
+            columnDivider
+            ForEach(toolItems(inlineDetail: inlineDetail)) { item in toolColumnButton(item) }
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 4)
+    }
+
+    /// Compact form for short windows: Back keeps its own row; the sections and tools follow in rows of two,
+    /// reading left to right, top to bottom, in the same order as the stacked column. Every cell is at least 44 pt.
+    private func pairedColumnItems(inlineDetail: Bool) -> some View {
+        let sections = GolferSession.Tab.barTabs
+        let tools = toolItems(inlineDetail: inlineDetail)
+        return VStack(spacing: 2) {
+            backColumnButton(inlineDetail: inlineDetail, iconOnly: true)
+            columnDivider
+            ForEach(Array(stride(from: 0, to: sections.count, by: 2)), id: \.self) { i in
+                HStack(spacing: 2) {
+                    sectionColumnButton(sections[i], iconOnly: true)
+                    if i + 1 < sections.count {
+                        sectionColumnButton(sections[i + 1], iconOnly: true)
+                    } else {
+                        Color.clear.frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
+                    }
+                }
+            }
+            columnDivider
+            ForEach(Array(stride(from: 0, to: tools.count, by: 2)), id: \.self) { i in
+                HStack(spacing: 2) {
+                    toolColumnButton(tools[i], iconOnly: true)
+                    if i + 1 < tools.count {
+                        toolColumnButton(tools[i + 1], iconOnly: true)
+                    } else {
+                        Color.clear.frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 3)
+        .padding(.vertical, 3)
+    }
+
+    private struct ColumnTool: Identifiable {
+        let id: String
+        let title: String
+        let accessibilityLabel: String
+        let systemImage: String
+        let selected: Bool
+        let action: () -> Void
+    }
+
+    private func toolItems(inlineDetail: Bool) -> [ColumnTool] {
+        var items: [ColumnTool] = [
+            ColumnTool(id: "play.hud.greenMaps", title: "Green", accessibilityLabel: "Green Maps", systemImage: "map",
+                       selected: inlineDetail && duoDetailPane == .greenMaps) {
+                greenStartsInHeatmap = false
+                if inlineDetail {
+                    duoDetailPane = duoDetailPane == .greenMaps ? .overview : .greenMaps
+                } else {
+                    showGreenMap = true
+                }
+            },
+        ]
+        if !session.competitionMode {
+            items.append(
+                ColumnTool(id: "play.hud.wind", title: "Wind", accessibilityLabel: "Wind", systemImage: "wind",
+                           selected: inlineDetail && duoDetailPane == .wind) {
+                    if inlineDetail {
+                        duoDetailPane = duoDetailPane == .wind ? .overview : .wind
+                    } else {
+                        showWindSheet = true
+                    }
+                }
+            )
+        }
+        items.append(contentsOf: [
+            ColumnTool(id: "play.hud.score", title: "Score", accessibilityLabel: "Score", systemImage: "square.and.pencil",
+                       selected: inlineDetail && duoDetailPane == .score) {
+                if inlineDetail {
+                    duoDetailPane = duoDetailPane == .score ? .overview : .score
+                } else {
+                    showScoreSheet = true
+                }
+            },
+            ColumnTool(id: "play.hud.voiceNotes", title: "Notes", accessibilityLabel: "Voice Notes", systemImage: "mic",
+                       selected: inlineDetail && duoDetailPane == .voiceNotes) {
+                if inlineDetail {
+                    duoDetailPane = duoDetailPane == .voiceNotes ? .overview : .voiceNotes
+                } else {
+                    showVoiceNotes = true
+                }
+            },
+            ColumnTool(id: "play.hud.tools", title: "Tools", accessibilityLabel: "Tools", systemImage: "slider.horizontal.3",
+                       selected: inlineDetail && duoDetailPane == .tools) {
+                if inlineDetail {
+                    duoDetailPane = duoDetailPane == .tools ? .overview : .tools
+                } else {
+                    showToolsSheet = true
+                }
+            },
+        ])
+        return items
+    }
+
+    private func backColumnButton(inlineDetail: Bool, iconOnly: Bool = false) -> some View {
+        columnButton(
+            title: "Back",
+            accessibilityLabel: inlineDetail && duoDetailPane != .overview ? "Back to Hole details" : "Back to Home",
+            systemImage: "chevron.left",
+            selected: false,
+            accentFill: YardageBook.ink,
+            id: "play.hud.back",
+            iconOnly: iconOnly
+        ) {
+            if inlineDetail && duoDetailPane != .overview {
+                duoDetailPane = .overview
+            } else {
+                session.selectedTab = .home
+            }
+        }
+    }
+
+    private func sectionColumnButton(_ tab: GolferSession.Tab, iconOnly: Bool = false) -> some View {
+        columnButton(
+            title: tab.title,
+            accessibilityLabel: tab.title,
+            systemImage: tab.systemImage,
+            selected: session.selectedTab == tab,
+            accentFill: YardageBook.booked,
+            id: tab.identifier,
+            iconOnly: iconOnly
+        ) {
+            session.selectedTab = tab
+        }
+    }
+
+    private func toolColumnButton(_ item: ColumnTool, iconOnly: Bool = false) -> some View {
+        columnButton(
+            title: item.title,
+            accessibilityLabel: item.accessibilityLabel,
+            systemImage: item.systemImage,
+            selected: item.selected,
+            accentFill: YardageBook.ink,
+            id: item.id,
+            iconOnly: iconOnly,
+            action: item.action
+        )
+    }
+
+    private func holeStepButton(previous: Bool) -> some View {
+        Button {
+            if previous {
+                session.selectHole(hole.number > 1 ? hole.number - 1 : 18)
+            } else {
+                session.selectHole(hole.number < 18 ? hole.number + 1 : 1)
+            }
+        } label: {
+            Image(systemName: previous ? "chevron.left" : "chevron.right")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(YardageBook.ink)
+                .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(previous ? "Previous hole" : "Next hole")
+        .accessibilityIdentifier(previous ? "play.hud.prevHole" : "play.hud.nextHole")
+    }
+
+    private var columnDivider: some View {
+        Rectangle()
+            .fill(YardageBook.hairline)
+            .frame(height: 1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .accessibilityHidden(true)
+    }
+
+    private func columnButton(
+        title: String,
+        accessibilityLabel: String,
+        systemImage: String,
+        selected: Bool,
+        accentFill: Color,
+        id: String,
+        iconOnly: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Image(systemName: systemImage)
+                    .font(.system(size: iconOnly ? 17 : 15, weight: selected ? .semibold : .medium))
+                    .frame(height: iconOnly ? 22 : 17)
+                if !iconOnly {
+                    Text(title)
+                        .font(.system(size: 10, weight: selected ? .semibold : .medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+            }
+            .foregroundStyle(selected ? YardageBook.sheet : YardageBook.ink)
+            .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
+            .padding(.horizontal, 2)
+            .background(selected ? accentFill : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
+        .accessibilityIdentifier(id)
     }
 
     // MARK: Shared Card & Sheet Content
@@ -876,10 +1412,14 @@ struct PlayView: View {
             Text(label)
                 .font(YardageBook.caption)
                 .foregroundStyle(YardageBook.quietInk)
-            Text("\(yards) yd")
-                .font(YardageBook.text(.headline, weight: .bold).monospacedDigit())
+                .lineLimit(1)
+            Text("\(yards)y")
+                .font(YardageBook.text(.subheadline, weight: .bold).monospacedDigit())
                 .foregroundStyle(YardageBook.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func factPair(_ label: String, _ value: String, id: String) -> some View {
