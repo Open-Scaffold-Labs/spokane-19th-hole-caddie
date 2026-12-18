@@ -69,6 +69,33 @@ public struct SurveyLabelLayout {
             for length in leaderLengths {
                 for (dx, dy) in directions { candidates.append((dx * length, dy * length)) }
             }
+            if let placement = firstFreeSpot(item, candidates: candidates, bounds: bounds, reserved: reserved,
+                                             taken: taken, gap: gap) {
+                taken.append(placement.rect)
+                placed.append(placement)
+                continue
+            }
+            // Nothing fit near the anchor (for example the TEE, whose anchor sits behind the Play HUD hole
+            // switcher): try longer leaders straight up, then up to either side, before dropping the label.
+            var far: [(Double, Double)] = []
+            for length in farLeaderLengths {
+                far.append((0, -length))
+                far.append((0.75 * length, -0.75 * length))
+                far.append((-0.75 * length, -0.75 * length))
+            }
+            if let placement = firstFreeSpot(item, candidates: far, bounds: bounds, reserved: reserved,
+                                             taken: taken, gap: gap) {
+                taken.append(placement.rect)
+                placed.append(placement)
+            }
+        }
+        return placed
+    }
+
+    private static let farLeaderLengths: [Double] = [100, 125, 150, 180, 210]
+
+    private static func firstFreeSpot(_ item: Item, candidates: [(Double, Double)], bounds: Rect, reserved: [Rect],
+                                      taken: [Rect], gap: Double) -> Placement? {
             for (dx, dy) in candidates {
                 let centerX = item.anchorX + dx
                 let centerY = item.anchorY + dy
@@ -80,12 +107,9 @@ public struct SurveyLabelLayout {
                 guard bounds.contains(rect) else { continue }
                 guard !taken.contains(where: { $0.intersects(rect, padding: gap) }) else { continue }
                 guard !reserved.contains(where: { $0.intersects(rect) }) else { continue }
-                taken.append(rect)
-                placed.append(Placement(id: item.id, rect: rect, anchorX: item.anchorX, anchorY: item.anchorY))
-                break
+                return Placement(id: item.id, rect: rect, anchorX: item.anchorX, anchorY: item.anchorY)
             }
-        }
-        return placed
+            return nil
     }
 
     /// Chip size for a short caps label at the caption size the map uses: a generous 7.2 pt a character plus
