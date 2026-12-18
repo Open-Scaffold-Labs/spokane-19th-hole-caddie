@@ -99,6 +99,54 @@ final class SwingOverlayMathTests: XCTestCase {
         }
     }
 
+    func testMarkerLeaderTicksDoNotCrossOtherLabels() throws {
+        let closeSizes: [SwingKeyframePhase: NormalizedPoint] = [
+            .address: NormalizedPoint(x: 0.18, y: 0.055),
+            .top: NormalizedPoint(x: 0.10, y: 0.055),
+            .impact: NormalizedPoint(x: 0.16, y: 0.055),
+            .finish: NormalizedPoint(x: 0.14, y: 0.055),
+        ]
+        let close = [
+            SwingPathMarker(phase: .address, point: NormalizedPoint(x: 0.52, y: 0.68)),
+            SwingPathMarker(phase: .top, point: NormalizedPoint(x: 0.10, y: 0.12)),
+            SwingPathMarker(phase: .impact, point: NormalizedPoint(x: 0.53, y: 0.67)),
+            SwingPathMarker(phase: .finish, point: NormalizedPoint(x: 0.92, y: 0.14)),
+        ]
+        var layouts: [(String, [SwingPlacedLabel])] = [
+            ("close markers", SwingOverlayMath.layoutMarkerLabels(markers: close, labelSizes: closeSizes, margin: 0.02)),
+        ]
+        let sampleSizes: [SwingKeyframePhase: NormalizedPoint] = [
+            .address: NormalizedPoint(x: 0.20, y: 0.036),
+            .top: NormalizedPoint(x: 0.12, y: 0.036),
+            .impact: NormalizedPoint(x: 0.18, y: 0.036),
+            .finish: NormalizedPoint(x: 0.16, y: 0.036),
+        ]
+        for style in [SampleSwingSequence.Style.earlyExtension, .clean] {
+            let capture = SampleSwingSequence.capture(style)
+            let report = try SwingBiomechanicsAnalyzer.analyze(capture, cameraView: .downTheLine)
+            let split = SwingOverlayMath.splitHandPath(handPath: report.overlay.handPath, keyframes: report.keyframes)
+            let frame = capture.frames[report.keyframes.address]
+            let obstacles = SwingOverlayMath.labelObstacles(frame: frame, split: split, plane: report.overlay.swingPlane)
+            layouts.append(("sample \(style)", SwingOverlayMath.layoutMarkerLabels(
+                markers: split.markers, labelSizes: sampleSizes, margin: 0.02, obstacles: obstacles)))
+        }
+        for (name, placed) in layouts {
+            XCTAssertEqual(placed.count, 4, name)
+            for (owner, crossed) in SwingOverlayMath.leaderLabelCrossings(placed) {
+                XCTFail("\(name): \(owner) leader tick crosses the \(crossed) label")
+            }
+            for i in 0..<placed.count {
+                for j in (i + 1)..<placed.count {
+                    XCTAssertFalse(placed[i].rect.intersects(placed[j].rect), "\(name): labels overlap")
+                }
+                XCTAssertGreaterThanOrEqual(placed[i].rect.minX, 0.02 - 1e-6, name)
+                XCTAssertLessThanOrEqual(placed[i].rect.maxX, 0.98 + 1e-6, name)
+                XCTAssertGreaterThanOrEqual(placed[i].rect.minY, 0.02 - 1e-6, name)
+                XCTAssertLessThanOrEqual(placed[i].rect.maxY, 0.98 + 1e-6, name)
+            }
+        }
+    }
+
     func testSwingPlaneAvailableOnlyOnDownTheLineWithDetectedJoints() throws {
         let capture = SampleSwingSequence.capture(.earlyExtension)
         let dtlReport = try SwingBiomechanicsAnalyzer.analyze(capture, cameraView: .downTheLine)

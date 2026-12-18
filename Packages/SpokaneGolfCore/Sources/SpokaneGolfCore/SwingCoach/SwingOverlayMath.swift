@@ -109,6 +109,10 @@ public struct SwingNormalizedRect: Equatable, Sendable {
         return ox * oy
     }
 
+    public func expanded(by d: Double) -> SwingNormalizedRect {
+        SwingNormalizedRect(x: x - d, y: y - d, width: width + 2 * d, height: height + 2 * d)
+    }
+
     public func contains(_ p: NormalizedPoint, padding: Double = 0) -> Bool {
         p.x >= minX - padding && p.x <= maxX + padding && p.y >= minY - padding && p.y <= maxY + padding
     }
@@ -322,20 +326,7 @@ public enum SwingOverlayMath {
             let h = min(size.y, max(0.02, 1.0 - 2 * margin))
             let p = marker.point
 
-            var candidates: [(Double, Double)] = []
-            // Several rings of offsets around the marker, eight directions each, so a label can step away from lines.
-            for ring in [0.012, 0.030, 0.052, 0.078, 0.108, 0.140] {
-                let cx = p.x - w / 2
-                let cy = p.y - h / 2
-                candidates.append((cx, p.y - h - ring))          // above
-                candidates.append((cx, p.y + ring))              // below
-                candidates.append((p.x + ring, cy))              // right
-                candidates.append((p.x - w - ring, cy))          // left
-                candidates.append((p.x + ring * 0.8, p.y - h - ring * 0.8))      // top-right
-                candidates.append((p.x - w - ring * 0.8, p.y - h - ring * 0.8))  // top-left
-                candidates.append((p.x + ring * 0.8, p.y + ring * 0.8))          // bottom-right
-                candidates.append((p.x - w - ring * 0.8, p.y + ring * 0.8))      // bottom-left
-            }
+            let candidates = labelCandidates(around: p, w: w, h: h)
 
             var bestRect = clampedRect(x: p.x + 0.012, y: p.y - h - 0.012, w: w, h: h, margin: margin)
             var bestScore = Double.infinity
@@ -351,6 +342,18 @@ public enum SwingOverlayMath {
                 score += obstacleHits(rect, obstacles: obstacles, padding: 0.008) * 60.0
                 for m in markers {
                     if rect.contains(m.point, padding: 0.016) { score += m.phase == marker.phase ? 40.0 : 30.0 }
+                }
+                // Keep leader ticks off other labels: this label's own leader, and earlier labels' leaders.
+                if let leader = leaderSegment(from: p, to: rect) {
+                    for other in placed where segmentIntersects(leader, other.rect.expanded(by: leaderPad)) {
+                        score += leaderPenalty
+                    }
+                }
+                for other in placed {
+                    if let leader = leaderSegment(from: other.anchor, to: other.rect),
+                       segmentIntersects(leader, rect.expanded(by: leaderPad)) {
+                        score += leaderPenalty
+                    }
                 }
                 let center = NormalizedPoint(x: rect.x + rect.width / 2, y: rect.y + rect.height / 2)
                 score += distance(center, p) * 3.0
@@ -404,7 +407,140 @@ public enum SwingOverlayMath {
             if !moved { break }
         }
 
+        // Move labels whose leader tick runs through another label, or that sit on another label's leader tick.
+        for _ in 0..<3 {
+            let bad = labelsInvolvedInLeaderCrossings(placed)
+            if bad.isEmpty { break }
+            var improved = false
+            for i in bad {
+                let current = placed[i]
+                let before = leaderCrossingCost(placed)
+                let size = labelSizes[current.phase] ?? NormalizedPoint(x: current.rect.width, y: current.rect.height)
+                let w = current.rect.width
+                let h = current.rect.height
+                _ = size
+                var bestRect: SwingNormalizedRect?
+                var bestScore = Double.infinity
+                for (cx, cy) in labelCandidates(around: current.anchor, w: w, h: h) {
+                    let rect = clampedRect(x: cx, y: cy, w: w, h: h, margin: margin)
+                    var trial = placed
+                    trial[i] = SwingPlacedLabel(phase: current.phase, text: current.text, anchor: current.anchor, rect: rect)
+                    if labelsOverlap(trial) { continue }
+                    let crossings = leaderCrossingCost(trial)
+                    if crossings >= before { continue }
+                    var score = crossings * leaderPenalty
+                    score += obstacleHits(rect, obstacles: obstacles, padding: 0.008) * 60.0
+                    for m in markers where rect.contains(m.point, padding: 0.016) { score += 30.0 }
+                    let center = NormalizedPoint(x: rect.x + rect.width / 2, y: rect.y + rect.height / 2)
+                    score += distance(center, current.anchor) * 3.0
+                    if score < bestScore {
+                        bestScore = score
+                        bestRect = rect
+                    }
+                }
+                if let bestRect {
+                    placed[i] = SwingPlacedLabel(phase: current.phase, text: current.text, anchor: current.anchor, rect: bestRect)
+                    improved = true
+                }
+            }
+            if !improved { break }
+        }
+
         return placed
+    }
+
+    private static let leaderPad = 0.004
+    private static let leaderPenalty = 400.0
+
+    /// Several rings of offsets around the marker, eight directions each, so a label can step away from lines.
+    static func labelCandidates(around p: NormalizedPoint, w: Double, h: Double) -> [(Double, Double)] {
+        var candidates: [(Double, Double)] = []
+        for ring in [0.012, 0.030, 0.052, 0.078, 0.108, 0.140] {
+            let cx = p.x - w / 2
+            let cy = p.y - h / 2
+            candidates.append((cx, p.y - h - ring))          // above
+            candidates.append((cx, p.y + ring))              // below
+            candidates.append((p.x + ring, cy))              // right
+            candidates.append((p.x - w - ring, cy))          // left
+            candidates.append((p.x + ring * 0.8, p.y - h - ring * 0.8))      // top-right
+            candidates.append((p.x - w - ring * 0.8, p.y - h - ring * 0.8))  // top-left
+            candidates.append((p.x + ring * 0.8, p.y + ring * 0.8))          // bottom-right
+            candidates.append((p.x - w - ring * 0.8, p.y + ring * 0.8))      // bottom-left
+        }
+        return candidates
+    }
+
+    /// The leader tick the canvas draws from a marker to the nearest edge of its label, or nil when the label sits on
+    /// its marker (no tick is drawn then).
+    public static func leaderSegment(from anchor: NormalizedPoint, to rect: SwingNormalizedRect) -> SwingLineSegment? {
+        let nx = min(max(anchor.x, rect.minX), rect.maxX)
+        let ny = min(max(anchor.y, rect.minY), rect.maxY)
+        let end = NormalizedPoint(x: nx, y: ny)
+        guard distance(anchor, end) > 0.004 else { return nil }
+        return SwingLineSegment(start: anchor, end: end)
+    }
+
+    /// True when the segment touches the rectangle (Liang-Barsky clipping).
+    public static func segmentIntersects(_ seg: SwingLineSegment, _ rect: SwingNormalizedRect) -> Bool {
+        var t0 = 0.0
+        var t1 = 1.0
+        let dx = seg.end.x - seg.start.x
+        let dy = seg.end.y - seg.start.y
+        let checks: [(Double, Double)] = [
+            (-dx, seg.start.x - rect.minX),
+            (dx, rect.maxX - seg.start.x),
+            (-dy, seg.start.y - rect.minY),
+            (dy, rect.maxY - seg.start.y),
+        ]
+        for (p, q) in checks {
+            if abs(p) < 1e-12 {
+                if q < 0 { return false }
+            } else {
+                let t = q / p
+                if p < 0 {
+                    if t > t1 { return false }
+                    if t > t0 { t0 = t }
+                } else {
+                    if t < t0 { return false }
+                    if t < t1 { t1 = t }
+                }
+            }
+        }
+        return true
+    }
+
+    /// Pairs (leader owner, label crossed) where one label's leader tick runs through a different label.
+    public static func leaderLabelCrossings(_ placed: [SwingPlacedLabel]) -> [(SwingKeyframePhase, SwingKeyframePhase)] {
+        var out: [(SwingKeyframePhase, SwingKeyframePhase)] = []
+        for a in placed {
+            guard let leader = leaderSegment(from: a.anchor, to: a.rect) else { continue }
+            for b in placed where b.phase != a.phase {
+                if segmentIntersects(leader, b.rect.expanded(by: leaderPad)) { out.append((a.phase, b.phase)) }
+            }
+        }
+        return out
+    }
+
+    private static func leaderCrossingCost(_ placed: [SwingPlacedLabel]) -> Double {
+        Double(leaderLabelCrossings(placed).count)
+    }
+
+    private static func labelsInvolvedInLeaderCrossings(_ placed: [SwingPlacedLabel]) -> [Int] {
+        var idx = Set<Int>()
+        for (owner, crossed) in leaderLabelCrossings(placed) {
+            if let i = placed.firstIndex(where: { $0.phase == owner }) { idx.insert(i) }
+            if let j = placed.firstIndex(where: { $0.phase == crossed }) { idx.insert(j) }
+        }
+        return idx.sorted()
+    }
+
+    private static func labelsOverlap(_ placed: [SwingPlacedLabel]) -> Bool {
+        for i in 0..<placed.count {
+            for j in (i + 1)..<placed.count where placed[i].rect.intersects(placed[j].rect, padding: 0.010) {
+                return true
+            }
+        }
+        return false
     }
 
     /// Number of sample points along the obstacle lines that fall inside the padded label rectangle.
