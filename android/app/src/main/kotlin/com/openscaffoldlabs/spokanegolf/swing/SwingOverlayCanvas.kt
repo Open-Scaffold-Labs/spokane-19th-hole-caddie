@@ -396,3 +396,69 @@ private fun DrawScope.drawKeyPositionMarkers(
             drawText(layout, topLeft = Offset(bx + padX, by + padY))
         }
     }
+}
+
+private fun markerColor(phase: SwingKeyframePhase): Color = when (phase) {
+    SwingKeyframePhase.ADDRESS, SwingKeyframePhase.TOP -> YardageColors.Booked
+    SwingKeyframePhase.IMPACT, SwingKeyframePhase.FINISH -> YardageColors.Ink
+}
+
+private fun DrawScope.skeleton(frame: SwingPoseFrame, halo: Boolean) {
+    val bones = Path()
+    for ((a, b) in SwingJoint.skeletonBones) {
+        val pa = frame[a] ?: continue
+        val pb = frame[b] ?: continue
+        val oa = pt(pa); val ob = pt(pb)
+        bones.moveTo(oa.x, oa.y); bones.lineTo(ob.x, ob.y)
+    }
+    val nose = frame.head
+    val shoulders = frame.shoulderCenter
+    if (nose != null && shoulders != null) {
+        val s = pt(shoulders); val n = pt(nose)
+        bones.moveTo(s.x, s.y); bones.lineTo(n.x, n.y)
+    }
+    ink(bones, YardageColors.Ink, 1.5f.dp.toPx(), halo)
+    for (joint in SwingJoint.entries) {
+        val p = frame[joint] ?: continue
+        val c = pt(p)
+        val r = if (joint == SwingJoint.NOSE) size.height * 0.022f else 2.5f.dp.toPx()
+        drawCircle(YardageColors.Sheet, r, c)
+        drawCircle(YardageColors.Ink, r, c, style = Stroke(1.2f.dp.toPx()))
+    }
+}
+
+private fun DrawScope.hipShift(overlay: SwingOverlayGeometry?, text: String?, halo: Boolean, m: TextMeasurer) {
+    val from = overlay?.hipCenterAtAddress ?: return
+    val to = overlay.hipCenterAtImpact ?: return
+    val start = pt(NormalizedPoint(from.x, from.y))
+    val end = Offset((to.x * size.width).toFloat(), start.y)
+    if (abs(end.x - start.x) <= 2f) return
+    val dir = if (end.x > start.x) 1f else -1f
+    val head = 6.dp.toPx()
+    val arrow = Path().apply {
+        moveTo(start.x, start.y); lineTo(end.x, end.y)
+        moveTo(end.x, end.y); lineTo(end.x - dir * head, end.y - head * 0.7f)
+        moveTo(end.x, end.y); lineTo(end.x - dir * head, end.y + head * 0.7f)
+    }
+    ink(arrow, YardageColors.Now, 2.dp.toPx(), halo)
+    if (text != null) label(m, text, YardageColors.Now, Offset((start.x + end.x) / 2, start.y + 8.dp.toPx()), 0.5f, 0f)
+}
+
+private fun DrawScope.turnAngles(overlay: SwingOverlayGeometry?, frame: SwingPoseFrame, halo: Boolean, m: TextMeasurer) {
+    val shoulderDeg = overlay?.shoulderTurnDegrees
+    val ls = frame.leftShoulder; val rs = frame.rightShoulder
+    if (ls != null && rs != null && shoulderDeg != null) {
+        val line = Path().apply { val a = pt(ls); val b = pt(rs); moveTo(a.x, a.y); lineTo(b.x, b.y) }
+        ink(line, YardageColors.Booked, 2.dp.toPx(), halo)
+        val anchor = pt(NormalizedPoint(maxOf(ls.x, rs.x), minOf(ls.y, rs.y)))
+        label(m, "Shoulders ${shoulderDeg.roundToInt()}°", YardageColors.Booked, Offset(anchor.x + 8.dp.toPx(), anchor.y - 6.dp.toPx()), 0f, 1f)
+    }
+    val hipDeg = overlay?.hipTurnDegrees
+    val lh = frame.leftHip; val rh = frame.rightHip
+    if (lh != null && rh != null && hipDeg != null) {
+        val line = Path().apply { val a = pt(lh); val b = pt(rh); moveTo(a.x, a.y); lineTo(b.x, b.y) }
+        ink(line, YardageColors.Booked, 2.dp.toPx(), halo)
+        val anchor = pt(NormalizedPoint(maxOf(lh.x, rh.x), maxOf(lh.y, rh.y)))
+        label(m, "Hips ${hipDeg.roundToInt()}°", YardageColors.Booked, Offset(anchor.x + 8.dp.toPx(), anchor.y + 6.dp.toPx()), 0f, 0f)
+    }
+}
