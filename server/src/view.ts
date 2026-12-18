@@ -113,7 +113,7 @@ export function buildOutingView(data: OutingData) {
     players: data.players.map((p) => ({ golferId: p.golferId, name: p.name, joinedAt: iso(p.joinedAt) })),
     scores: [...data.scores]
       .sort((a, b) => (order.get(a.golferId) ?? 0) - (order.get(b.golferId) ?? 0) || a.hole - b.hole)
-      .map((s) => ({ golferId: s.golferId, hole: s.hole, strokes: s.strokes, putts: s.putts ?? null, enteredByGolferId: s.enteredByGolferId, enteredAt: iso(s.enteredAt) })),
+      .map((s) => ({ golferId: s.golferId, hole: s.hole, strokes: s.strokes, ...(s.putts != null ? { putts: s.putts } : {}), enteredByGolferId: s.enteredByGolferId, enteredAt: iso(s.enteredAt) })),
     scoreEvents: [...data.scoreEvents]
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
       .map((e) => ({
