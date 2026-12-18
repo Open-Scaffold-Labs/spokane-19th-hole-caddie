@@ -42,20 +42,71 @@ struct PlayGreenDetailView: View {
         if !fitsPane {
             stackedBody
         } else {
-        if let green, !competitionMode {
-            shortLayout(green, paneSize: .zero)
-        } else {
+            // Side-by-side only when the pane is genuinely short (iPhone landscape). Tall panes such as the
+            // iPad mini stand-in or the open Duo keep the full stacked layout with magnification and attribution.
+            GeometryReader { proxy in
+                if let green, !competitionMode, proxy.size.height < Self.shortPaneHeight {
+                    shortScroll(green)
+                } else {
+                    ScrollView {
+                        stackedBody
+                            .padding(.bottom, 8)
+                    }
+                    .scrollIndicators(.visible)
+                }
+            }
+        }
+    }
+
+    /// Below this pane height the stacked layout cannot show the green, magnification and attribution together.
+    static let shortPaneHeight: CGFloat = 460
+
+    /// Short layout plus the survey attribution, scrollable so the attribution stays reachable.
+    private func shortScroll(_ green: SyncSurveyGreen) -> some View {
+        GeometryReader { proxy in
             ScrollView {
-                stackedBody
-                    .padding(.bottom, 8)
+                VStack(alignment: .leading, spacing: 6) {
+                    shortLayout(green)
+                        .frame(height: max(200, proxy.size.height - 8))
+                    SurveyAttributionFooter(attribution: green.attribution, cached: green.cached, fetchedAt: green.fetchedAt)
+                }
             }
             .scrollIndicators(.visible)
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("play.green.detail")
+    }
+
+    /// Compact Low / Medium / High magnification for short panes.
+    private var compactMagnification: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Magnification")
+                .font(YardageBook.caption)
+                .foregroundStyle(YardageBook.quietInk)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            HStack(spacing: 2) {
+                ForEach(Array(["Low", "Med", "High"].enumerated()), id: \.offset) { index, title in
+                    Button(title) { magnification = Double(index) }
+                        .font(YardageBook.text(.caption, weight: .semibold))
+                        .lineLimit(1)
+                        .foregroundStyle(Int(magnification) == index ? YardageBook.sheet : YardageBook.ink)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(Int(magnification) == index ? YardageBook.ink : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Magnification \(["Low", "Medium", "High"][index])")
+                        .accessibilityAddTraits(Int(magnification) == index ? .isSelected : [])
+                }
+            }
+            .padding(2)
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("play.green.magnification")
         }
     }
 
     /// Short panes (iPhone landscape): controls on the left, the whole green on the right, no empty gap and no scrolling.
-    private func shortLayout(_ green: SyncSurveyGreen, paneSize: CGSize) -> some View {
+    private func shortLayout(_ green: SyncSurveyGreen) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 holeNumberLabel
@@ -63,7 +114,7 @@ struct PlayGreenDetailView: View {
                 modePicker
             }
             HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 8) {
                     heightLegend
                         .fixedSize()
                     Button(editingPin ? "Done" : "Edit Pin") { editingPin.toggle() }
@@ -72,8 +123,9 @@ struct PlayGreenDetailView: View {
                         .fixedSize()
                         .accessibilityLabel(editingPin ? "Done Editing Pin" : "Edit Pin Location")
                         .accessibilityIdentifier("play.green.editPin")
+                    compactMagnification
                 }
-                .frame(width: 76, alignment: .leading)
+                .frame(width: 96, alignment: .leading)
                 greenCanvas(green, fillsPane: true)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -81,8 +133,6 @@ struct PlayGreenDetailView: View {
         }
 
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("play.green.detail")
     }
 
     private var holeNumberLabel: some View {

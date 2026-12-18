@@ -38,8 +38,11 @@ public enum DuoLayoutRules {
     /// Single-pane windows wide relative to their height (e.g. a short, wide outer display) move controls
     /// into a vertical side column to preserve vertical space for content.
     public static let sideRailAspectThreshold: Double = 0.62
-    /// Width of the far-right vertical control column on Duo open and closed layouts.
-    public static let controlColumnWidthPt: Double = 92
+    /// Width of the far-right vertical control column on Duo open and closed layouts. 100 pt keeps every cell of the
+    /// paired (icon-only) column at least 44 pt wide: (100 - 2 x 3 pt padding - 2 pt gap) / 2 = 46 pt.
+    public static let controlColumnWidthPt: Double = 100
+    /// Narrowest control column that still gives paired cells 44 pt: 2 x 44 + 2 pt gap + 2 x 3 pt padding = 96 pt.
+    public static let minPairedColumnWidthPt: Double = 96
 
     /// The physical fold sits at the window center, snapped down to a whole point. The band is the 40 pt gutter plus
     /// a 20 pt margin each side: center-40...center+40.

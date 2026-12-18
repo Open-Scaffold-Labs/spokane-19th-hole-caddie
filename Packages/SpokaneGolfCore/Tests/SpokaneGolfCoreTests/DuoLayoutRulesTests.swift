@@ -8,6 +8,12 @@ final class DuoLayoutRulesTests: XCTestCase {
         XCTAssertEqual(DuoLayoutRules.foldExclusionBand, 435...515)
         XCTAssertEqual(DuoLayoutRules.rightRailSafeInsetPt, 84)
         XCTAssertEqual(DuoLayoutRules.minTouchTargetPt, 44)
+        // Control column wide enough that paired (icon-only) landscape cells are each at least 44 pt:
+        // (100 - 2 x 3 pt padding - 2 pt gap) / 2 = 46 pt; 96 pt is the narrowest column that keeps 44 pt.
+        XCTAssertGreaterThanOrEqual(DuoLayoutRules.controlColumnWidthPt, 100)
+        XCTAssertGreaterThanOrEqual(DuoLayoutRules.minPairedColumnWidthPt, 96)
+        let pairedCellWidth = (DuoLayoutRules.minPairedColumnWidthPt - 2 * 3 - 2) / 2
+        XCTAssertGreaterThanOrEqual(pairedCellWidth, DuoLayoutRules.minTouchTargetPt)
     }
 
     private func panes(_ width: Double, trailing: Double = 84, leading: Double = 0) -> (l: PaneFrame, g: PaneFrame, t: PaneFrame)? {

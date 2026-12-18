@@ -40,6 +40,9 @@ struct SatelliteHoleLayer {
     let centerlinePoints: [SyncSurveyPoint]
     /// Full-bleed Play HUD: height from the bottom of the map to just above the hole switcher. Nil elsewhere.
     var playHUDBottomBand: Double?
+    /// Duo layouts (no floating chrome) draw the dashed tee-to-green line straight through a centred TEE label.
+    /// Shift the TEE label this many points to the side of the line so the line never crosses it.
+    var teeLabelSideOffset: Double = 0
 
     init?(map: SyncSurveyHoleMap, elevation: SyncSurveyElevation?) {
         guard let data = map.hole, let tee = data.tee, let center = data.green?.center else { return nil }
@@ -188,6 +191,11 @@ struct SatelliteHoleLayer {
             case .feature: break
             }
             var anchorY = height / 2 - (p.y - c.y) / metersPerPoint
+            var anchorX = width / 2 + (p.x - c.x) / metersPerPoint
+            if label.id == "tee", teeLabelSideOffset != 0 {
+                // Place the label wholly beside the line: offset by half its width plus half the line and a gap.
+                anchorX += teeLabelSideOffset + (teeLabelSideOffset > 0 ? 1 : -1) * chipWidth / 2
+            }
             if label.id == "tee" {
                 // On the full-bleed Play HUD the surveyed tee can sit behind the hole switcher near the bottom.
                 // Lift the TEE label's anchor to just above the switcher footprint so it is always placed, clear of it.
@@ -196,7 +204,7 @@ struct SatelliteHoleLayer {
                     anchorY = area.y - 12
                 }
             }
-            return SurveyLabelLayout.Item(id: label.id, anchorX: width / 2 + (p.x - c.x) / metersPerPoint,
+            return SurveyLabelLayout.Item(id: label.id, anchorX: anchorX,
                                           anchorY: anchorY,
                                           width: chipWidth, height: estimate.height, priority: label.priority,
                                           prefersCentered: centered)
@@ -433,6 +441,7 @@ struct SurveySatelliteHoleView: View {
     private static func framed(_ layer: SatelliteHoleLayer, fullBleed: Bool, floatingChrome: Bool, framing: Framing, bottomBand: Double) -> SatelliteHoleLayer {
         var copy = layer
         if fullBleed && floatingChrome && framing == .wholeHole { copy.playHUDBottomBand = bottomBand }
+        if fullBleed && !floatingChrome && framing == .wholeHole { copy.teeLabelSideOffset = 14 }
         return copy
     }
 

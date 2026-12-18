@@ -421,7 +421,9 @@ enum PlayHUDCalloutLayout {
         let w = size.width, h = size.height
         guard w > 1, h > 1 else { return [] }
         let approach = rect(center: approachCenter(plan: plan, size: size), size: approachSize).insetBy(dx: -3, dy: -3)
-        let teeShot = rect(center: teeShotCenter(plan: plan, size: size, hasFloatingRightRail: hasFloatingRightRail), size: teeShotSize).insetBy(dx: -3, dy: -3)
+        // Duo layouts keep a little more air between the tee-shot Plays Like callout and nearby yardage badges.
+        let teeShotPad: CGFloat = hasFloatingRightRail ? -3 : -8
+        let teeShot = rect(center: teeShotCenter(plan: plan, size: size, hasFloatingRightRail: hasFloatingRightRail), size: teeShotSize).insetBy(dx: teeShotPad, dy: teeShotPad)
         let target = targetRect(CGPoint(x: w * plan.target.x, y: h * plan.target.y))
         var rects = [approach, teeShot, target]
         if hasFloatingRightRail {

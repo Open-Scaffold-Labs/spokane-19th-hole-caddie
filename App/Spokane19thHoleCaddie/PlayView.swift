@@ -293,17 +293,6 @@ struct PlayView: View {
             .accessibilityLabel("Select hole, currently hole \(hole.number)")
             .accessibilityIdentifier("play.hud.holeDropdown")
             .accessibilityInputLabels(["Select hole", "Hole \(hole.number)"])
-            // Keeps the "current hole" identifier available on closed Duo as a button the same size as the
-            // visible hole button (an accessibility-only element, so the hole button stays the tap target).
-            .overlay(
-                Color.clear
-                    .accessibilityElement()
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityLabel("Hole \(hole.number)")
-                    .accessibilityIdentifier("play.hud.currentHole")
-                    .allowsHitTesting(false)
-            )
-
             Rectangle().fill(YardageBook.hairline).frame(width: 1, height: 22)
 
             duoCompactStat("Mid", "\(holeLengthYards)y", id: "play.hud.midGreen")
@@ -359,8 +348,9 @@ struct PlayView: View {
     // MARK: Duo Open Two-Pane HUD (STD-22 fold-safe, controls off the course)
 
     private func twoPaneHUD(leadingWidth: CGFloat, bandWidth: CGFloat, trailingWidth: CGFloat) -> some View {
-        // At least 90 pt so the previous and next hole buttons at the bottom are each 44 pt wide or more.
-        let columnWidth = min(CGFloat(DuoLayoutRules.controlColumnWidthPt), max(90, trailingWidth * 0.28))
+        // Never below 96 pt, so paired column cells and the previous/next hole buttons are each 44 pt wide or more.
+        let columnWidth = max(CGFloat(DuoLayoutRules.minPairedColumnWidthPt),
+                              min(CGFloat(DuoLayoutRules.controlColumnWidthPt), max(96, trailingWidth * 0.28)))
         let detailWidth = max(0, trailingWidth - columnWidth)
         return HStack(spacing: 0) {
             // Leading pane: satellite view of the hole only (target line, crosshair, distance labels), wholly left of fold band
@@ -956,6 +946,9 @@ struct PlayView: View {
                 toolsCardContent
             }
             .padding(14)
+            // Extra room on the right so the header contour mark and the Handicap / Back values never sit
+            // against the control-column border.
+            .padding(.trailing, 6)
         }
         .scrollIndicators(.hidden)
     }

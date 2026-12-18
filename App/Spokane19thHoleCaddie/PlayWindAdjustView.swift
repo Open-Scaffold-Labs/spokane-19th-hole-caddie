@@ -37,21 +37,22 @@ struct PlayWindAdjustView: View {
         )
     }
 
-    /// Short panes (iPhone landscape): readouts, speed and conditions on the left, the whole direction
-    /// compass on the right. Falls back to a scroll view with a visible indicator if even that is too tall.
+    /// Short panes (iPhone landscape): one readout row on top, then the 150 pt direction compass with Reset in the
+    /// corner beside it, then the full-width speed and conditions. The detail pane is only about 230 pt wide, too
+    /// narrow for the controls beside a 150 pt compass, so they stack. Scrolls with a visible indicator if needed.
     private func shortWindLayout(paneHeight: CGFloat) -> some View {
         ScrollView {
-            VStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Plays Like")
                             .font(YardageBook.caption)
                             .foregroundStyle(YardageBook.quietInk)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.7)
+                            .fixedSize()
                         HStack(alignment: .firstTextBaseline, spacing: 2) {
                             Text("\(playsLikeYards)")
-                                .font(.system(size: 30, weight: .bold).monospacedDigit())
+                                .font(.system(size: 28, weight: .bold).monospacedDigit())
                                 .foregroundStyle(YardageBook.ink)
                             Text("Yds")
                                 .font(YardageBook.caption)
@@ -66,37 +67,39 @@ struct PlayWindAdjustView: View {
                     stat("Actual", "\(actualYards)", suffix: "Yds", id: "play.wind.actual")
                     stat("Club", clubCode ?? "—", suffix: nil, id: "play.wind.club")
                 }
-                HStack(spacing: 6) {
-                    Text("Wind Direction")
-                        .font(YardageBook.text(.footnote, weight: .semibold))
-                        .foregroundStyle(YardageBook.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                    Spacer(minLength: 0)
-                    Button { wind = .gentleDefault } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(YardageBook.ink)
-                            .frame(width: 44, height: 44)
-                            .background(YardageBook.sheet, in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Reset wind")
-                    .accessibilityIdentifier("play.wind.reset")
+                ZStack(alignment: .topTrailing) {
+                    compass(150)
+                        .frame(maxWidth: .infinity)
+                    resetButton
                 }
-                WindCompass(directionDegrees: directionBinding)
-                    .frame(width: 104, height: 104)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityIdentifier("play.wind.compass")
                 speedControls
                 conditionsBlock
             }
             .padding(.leading, 10)
-            .padding(.trailing, 12)
-            .padding(.vertical, 4)
+            .padding(.trailing, 10)
+            .padding(.vertical, 2)
         }
         .scrollIndicators(.visible)
+    }
+
+    private func compass(_ side: CGFloat) -> some View {
+        WindCompass(directionDegrees: directionBinding)
+            .frame(width: side, height: side)
+            .accessibilityIdentifier("play.wind.compass")
+    }
+
+    private var resetButton: some View {
+        Button { wind = .gentleDefault } label: {
+            Image(systemName: "arrow.counterclockwise")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(YardageBook.ink)
+                .frame(width: 44, height: 44)
+                .background(YardageBook.sheet, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Reset wind")
+        .accessibilityIdentifier("play.wind.reset")
     }
 
     private var speedControls: some View {

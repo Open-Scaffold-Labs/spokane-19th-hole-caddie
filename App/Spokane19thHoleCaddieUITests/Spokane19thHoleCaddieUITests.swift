@@ -109,12 +109,30 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         app.staticTexts.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
     }
 
+    /// The Play HUD hole button: play.hud.currentHole on the regular iPhone HUD, the hole dropdown
+    /// (play.hud.holeDropdown) on the closed Duo stats strip. Either one means the Play HUD is showing.
+    private func currentHoleButton(_ app: XCUIApplication) -> XCUIElement {
+        let current = app.buttons["play.hud.currentHole"]
+        if current.exists { return current }
+        let dropdown = app.buttons["play.hud.holeDropdown"]
+        return dropdown.exists ? dropdown : current
+    }
+
+    private func waitForCurrentHole(_ app: XCUIApplication, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if currentHoleButton(app).exists { return true }
+            Thread.sleep(forTimeInterval: 0.25)
+        } while Date() < deadline
+        return currentHoleButton(app).exists
+    }
+
     /// Play tab, with the hole card visible.
     private func showCaddie(_ app: XCUIApplication) {
         openTab(app, "play")
         // Retry once if the first tap landed during a scene transition and was dropped.
-        if !app.buttons["play.hud.currentHole"].waitForExistence(timeout: 3) { openTab(app, "play") }
-        XCTAssertTrue(app.buttons["play.hud.currentHole"].waitForExistence(timeout: 5))
+        if !waitForCurrentHole(app, timeout: 3) { openTab(app, "play") }
+        XCTAssertTrue(waitForCurrentHole(app, timeout: 5))
     }
 
     /// Compact Play keeps Competition Mode, elevation, Plays like, Voice Caddie and the course selector in the Tools
@@ -159,8 +177,10 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
     /// True when the Play HUD shows the given hole.
     private func hudShowsHole(_ app: XCUIApplication, _ number: Int) -> Bool {
-        let current = app.buttons["play.hud.currentHole"]
-        return current.waitForExistence(timeout: 5) && current.label == "Hole \(number)"
+        guard waitForCurrentHole(app, timeout: 5) else { return false }
+        let label = currentHoleButton(app).label
+        // The closed Duo dropdown reads "Select hole, currently hole N".
+        return label == "Hole \(number)" || label == "Select hole, currently hole \(number)"
     }
 
     /// 19th Hole tab on the v1 sample rounds, where the gross leaderboard and the strokes buttons live.
@@ -303,7 +323,7 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
         // Play is the on-course caddie only: no Swing Coach switch on it.
         openTab(app, "play")
-        XCTAssertTrue(app.buttons["Hole 1"].waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForCurrentHole(app, timeout: 5))
         XCTAssertFalse(app.buttons["Swing Coach"].exists, "Play no longer switches to Swing Coach")
         XCTAssertFalse(app.buttons["Hole card"].exists)
     }
@@ -410,7 +430,7 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         let back = app.buttons["swing.locked.back"]
         bringIntoView(app, back)
         back.tap()
-        XCTAssertTrue(app.buttons["play.hud.currentHole"].waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForCurrentHole(app, timeout: 5))
         revealPlayControls(app)
         let toggleAgain = app.buttons["competition.toggle"]
         bringIntoView(app, toggleAgain)
@@ -454,6 +474,21 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
             XCTAssertTrue(app.buttons["course-option-\(id)"].exists, "missing course \(id)")
         }
         check("course selector open")
+        // Landscape: the side control column pairs its buttons, so check width and height there too.
+        let done = app.buttons["Done"]
+        if done.exists && done.isHittable { done.tap() }
+        showCaddie(app)
+        rotate(app, to: .landscapeLeft)
+        Thread.sleep(forTimeInterval: 2)
+        check("play landscape")
+        for id in ["play.hud.prevHole", "play.hud.nextHole", "tab.home", "tab.play", "tab.swing", "tab.nineteenth", "tab.bag", "play.hud.greenMaps", "play.hud.wind", "play.hud.score", "play.hud.tools"] {
+            let b = app.buttons[id]
+            if b.exists && !b.frame.isEmpty {
+                XCTAssertGreaterThanOrEqual(b.frame.width + tolerance, minTarget, "play landscape: \(id) is \(b.frame.width) wide")
+                XCTAssertGreaterThanOrEqual(b.frame.height + tolerance, minTarget, "play landscape: \(id) is \(b.frame.height) tall")
+            }
+        }
+        rotate(app, to: .portrait)
     }
 
     // MARK: Fold band
