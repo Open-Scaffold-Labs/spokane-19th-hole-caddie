@@ -76,12 +76,15 @@ public struct SurveyLabelLayout {
                 continue
             }
             // Nothing fit near the anchor (for example the TEE, whose anchor sits behind the Play HUD hole
-            // switcher): try longer leaders straight up, then up to either side, before dropping the label.
+            // switcher and under the tee-shot callout): reach out to either side first, level with the anchor or a
+            // little above it, then further up, before dropping the label.
             var far: [(Double, Double)] = []
             for length in farLeaderLengths {
+                far.append((length, 0))
+                far.append((-length, 0))
+                far.append((0.85 * length, -0.5 * length))
+                far.append((-0.85 * length, -0.5 * length))
                 far.append((0, -length))
-                far.append((0.75 * length, -0.75 * length))
-                far.append((-0.75 * length, -0.75 * length))
             }
             if let placement = firstFreeSpot(item, candidates: far, bounds: bounds, reserved: reserved,
                                              taken: taken, gap: gap) {
