@@ -52,6 +52,9 @@ struct SwingOverlayCanvas: View {
                 drawHandPath(&context, rect, frame: frame)
             }
             if visible.contains(.skeleton) { drawSkeleton(&context, rect, frame: frame) }
+            if visible.contains(.handPath), let split = effectiveSplitPath {
+                drawKeyPositionMarkers(&context, rect, markers: split.markers)
+            }
             if visible.contains(.hipShiftArrow), phase == .impact || phase == .finish { drawHipShift(&context, rect) }
             if visible.contains(.turnAngles), phase == .top { drawTurnAngles(&context, rect, frame: frame) }
         }
@@ -226,8 +229,6 @@ struct SwingOverlayCanvas: View {
             inkStroke(&context, downPath, color: YardageBook.ink, width: 2.5, forceHalo: true)
         }
 
-        drawKeyPositionMarkers(&context, rect, markers: split.markers)
-
         if let hands = frame.hands {
             let c = point(hands, rect)
             let ring = Path(ellipseIn: CGRect(x: c.x - 5.5, y: c.y - 5.5, width: 11, height: 11))
@@ -348,91 +349,3 @@ struct SwingOverlayCanvas: View {
         arrow.addLine(to: CGPoint(x: end.x - direction * 7, y: end.y - 5))
         arrow.move(to: end)
         arrow.addLine(to: CGPoint(x: end.x - direction * 7, y: end.y + 5))
-        inkStroke(&context, arrow, color: YardageBook.now, width: 2)
-        if let hipShiftLabel {
-            label(&context, hipShiftLabel, color: YardageBook.now, at: CGPoint(x: (start.x + end.x) / 2, y: start.y + 8),
-                  anchor: .top, rect: rect)
-        }
-    }
-
-    private func drawTurnAngles(_ context: inout GraphicsContext, _ rect: CGRect, frame: SwingPoseFrame) {
-        if let l = frame.leftShoulder, let r = frame.rightShoulder, let degrees = overlay?.shoulderTurnDegrees {
-            var line = Path()
-            line.move(to: point(l, rect))
-            line.addLine(to: point(r, rect))
-            inkStroke(&context, line, color: YardageBook.booked, width: 2)
-            let anchor = point(NormalizedPoint(x: max(l.x, r.x), y: min(l.y, r.y)), rect)
-            label(&context, "Shoulders \(Int(degrees.rounded()))°", color: YardageBook.booked,
-                  at: CGPoint(x: anchor.x + 8, y: anchor.y - 6), anchor: .bottomLeading, rect: rect)
-        }
-        if let l = frame.leftHip, let r = frame.rightHip, let degrees = overlay?.hipTurnDegrees {
-            var line = Path()
-            line.move(to: point(l, rect))
-            line.addLine(to: point(r, rect))
-            inkStroke(&context, line, color: YardageBook.booked, width: 2)
-            let anchor = point(NormalizedPoint(x: max(l.x, r.x), y: max(l.y, r.y)), rect)
-            label(&context, "Hips \(Int(degrees.rounded()))°", color: YardageBook.booked,
-                  at: CGPoint(x: anchor.x + 8, y: anchor.y + 6), anchor: .topLeading, rect: rect)
-        }
-    }
-}
-
-/// Compact Yardage Book legend explaining the backswing, downswing, swing plane and optional comparison curves.
-struct SwingOverlayLegend: View {
-    let showHandPath: Bool
-    let showSwingPlane: Bool
-    let comparisonLabel: String?
-    var onClearComparison: (() -> Void)? = nil
-
-    var body: some View {
-        if showHandPath || showSwingPlane || comparisonLabel != nil {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 12) {
-                    if showHandPath {
-                        legendItem(color: YardageBook.booked, dashed: false, text: "Backswing")
-                        legendItem(color: YardageBook.ink, dashed: false, text: "Downswing")
-                    }
-                    if showSwingPlane {
-                        legendItem(color: YardageBook.arrived, dashed: true, text: "Hands-shoulders plane")
-                    }
-                }
-                if let comparisonLabel {
-                    HStack(spacing: 8) {
-                        legendItem(color: YardageBook.quietInk, dashed: true, text: "Compare: \(comparisonLabel) (aligned at Address)")
-                        Spacer(minLength: 4)
-                        if let onClearComparison {
-                            Button("Clear", action: onClearComparison)
-                                .font(.system(.caption, weight: .semibold))
-                                .foregroundStyle(YardageBook.booked)
-                                .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
-                                .contentShape(Rectangle())
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("swing-compare-clear")
-                        }
-                    }
-                }
-            }
-            .accessibilityIdentifier("swing-overlay-legend")
-        }
-    }
-
-    private func legendItem(color: Color, dashed: Bool, text: String) -> some View {
-        HStack(spacing: 5) {
-            Canvas { ctx, size in
-                var p = Path()
-                p.move(to: CGPoint(x: 0, y: size.height / 2))
-                p.addLine(to: CGPoint(x: size.width, y: size.height / 2))
-                ctx.stroke(
-                    p,
-                    with: .color(color),
-                    style: StrokeStyle(lineWidth: 2.2, lineCap: .round, dash: dashed ? [4, 3] : [])
-                )
-            }
-            .frame(width: 16, height: 8)
-            Text(text)
-                .font(YardageBook.caption)
-                .foregroundStyle(YardageBook.quietInk)
-                .lineLimit(1)
-        }
-    }
-}
