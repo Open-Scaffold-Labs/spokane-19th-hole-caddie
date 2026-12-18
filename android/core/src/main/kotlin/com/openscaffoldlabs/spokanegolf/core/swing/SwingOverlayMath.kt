@@ -26,6 +26,9 @@ data class SwingCubicSegment(
     }
 }
 
+/** A straight line the label layout should keep clear of (a skeleton bone, a hand-path chord, the swing plane). */
+data class SwingLineSegment(val start: NormalizedPoint, val end: NormalizedPoint)
+
 /** One key-position marker on the hand path curve. */
 data class SwingPathMarker(
     val phase: SwingKeyframePhase,
@@ -215,14 +218,16 @@ object SwingOverlayMath {
         return SwingPlaneLine(start = hands, through = shoulders, end = end, label = HANDS_SHOULDERS_PLANE_LABEL)
     }
 
+    /** Places small labels for Address, Top, Impact and Finish inside the frame, clear of each other and of the
+     * drawn lines in [obstacles] (pose bones, hand-path chords, swing plane). */
     fun layoutMarkerLabels(
         markers: List<SwingPathMarker>,
         labelSizes: Map<SwingKeyframePhase, NormalizedPoint>,
         margin: Double = 0.02,
+        obstacles: List<SwingLineSegment> = emptyList(),
     ): List<SwingPlacedLabel> {
         val placed = ArrayList<SwingPlacedLabel>(markers.size)
-        val gap = 0.012
-        val pad = 0.008
+        val pad = 0.010
 
         for (marker in markers) {
             val size = labelSizes[marker.phase] ?: NormalizedPoint(0.16, 0.05)
@@ -230,34 +235,36 @@ object SwingOverlayMath {
             val h = min(size.y, max(0.02, 1.0 - 2 * margin))
             val p = marker.point
 
-            val candidates = listOf(
-                p.x + gap to p.y - h - gap,
-                p.x - w - gap to p.y - h - gap,
-                p.x + gap to p.y + gap,
-                p.x - w - gap to p.y + gap,
-                p.x - w / 2 to p.y - h - gap * 1.4,
-                p.x - w / 2 to p.y + gap * 1.4,
-                p.x + gap * 1.6 to p.y - h / 2,
-                p.x - w - gap * 1.6 to p.y - h / 2,
-                p.x + gap * 2.2 to p.y - h * 1.8,
-                p.x - w - gap * 2.2 to p.y - h * 1.8,
-                p.x + gap * 2.2 to p.y + h * 0.9,
-                p.x - w - gap * 2.2 to p.y + h * 0.9,
-            )
+            val candidates = ArrayList<Pair<Double, Double>>()
+            for (ring in listOf(0.012, 0.030, 0.052, 0.078, 0.108, 0.140)) {
+                val cx = p.x - w / 2
+                val cy = p.y - h / 2
+                candidates.add(cx to p.y - h - ring)
+                candidates.add(cx to p.y + ring)
+                candidates.add(p.x + ring to cy)
+                candidates.add(p.x - w - ring to cy)
+                candidates.add(p.x + ring * 0.8 to p.y - h - ring * 0.8)
+                candidates.add(p.x - w - ring * 0.8 to p.y - h - ring * 0.8)
+                candidates.add(p.x + ring * 0.8 to p.y + ring * 0.8)
+                candidates.add(p.x - w - ring * 0.8 to p.y + ring * 0.8)
+            }
 
-            var bestRect = clampedRect(p.x + gap, p.y - h - gap, w, h, margin)
+            var bestRect = clampedRect(p.x + 0.012, p.y - h - 0.012, w, h, margin)
             var bestScore = Double.POSITIVE_INFINITY
 
             for ((cx, cy) in candidates) {
                 val rect = clampedRect(cx, cy, w, h, margin)
                 var score = 0.0
-                for (other in placed) score += rect.overlapArea(other.rect, pad) * 1000.0
-                for (m in markers) {
-                    if (m.phase != marker.phase && rect.contains(m.point, 0.012)) score += 5.0
+                for (other in placed) {
+                    if (rect.intersects(other.rect, pad)) score += 2000.0 + rect.overlapArea(other.rect, pad) * 1000.0
                 }
-                if (rect.contains(p, 0.004)) score += 2.0
+                score += obstacleHits(rect, obstacles, 0.008) * 60.0
+                for (m in markers) {
+                    if (rect.contains(m.point, 0.016)) score += if (m.phase == marker.phase) 40.0 else 30.0
+                }
                 val center = NormalizedPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
-                score += distance(center, p) * 0.5
+                score += distance(center, p) * 3.0
+                score += (kotlin.math.abs(rect.x - cx) + kotlin.math.abs(rect.y - cy)) * 4.0
                 if (score < bestScore) {
                     bestScore = score
                     bestRect = rect
@@ -304,6 +311,57 @@ object SwingOverlayMath {
             if (!moved) return@repeat
         }
         return placed
+    }
+
+    internal fun obstacleHits(rect: SwingNormalizedRect, obstacles: List<SwingLineSegment>, padding: Double): Double {
+        if (obstacles.isEmpty()) return 0.0
+        var hits = 0.0
+        for (seg in obstacles) {
+            val len = distance(seg.start, seg.end)
+            val steps = max(1, kotlin.math.ceil(len / 0.006).toInt())
+            for (s in 0..steps) {
+                val t = s.toDouble() / steps
+                val q = NormalizedPoint(
+                    seg.start.x + (seg.end.x - seg.start.x) * t,
+                    seg.start.y + (seg.end.y - seg.start.y) * t,
+                )
+                if (rect.contains(q, padding)) hits += 1
+            }
+        }
+        return hits
+    }
+
+    /** Lines the key-position labels should avoid: pose bones of [frame], hand-path chords, comparison chords and the plane. */
+    fun labelObstacles(
+        frame: SwingPoseFrame?,
+        split: SwingSplitHandPath?,
+        comparison: SwingComparisonPath? = null,
+        plane: SwingPlaneLine? = null,
+    ): List<SwingLineSegment> {
+        val out = ArrayList<SwingLineSegment>()
+        if (frame != null) {
+            for ((a, b) in SwingJoint.skeletonBones) {
+                val pa = frame[a] ?: continue
+                val pb = frame[b] ?: continue
+                out.add(SwingLineSegment(pa, pb))
+            }
+            val nose = frame.head
+            val shoulders = frame.shoulderCenter
+            if (nose != null && shoulders != null) out.add(SwingLineSegment(shoulders, nose))
+        }
+        fun chords(pts: List<NormalizedPoint>) {
+            for (i in 0 until pts.size - 1) out.add(SwingLineSegment(pts[i], pts[i + 1]))
+        }
+        if (split != null) {
+            chords(split.backswing)
+            chords(split.downswing)
+        }
+        if (comparison != null) {
+            chords(comparison.backswing)
+            chords(comparison.downswing)
+        }
+        if (plane != null) out.add(SwingLineSegment(plane.start, plane.end))
+        return out
     }
 
     private fun clampedRect(x: Double, y: Double, w: Double, h: Double, margin: Double): SwingNormalizedRect {

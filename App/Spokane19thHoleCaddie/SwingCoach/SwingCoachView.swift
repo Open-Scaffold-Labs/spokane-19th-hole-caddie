@@ -31,6 +31,8 @@ struct SwingCoachView: View {
     var showsSections = false
     @Environment(AppSessionModel.self) private var model
     @State private var pickerItem: PhotosPickerItem?
+    /// Height of the visible scroll area, used to keep the whole swing drawing above the tab bar on short screens.
+    @State private var viewportHeight: CGFloat = 0
 
     private var coach: SwingCoachModel { model.swingCoach }
 
@@ -70,7 +72,15 @@ struct SwingCoachView: View {
                 }
             }
         }
-        .task { await coach.refreshHistory() }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { height in
+            viewportHeight = height
+        }
+        .task {
+            coach.applyScreenshotLaunchArguments()
+            await coach.refreshHistory()
+        }
         .sheet(item: Binding(get: { coach.playback }, set: { if $0 == nil { coach.closePlayback() } })) { playback in
             SwingVideoSheet(playback: playback, coach: coach) { coach.closePlayback() }
         }
@@ -193,7 +203,10 @@ struct SwingCoachView: View {
 
     private var frameView: some View {
         let phase = coach.session.selectedPhase
-        return VStack(alignment: .leading, spacing: 8) {
+        if let previewTime = coach.playbackPreviewTime, let report = coach.report {
+            return AnyView(playbackPreview(time: previewTime, report: report))
+        }
+        return AnyView(VStack(alignment: .leading, spacing: 8) {
             SwingOverlayCanvas(
                 frame: coach.frame(for: phase),
                 still: coach.stills[phase],
@@ -206,7 +219,7 @@ struct SwingCoachView: View {
                 swingPlaneOverride: coach.resolvedSwingPlane,
                 comparison: coach.comparisonPath
             )
-            .frame(maxWidth: .infinity, maxHeight: 460)
+            .frame(maxWidth: .infinity, maxHeight: canvasMaxHeight)
 
             SwingOverlayLegend(
                 showHandPath: coach.session.visibleOverlays.contains(.handPath),
@@ -218,7 +231,48 @@ struct SwingCoachView: View {
             if !coach.comparableHistory.isEmpty {
                 compareBar
             }
+        })
+    }
+
+    /// Playback overlay preview on the built-in sample: the same synchronized overlay the video sheet draws, at one
+    /// moment in the downswing, on the plain sheet because the sample swing has no video.
+    private func playbackPreview(time: Double, report: SwingAnalysisReport) -> some View {
+        let livePath = SwingOverlayMath.handPath(handPath: report.overlay.handPath, keyframes: report.keyframes,
+                                                 frames: coach.capture.frames, upTo: time)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Playback overlay preview · sample swing")
+                .font(.system(.caption, weight: .semibold))
+                .foregroundStyle(YardageBook.quietInk)
+                .accessibilityIdentifier("swing-playback-preview-label")
+            SwingOverlayCanvas(
+                frame: SwingOverlayMath.poseFrame(in: coach.capture, at: time),
+                still: nil,
+                aspectRatio: coach.capture.aspectRatio,
+                overlay: report.overlay,
+                keyframes: report.keyframes,
+                phase: .impact,
+                visible: coach.session.visibleOverlays,
+                hipShiftLabel: nil,
+                splitHandPathOverride: livePath,
+                swingPlaneOverride: coach.resolvedSwingPlane,
+                comparison: coach.comparisonPath,
+                isOverVideo: false
+            )
+            .frame(maxWidth: .infinity, maxHeight: canvasMaxHeight)
+            SwingOverlayLegend(
+                showHandPath: true,
+                showSwingPlane: coach.session.visibleOverlays.contains(.swingPlane) && coach.resolvedSwingPlane != nil,
+                comparisonLabel: coach.comparisonPath?.label
+            )
         }
+    }
+
+    /// At most 460 pt, and on a short screen no taller than about 42% of the visible area, so the full 9:16 drawing
+    /// and its four key-position labels stay above the tab bar on the closed iPhone Duo (678 pt tall).
+    private var canvasMaxHeight: CGFloat {
+        guard viewportHeight > 0 else { return 460 }
+        if viewportHeight >= 720 { return 460 }
+        return min(460, max(220, viewportHeight * 0.42))
     }
 
     private var compareBar: some View {
