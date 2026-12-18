@@ -272,6 +272,21 @@ struct PlayView: View {
 
     @ViewBuilder
     private var holeMapBackdrop: some View {
+        GeometryReader { proxy in
+            holeMapContent(obstacles: hudObstacles(size: proxy.size))
+        }
+    }
+
+    /// Footprints of the shot callouts and the target reticle on the live satellite map, so its labels move clear
+    /// of them instead of hiding underneath (wide layout on hole 7).
+    private func hudObstacles(size: CGSize) -> [SurveyLabelLayout.Rect] {
+        guard let anchors = satelliteAnchors(size: size) else { return [] }
+        let plan = shotPlan(tee: anchors.tee, green: anchors.green, size: size)
+        return PlayHUDCalloutLayout.obstacles(plan: plan, size: size)
+    }
+
+    @ViewBuilder
+    private func holeMapContent(obstacles: [SurveyLabelLayout.Rect]) -> some View {
         if let loaded = loadedSurvey, !useSketchMap, !session.competitionMode {
             let elevation = surveys.elevation(course: course, hole: hole.number)
             SurveySatelliteHoleView(
@@ -282,7 +297,8 @@ struct PlayView: View {
                 fullBleed: true,
                 bottomBand: twoPaneLayout ? SurveySatelliteHoleView.playHUDTwoPaneBottomBand
                                           : SurveySatelliteHoleView.playHUDBottomBand,
-                showArcs: showDistanceArcs
+                showArcs: showDistanceArcs,
+                hudObstacles: obstacles
             )
         } else {
             StylizedHoleCanvasView(

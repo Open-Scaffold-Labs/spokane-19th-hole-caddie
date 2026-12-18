@@ -379,6 +379,8 @@ struct SurveySatelliteHoleView: View {
     /// Height of the reserved switcher footprint for a full-bleed map (compact vs two-pane).
     var bottomBand: Double = SurveySatelliteHoleView.playHUDBottomBand
     var showArcs: Bool = true
+    /// Areas drawn over the map by the Play HUD (shot callouts, target reticle) that labels must stay out of.
+    var hudObstacles: [SurveyLabelLayout.Rect] = []
 
     @Environment(SurveyFullScreenPresenter.self) private var fullScreen
 
@@ -426,7 +428,7 @@ struct SurveySatelliteHoleView: View {
                                      labelCenter: center, labelDistance: camera.distance, size: proxy.size,
                                      reserved: Self.reservedAreas(size: proxy.size, expandButton: framing == .wholeHole && !fullBleed,
                                                          fullBleed: fullBleed && framing == .wholeHole,
-                                                         bottomBand: bottomBand),
+                                                         bottomBand: bottomBand) + hudObstacles,
                                      showArcs: showArcs)
                     if framing == .wholeHole && !fullBleed {
                         Button {

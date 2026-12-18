@@ -239,18 +239,12 @@ struct HoleTargetOverlayView: View {
 
                 // Target → Green callout pill (upper-left of segment so it stays clear of right rail)
                 approachCallout
-                    .position(
-                        x: min(max(seg2Mid.x - 78, 86), max(86, w - 160)),
-                        y: min(max(seg2Mid.y, 112), max(112, h - 180))
-                    )
+                    .position(PlayHUDCalloutLayout.approachCenter(plan: plan, size: proxy.size))
                     .allowsHitTesting(false)
 
                 // Tee → Target callout pill (dark raw badge + white Plays Like pill)
                 teeShotCallout
-                    .position(
-                        x: min(max(seg1Mid.x + 58, 96), max(96, w - 138)),
-                        y: min(max(seg1Mid.y, 160), max(160, h - 118))
-                    )
+                    .position(PlayHUDCalloutLayout.teeShotCenter(plan: plan, size: proxy.size))
                     .allowsHitTesting(false)
             }
         }
@@ -364,5 +358,68 @@ struct GreenContourPreviewGraphic: View {
             }
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// Where the Play HUD draws its two shot callouts, in the map's own points. Shared by the overlay that draws them
+/// and by the satellite map, which keeps its labels out of the same footprints.
+enum PlayHUDCalloutLayout {
+    /// Generous footprints of the callouts (the approach pill, and the tee-shot circle plus its Plays Like pill).
+    static let approachSize = CGSize(width: 136, height: 64)
+    static let teeShotSize = CGSize(width: 150, height: 56)
+    /// The target reticle is a 24 pt circle; keep this much clear around it.
+    static let targetClearRadius: CGFloat = 30
+
+    static func approachCenter(plan: HoleShotPlan, size: CGSize) -> CGPoint {
+        let w = size.width, h = size.height
+        let mid = CGPoint(x: w * plan.targetToGreenMidpoint.x, y: h * plan.targetToGreenMidpoint.y)
+        let preferred = CGPoint(x: min(max(mid.x - 78, 86), max(86, w - 160)),
+                                y: min(max(mid.y, 112), max(112, h - 180)))
+        let target = CGPoint(x: w * plan.target.x, y: h * plan.target.y)
+        let clear = targetClearRadius + 6
+        let halfW = approachSize.width / 2, halfH = approachSize.height / 2
+        if !rect(center: preferred, size: approachSize).intersects(targetRect(target)) { return preferred }
+        // Short segment on a small map (the wide layout): the usual spot lands on the crosshair. Move the pill
+        // beside the target, left first, then right, then above or below it.
+        let candidates = [
+            CGPoint(x: target.x - clear - halfW, y: preferred.y),
+            CGPoint(x: target.x + clear + halfW, y: preferred.y),
+            CGPoint(x: preferred.x, y: target.y - clear - halfH),
+            CGPoint(x: preferred.x, y: target.y + clear + halfH),
+        ]
+        for c in candidates {
+            let clamped = CGPoint(x: min(max(c.x, halfW + 4), max(halfW + 4, w - halfW - 4)),
+                                  y: min(max(c.y, halfH + 4), max(halfH + 4, h - halfH - 4)))
+            if !rect(center: clamped, size: approachSize).intersects(targetRect(target)) { return clamped }
+        }
+        return preferred
+    }
+
+    static func teeShotCenter(plan: HoleShotPlan, size: CGSize) -> CGPoint {
+        let w = size.width, h = size.height
+        let mid = CGPoint(x: w * plan.teeToTargetMidpoint.x, y: h * plan.teeToTargetMidpoint.y)
+        return CGPoint(x: min(max(mid.x + 58, 96), max(96, w - 138)),
+                       y: min(max(mid.y, 160), max(160, h - 118)))
+    }
+
+    static func rect(center: CGPoint, size: CGSize) -> CGRect {
+        CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
+    }
+
+    static func targetRect(_ target: CGPoint) -> CGRect {
+        CGRect(x: target.x - targetClearRadius, y: target.y - targetClearRadius,
+               width: targetClearRadius * 2, height: targetClearRadius * 2)
+    }
+
+    /// The callouts and the target reticle, as areas the satellite labels must stay out of.
+    static func obstacles(plan: HoleShotPlan, size: CGSize) -> [SurveyLabelLayout.Rect] {
+        let w = size.width, h = size.height
+        guard w > 1, h > 1 else { return [] }
+        let approach = rect(center: approachCenter(plan: plan, size: size), size: approachSize).insetBy(dx: -3, dy: -3)
+        let teeShot = rect(center: teeShotCenter(plan: plan, size: size), size: teeShotSize).insetBy(dx: -3, dy: -3)
+        let target = targetRect(CGPoint(x: w * plan.target.x, y: h * plan.target.y))
+        return [approach, teeShot, target].map {
+            SurveyLabelLayout.Rect(x: Double($0.minX), y: Double($0.minY), width: Double($0.width), height: Double($0.height))
+        }
     }
 }
