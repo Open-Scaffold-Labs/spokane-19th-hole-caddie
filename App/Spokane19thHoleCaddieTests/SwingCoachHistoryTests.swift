@@ -98,4 +98,45 @@ final class SwingCoachHistoryTests: XCTestCase {
         XCTAssertNil(model.currentEntry)
         XCTAssertTrue(store.list().isEmpty)
     }
+
+    func testCompareEntryAlignsEarlierSwingAndTogglesCleanly() async throws {
+        let (model, store) = makeModel()
+        let earlier = try seed(store, video: .none)
+        let currentCap = SampleSwingSequence.capture(.clean)
+        let currentRep = try SwingBiomechanicsAnalyzer.analyze(currentCap, cameraView: .downTheLine)
+        let current = SwingHistoryEntry(report: currentRep, capture: currentCap, appVersion: "0.2.0", appBuild: "9", video: .none)
+        try store.save(current)
+        await model.refreshHistory()
+
+        model.openEntry(current.id)
+        XCTAssertEqual(model.comparableHistory.map(\.id), [earlier.id])
+
+        model.compareEntry(earlier.id)
+        XCTAssertEqual(model.comparedEntry?.id, earlier.id)
+        let path = try XCTUnwrap(model.comparisonPath)
+        XCTAssertEqual(path.backswing.first?.x ?? -1, currentRep.overlay.handPath.first?.x ?? -2, accuracy: 1e-9)
+        XCTAssertEqual(path.backswing.first?.y ?? -1, currentRep.overlay.handPath.first?.y ?? -2, accuracy: 1e-9)
+
+        // Calling compareEntry again with the same id clears comparison.
+        model.compareEntry(earlier.id)
+        XCTAssertNil(model.comparedEntry)
+        XCTAssertNil(model.comparisonPath)
+
+        // Deleting the compared entry clears comparison.
+        model.compareEntry(earlier.id)
+        XCTAssertNotNil(model.comparedEntry)
+        model.deleteEntry(earlier.id)
+        XCTAssertNil(model.comparedEntry)
+        XCTAssertNil(model.comparisonPath)
+    }
+
+    func testResolvedSwingPlaneRespectsCameraViewChoice() {
+        let (model, _) = makeModel()
+        // Built-in sample is Down-the-line.
+        XCTAssertNotNil(model.resolvedSwingPlane)
+        model.setCameraView(.faceOn)
+        XCTAssertNil(model.resolvedSwingPlane)
+        model.setCameraView(.downTheLine)
+        XCTAssertNotNil(model.resolvedSwingPlane)
+    }
 }

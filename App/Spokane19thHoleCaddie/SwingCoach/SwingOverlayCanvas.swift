@@ -1,31 +1,56 @@
 import SpokaneGolfCore
 import SwiftUI
 
-/// Technical ink overlays drawn over one keyframe: the golfer's still (or a plain sheet for the sample swing), a
-/// carbon-ink pose, hand path, green address line, red hip-shift arrow, blue wall cue and turn-angle callouts at Top.
+/// Technical ink overlays drawn over one keyframe or a playing swing video: the golfer's still (or a plain sheet for
+/// the sample swing, or transparent over live video), carbon-ink pose, smooth backswing/downswing hand path with key
+/// position markers, down-the-line swing plane line, optional earlier-swing comparison path, green address line, red
+/// hip-shift arrow, blue wall cue and turn-angle callouts at Top.
 /// Everything draws inside this view's own frame, which always sits inside one pane, so nothing crosses the fold.
 struct SwingOverlayCanvas: View {
     let frame: SwingPoseFrame?
     let still: SwingKeyframeStill?
     let aspectRatio: Double
     let overlay: SwingOverlayGeometry?
+    let keyframes: SwingKeyframes?
     let phase: SwingKeyframePhase
     let visible: Set<SwingOverlayKind>
     let hipShiftLabel: String?
+    var splitHandPathOverride: SwingSplitHandPath? = nil
+    var swingPlaneOverride: SwingPlaneLine? = nil
+    var comparison: SwingComparisonPath? = nil
+    var isOverVideo: Bool = false
+
+    private var needsHalo: Bool { still != nil || isOverVideo }
+
+    private var effectiveSwingPlane: SwingPlaneLine? {
+        overlay?.swingPlane ?? swingPlaneOverride
+    }
+
+    private var effectiveSplitPath: SwingSplitHandPath? {
+        if let splitHandPathOverride { return splitHandPathOverride }
+        guard let overlay, let keyframes, !overlay.handPath.isEmpty else { return nil }
+        return SwingOverlayMath.splitHandPath(handPath: overlay.handPath, keyframes: keyframes)
+    }
 
     var body: some View {
         Canvas { context, size in
             let rect = CGRect(origin: .zero, size: size)
-            context.fill(Path(rect), with: .color(YardageBook.sheet))
-            if let still {
-                context.draw(Image(decorative: still.image, scale: 1), in: rect)
-            } else {
-                drawGroundLine(&context, rect)
+            if !isOverVideo {
+                context.fill(Path(rect), with: .color(YardageBook.sheet))
+                if let still {
+                    context.draw(Image(decorative: still.image, scale: 1), in: rect)
+                } else {
+                    drawGroundLine(&context, rect)
+                }
             }
             guard let frame else { return }
             if visible.contains(.wallLine) { drawWall(&context, rect) }
             if visible.contains(.addressLine) { drawAddressLine(&context, rect) }
-            if visible.contains(.handPath) { drawHandPath(&context, rect, frame: frame) }
+            if visible.contains(.swingPlane) { drawSwingPlane(&context, rect) }
+            if visible.contains(.handPath) {
+                if let comparison { drawComparisonHandPath(&context, rect, comparison: comparison) }
+                drawHandPath(&context, rect, frame: frame)
+            }
             if visible.contains(.skeleton) { drawSkeleton(&context, rect, frame: frame) }
             if visible.contains(.hipShiftArrow), phase == .impact || phase == .finish { drawHipShift(&context, rect) }
             if visible.contains(.turnAngles), phase == .top { drawTurnAngles(&context, rect, frame: frame) }
@@ -38,8 +63,13 @@ struct SwingOverlayCanvas: View {
     }
 
     private var accessibilityText: String {
-        let marks = SwingOverlayKind.allCases.filter { visible.contains($0) }.map(\.title).joined(separator: ", ")
-        return "\(phase.title) keyframe. Marks shown: \(marks.isEmpty ? "none" : marks)."
+        let marks = SwingOverlayKind.allCases.filter { kind in
+            guard visible.contains(kind) else { return false }
+            if kind == .swingPlane { return effectiveSwingPlane != nil }
+            return true
+        }.map(\.title).joined(separator: ", ")
+        let compareNote = comparison.map { " Comparing with \($0.label)." } ?? ""
+        return "\(phase.title) keyframe. Marks shown: \(marks.isEmpty ? "none" : marks).\(compareNote)"
     }
 
     // MARK: Geometry
@@ -48,19 +78,55 @@ struct SwingOverlayCanvas: View {
         CGPoint(x: rect.minX + CGFloat(p.x) * rect.width, y: rect.minY + CGFloat(p.y) * rect.height)
     }
 
-    /// Ink with a thin paper halo so it stays readable over a photo.
-    private func inkStroke(_ context: inout GraphicsContext, _ path: Path, color: Color, width: CGFloat, dash: [CGFloat] = []) {
-        if still != nil {
-            context.stroke(path, with: .color(YardageBook.sheet.opacity(0.85)),
-                           style: StrokeStyle(lineWidth: width + 2, lineCap: .round, lineJoin: .round, dash: dash))
+    private func smoothPath(for points: [NormalizedPoint], in rect: CGRect) -> Path {
+        let segments = SwingOverlayMath.smoothCurve(through: points)
+        var path = Path()
+        guard let first = segments.first else { return path }
+        path.move(to: point(first.start, rect))
+        for seg in segments {
+            path.addCurve(
+                to: point(seg.end, rect),
+                control1: point(seg.control1, rect),
+                control2: point(seg.control2, rect)
+            )
         }
-        context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round, dash: dash))
+        return path
     }
 
-    private func label(_ context: inout GraphicsContext, _ text: String, color: Color, at p: CGPoint, anchor: UnitPoint, rect: CGRect) {
+    /// Ink with a thin paper halo so it stays readable over a photo or playing video.
+    private func inkStroke(
+        _ context: inout GraphicsContext,
+        _ path: Path,
+        color: Color,
+        width: CGFloat,
+        dash: [CGFloat] = [],
+        forceHalo: Bool = false
+    ) {
+        if needsHalo || forceHalo {
+            let haloOpacity: Double = needsHalo ? 0.88 : 0.72
+            context.stroke(
+                path,
+                with: .color(YardageBook.sheet.opacity(haloOpacity)),
+                style: StrokeStyle(lineWidth: width + 2.4, lineCap: .round, lineJoin: .round, dash: dash)
+            )
+        }
+        context.stroke(
+            path,
+            with: .color(color),
+            style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round, dash: dash)
+        )
+    }
+
+    private func label(
+        _ context: inout GraphicsContext,
+        _ text: String,
+        color: Color,
+        at p: CGPoint,
+        anchor: UnitPoint,
+        rect: CGRect
+    ) {
         let resolved = context.resolve(Text(text).font(.system(.caption2, weight: .semibold)).foregroundStyle(color))
         let size = resolved.measure(in: rect.size)
-        // Keep every label inside the canvas.
         var origin = CGPoint(x: p.x - anchor.x * size.width, y: p.y - anchor.y * size.height)
         origin.x = min(max(rect.minX + 4, origin.x), rect.maxX - size.width - 4)
         origin.y = min(max(rect.minY + 4, origin.y), rect.maxY - size.height - 4)
@@ -101,16 +167,149 @@ struct SwingOverlayCanvas: View {
         }
     }
 
+    private func drawSwingPlane(_ context: inout GraphicsContext, _ rect: CGRect) {
+        guard let plane = effectiveSwingPlane else { return }
+        var line = Path()
+        let startPt = point(plane.start, rect)
+        let endPt = point(plane.end, rect)
+        line.move(to: startPt)
+        line.addLine(to: endPt)
+        inkStroke(&context, line, color: YardageBook.arrived, width: 1.75, dash: [8, 5])
+
+        let shoulderPt = point(plane.through, rect)
+        let ring = Path(ellipseIn: CGRect(x: shoulderPt.x - 3.5, y: shoulderPt.y - 3.5, width: 7, height: 7))
+        context.fill(ring, with: .color(YardageBook.sheet))
+        context.stroke(ring, with: .color(YardageBook.arrived), lineWidth: 1.4)
+
+        let anchor: UnitPoint = endPt.x > rect.midX ? .bottomTrailing : .bottomLeading
+        label(
+            &context,
+            plane.label,
+            color: YardageBook.arrived,
+            at: CGPoint(x: endPt.x, y: endPt.y - 4),
+            anchor: anchor,
+            rect: rect
+        )
+    }
+
+    private func drawComparisonHandPath(
+        _ context: inout GraphicsContext,
+        _ rect: CGRect,
+        comparison: SwingComparisonPath
+    ) {
+        if comparison.backswing.count > 1 {
+            let path = smoothPath(for: comparison.backswing, in: rect)
+            inkStroke(&context, path, color: YardageBook.booked.opacity(0.55), width: 1.75, dash: [6, 4])
+        }
+        if comparison.downswing.count > 1 {
+            let path = smoothPath(for: comparison.downswing, in: rect)
+            inkStroke(&context, path, color: YardageBook.quietInk.opacity(0.85), width: 1.75, dash: [6, 4])
+        }
+        for marker in comparison.markers where marker.phase == .top || marker.phase == .finish {
+            let c = point(marker.point, rect)
+            let dot = Path(ellipseIn: CGRect(x: c.x - 2.5, y: c.y - 2.5, width: 5, height: 5))
+            context.fill(dot, with: .color(YardageBook.sheet))
+            let strokeColor = marker.phase == .top ? YardageBook.booked.opacity(0.6) : YardageBook.quietInk
+            context.stroke(dot, with: .color(strokeColor), lineWidth: 1.2)
+        }
+    }
+
     private func drawHandPath(_ context: inout GraphicsContext, _ rect: CGRect, frame: SwingPoseFrame) {
-        guard let points = overlay?.handPath, points.count > 1 else { return }
-        var path = Path()
-        path.move(to: point(points[0], rect))
-        for p in points.dropFirst() { path.addLine(to: point(p, rect)) }
-        inkStroke(&context, path, color: YardageBook.quietInk, width: 1, dash: [3, 3])
+        guard let split = effectiveSplitPath else { return }
+
+        if split.backswing.count > 1 {
+            let backPath = smoothPath(for: split.backswing, in: rect)
+            inkStroke(&context, backPath, color: YardageBook.booked, width: 2.5, forceHalo: true)
+        }
+        if split.downswing.count > 1 {
+            let downPath = smoothPath(for: split.downswing, in: rect)
+            inkStroke(&context, downPath, color: YardageBook.ink, width: 2.5, forceHalo: true)
+        }
+
+        drawKeyPositionMarkers(&context, rect, markers: split.markers)
+
         if let hands = frame.hands {
             let c = point(hands, rect)
-            let ring = Path(ellipseIn: CGRect(x: c.x - 5, y: c.y - 5, width: 10, height: 10))
-            context.stroke(ring, with: .color(YardageBook.ink), lineWidth: 1.5)
+            let ring = Path(ellipseIn: CGRect(x: c.x - 5.5, y: c.y - 5.5, width: 11, height: 11))
+            if needsHalo {
+                context.stroke(ring, with: .color(YardageBook.sheet.opacity(0.9)), lineWidth: 3.5)
+            }
+            context.stroke(ring, with: .color(YardageBook.ink), lineWidth: 1.8)
+        }
+    }
+
+    private func drawKeyPositionMarkers(
+        _ context: inout GraphicsContext,
+        _ rect: CGRect,
+        markers: [SwingPathMarker]
+    ) {
+        guard !markers.isEmpty, rect.width > 1, rect.height > 1 else { return }
+
+        var resolvedMap: [SwingKeyframePhase: GraphicsContext.ResolvedText] = [:]
+        var sizes: [SwingKeyframePhase: NormalizedPoint] = [:]
+        for marker in markers {
+            let color = markerColor(for: marker.phase)
+            let resolved = context.resolve(
+                Text(marker.phase.title)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(color)
+            )
+            let measured = resolved.measure(in: rect.size)
+            resolvedMap[marker.phase] = resolved
+            sizes[marker.phase] = NormalizedPoint(
+                x: Double((measured.width + 8) / rect.width),
+                y: Double((measured.height + 4) / rect.height)
+            )
+        }
+
+        let placed = SwingOverlayMath.layoutMarkerLabels(markers: markers, labelSizes: sizes, margin: 0.02)
+
+        for item in placed {
+            let dotCenter = point(item.anchor, rect)
+            let color = markerColor(for: item.phase)
+            let isSelected = !isOverVideo && item.phase == phase
+            let radius: CGFloat = isSelected ? 4.5 : 3.2
+
+            let box = CGRect(
+                x: rect.minX + CGFloat(item.rect.x) * rect.width,
+                y: rect.minY + CGFloat(item.rect.y) * rect.height,
+                width: CGFloat(item.rect.width) * rect.width,
+                height: CGFloat(item.rect.height) * rect.height
+            )
+
+            // Draw a subtle leader tick from the marker dot to the nearest edge of its label pill.
+            let nearest = CGPoint(
+                x: min(max(dotCenter.x, box.minX), box.maxX),
+                y: min(max(dotCenter.y, box.minY), box.maxY)
+            )
+            if hypot(nearest.x - dotCenter.x, nearest.y - dotCenter.y) > radius + 2 {
+                var leader = Path()
+                leader.move(to: dotCenter)
+                leader.addLine(to: nearest)
+                inkStroke(&context, leader, color: color.opacity(0.65), width: 1)
+            }
+
+            let dot = Path(ellipseIn: CGRect(x: dotCenter.x - radius, y: dotCenter.y - radius, width: radius * 2, height: radius * 2))
+            context.fill(dot, with: .color(isSelected ? color : YardageBook.sheet))
+            context.stroke(dot, with: .color(color), lineWidth: 1.8)
+
+            context.fill(Path(roundedRect: box, cornerRadius: 3), with: .color(YardageBook.sheet.opacity(0.94)))
+            context.stroke(
+                Path(roundedRect: box, cornerRadius: 3),
+                with: .color(isSelected ? color : YardageBook.hairline),
+                lineWidth: isSelected ? 1.2 : 0.8
+            )
+            if let resolved = resolvedMap[item.phase] {
+                let textRect = box.insetBy(dx: 4, dy: 2)
+                context.draw(resolved, in: textRect)
+            }
+        }
+    }
+
+    private func markerColor(for phase: SwingKeyframePhase) -> Color {
+        switch phase {
+        case .address, .top: return YardageBook.booked
+        case .impact, .finish: return YardageBook.ink
         }
     }
 
@@ -174,6 +373,66 @@ struct SwingOverlayCanvas: View {
             let anchor = point(NormalizedPoint(x: max(l.x, r.x), y: max(l.y, r.y)), rect)
             label(&context, "Hips \(Int(degrees.rounded()))°", color: YardageBook.booked,
                   at: CGPoint(x: anchor.x + 8, y: anchor.y + 6), anchor: .topLeading, rect: rect)
+        }
+    }
+}
+
+/// Compact Yardage Book legend explaining the backswing, downswing, swing plane and optional comparison curves.
+struct SwingOverlayLegend: View {
+    let showHandPath: Bool
+    let showSwingPlane: Bool
+    let comparisonLabel: String?
+    var onClearComparison: (() -> Void)? = nil
+
+    var body: some View {
+        if showHandPath || showSwingPlane || comparisonLabel != nil {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 12) {
+                    if showHandPath {
+                        legendItem(color: YardageBook.booked, dashed: false, text: "Backswing")
+                        legendItem(color: YardageBook.ink, dashed: false, text: "Downswing")
+                    }
+                    if showSwingPlane {
+                        legendItem(color: YardageBook.arrived, dashed: true, text: "Hands-shoulders plane")
+                    }
+                }
+                if let comparisonLabel {
+                    HStack(spacing: 8) {
+                        legendItem(color: YardageBook.quietInk, dashed: true, text: "Compare: \(comparisonLabel) (aligned at Address)")
+                        Spacer(minLength: 4)
+                        if let onClearComparison {
+                            Button("Clear", action: onClearComparison)
+                                .font(.system(.caption, weight: .semibold))
+                                .foregroundStyle(YardageBook.booked)
+                                .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
+                                .contentShape(Rectangle())
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("swing-compare-clear")
+                        }
+                    }
+                }
+            }
+            .accessibilityIdentifier("swing-overlay-legend")
+        }
+    }
+
+    private func legendItem(color: Color, dashed: Bool, text: String) -> some View {
+        HStack(spacing: 5) {
+            Canvas { ctx, size in
+                var p = Path()
+                p.move(to: CGPoint(x: 0, y: size.height / 2))
+                p.addLine(to: CGPoint(x: size.width, y: size.height / 2))
+                ctx.stroke(
+                    p,
+                    with: .color(color),
+                    style: StrokeStyle(lineWidth: 2.2, lineCap: .round, dash: dashed ? [4, 3] : [])
+                )
+            }
+            .frame(width: 16, height: 8)
+            Text(text)
+                .font(YardageBook.caption)
+                .foregroundStyle(YardageBook.quietInk)
+                .lineLimit(1)
         }
     }
 }

@@ -9,12 +9,19 @@ import androidx.compose.runtime.setValue
 import com.openscaffoldlabs.spokanegolf.core.swing.SampleSwingSequence
 import com.openscaffoldlabs.spokanegolf.core.swing.SwingAnalysis
 import com.openscaffoldlabs.spokanegolf.core.swing.SwingAnalysisReport
+import com.openscaffoldlabs.spokanegolf.core.swing.SwingCameraView
 import com.openscaffoldlabs.spokanegolf.core.swing.SwingCapture
 import com.openscaffoldlabs.spokanegolf.core.swing.SwingCoachAnswer
 import com.openscaffoldlabs.spokanegolf.core.swing.SwingCoachPrompt
 import com.openscaffoldlabs.spokanegolf.core.swing.SwingCoachSessionState
+import com.openscaffoldlabs.spokanegolf.core.swing.SwingComparisonPath
+import com.openscaffoldlabs.spokanegolf.core.swing.SwingHistoryEntry
+import com.openscaffoldlabs.spokanegolf.core.swing.SwingHistoryStore
+import com.openscaffoldlabs.spokanegolf.core.swing.SwingHistorySummary
 import com.openscaffoldlabs.spokanegolf.core.swing.SwingKeyframePhase
 import com.openscaffoldlabs.spokanegolf.core.swing.SwingOverlayKind
+import com.openscaffoldlabs.spokanegolf.core.swing.SwingOverlayMath
+import com.openscaffoldlabs.spokanegolf.core.swing.SwingPlaneLine
 import com.openscaffoldlabs.spokanegolf.core.swing.SwingPoseFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -22,12 +29,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.DateFormat
+import java.util.Date
 
 /**
- * Swing Coach screen state. Held by the view model, so it survives tab changes, rotation, fold and unfold. A clip's
- * poses and stills live in memory only; nothing about a golfer's video is saved or sent.
+ * Swing Coach screen state. Held by the view model, so it survives tab changes, rotation, fold and unfold. Saved
+ * swings keep only pose points, readings, and a media reference — never the video itself.
  */
-class SwingCoachModel {
+class SwingCoachModel(
+    private var historyStore: SwingHistoryStore? = null,
+) {
     var capture: SwingCapture by mutableStateOf(SampleSwingSequence.preview)
         private set
     var report: SwingAnalysisReport? by mutableStateOf(runCatching { SwingAnalysis.analyze(SampleSwingSequence.preview) }.getOrNull())
@@ -43,12 +55,51 @@ class SwingCoachModel {
     var errorMessage: String? by mutableStateOf(null)
         private set
 
-    private var job: Job? = null
+    var history: List<SwingHistorySummary> by mutableStateOf(emptyList())
+        private set
+    var currentEntry: SwingHistoryEntry? by mutableStateOf(null)
+        private set
+    var comparedEntry: SwingHistoryEntry? by mutableStateOf(null)
+        private set
+    var videoUri: String? by mutableStateOf(null)
+        private set
+    var cameraViewChoice: SwingCameraView? by mutableStateOf(null)
+        private set
 
-    /** Bumped when an import starts or is cancelled, so a late result from an older import is dropped. */
+    private var job: Job? = null
     private var generation = 0
 
     val isSample: Boolean get() = capture.isSampleData
+
+    val resolvedSwingPlane: SwingPlaneLine?
+        get() {
+            val r = report ?: return null
+            return r.overlay.swingPlane ?: SwingOverlayMath.swingPlane(r.cameraView, frameFor(SwingKeyframePhase.ADDRESS))
+        }
+
+    val comparableHistory: List<SwingHistorySummary>
+        get() = history.filter { it.id != currentEntry?.id }
+
+    val comparisonPath: SwingComparisonPath?
+        get() {
+            val r = report ?: return null
+            val ref = comparedEntry ?: return null
+            val currentSplit = SwingOverlayMath.splitHandPath(r.overlay.handPath, r.keyframes)
+            val refSplit = SwingOverlayMath.splitHandPath(ref.report.overlay.handPath, ref.report.keyframes)
+            val formatted = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(ref.savedAtEpochMs))
+            return SwingOverlayMath.alignedComparison(currentSplit, refSplit, "$formatted · ${ref.score}")
+        }
+
+    fun attachStore(context: Context) {
+        if (historyStore == null) {
+            historyStore = SwingHistoryStore(File(context.applicationContext.filesDir, "swing_history"))
+        }
+        refreshHistory()
+    }
+
+    fun refreshHistory() {
+        history = historyStore?.list().orEmpty()
+    }
 
     fun frameFor(phase: SwingKeyframePhase): SwingPoseFrame? {
         val r = report ?: return null
@@ -59,6 +110,23 @@ class SwingCoachModel {
 
     fun toggle(kind: SwingOverlayKind) { session = session.toggle(kind) }
 
+    fun setCameraView(view: SwingCameraView?) {
+        if (view == cameraViewChoice || isAnalyzing) return
+        val newReport = runCatching { SwingAnalysis.analyze(capture, view) }.getOrNull() ?: return
+        cameraViewChoice = view
+        report = newReport
+        session = SwingCoachSessionState()
+        answer = null
+        currentEntry?.let { existing ->
+            val updated = existing.copy(report = newReport)
+            currentEntry = updated
+            historyStore?.let { store ->
+                runCatching { store.save(updated) }
+                refreshHistory()
+            }
+        }
+    }
+
     fun ask(prompt: SwingCoachPrompt) {
         val r = report ?: return
         val result = session.ask(prompt, r)
@@ -66,14 +134,54 @@ class SwingCoachModel {
         answer = result.answer
     }
 
+    fun openEntry(id: String) {
+        cancelImport()
+        val entry = historyStore?.load(id)
+        if (entry == null) {
+            errorMessage = "That saved swing could not be opened."
+            history = history.filterNot { it.id == id }
+            return
+        }
+        apply(entry.capture, entry.report, emptyMap(), uri = entry.videoUri)
+        currentEntry = entry
+    }
+
+    fun compareEntry(id: String) {
+        if (comparedEntry?.id == id) {
+            comparedEntry = null
+            return
+        }
+        if (id == currentEntry?.id) {
+            comparedEntry = null
+            return
+        }
+        val entry = historyStore?.load(id)
+        comparedEntry = entry
+        if (entry != null && SwingOverlayKind.HAND_PATH !in session.visibleOverlays) {
+            session = session.toggle(SwingOverlayKind.HAND_PATH)
+        }
+    }
+
+    fun clearComparison() {
+        comparedEntry = null
+    }
+
+    fun deleteEntry(id: String) {
+        historyStore?.delete(id)
+        history = history.filterNot { it.id == id }
+        if (comparedEntry?.id == id) comparedEntry = null
+        if (currentEntry?.id == id) showSample()
+    }
+
     /** Back to the sample swing. Also the way Competition Mode drops an imported clip from memory. */
     fun showSample() {
         cancelImport()
-        apply(SampleSwingSequence.preview, runCatching { SwingAnalysis.analyze(SampleSwingSequence.preview) }.getOrNull(), emptyMap())
+        apply(SampleSwingSequence.preview, runCatching { SwingAnalysis.analyze(SampleSwingSequence.preview) }.getOrNull(), emptyMap(), uri = null)
     }
 
     /** Starts analyzing a picked or recorded clip. Any import already running is cancelled first. */
     fun startImport(scope: CoroutineScope, context: Context, uri: Uri, onFinished: () -> Unit = {}) {
+        attachStore(context)
         cancelImport()
         generation += 1
         val mine = generation
@@ -83,13 +191,26 @@ class SwingCoachModel {
         job = scope.launch {
             try {
                 val result = withContext(Dispatchers.Default) { SwingVideoAnalyzer(appContext).analyze(uri) }
-                if (mine == generation) apply(result.capture, result.report, result.stills)
+                if (mine == generation) {
+                    apply(result.capture, result.report, result.stills, uri = uri.toString())
+                    val entry = SwingHistoryEntry(
+                        savedAtEpochMs = System.currentTimeMillis(),
+                        report = result.report,
+                        capture = result.capture,
+                        videoUri = uri.toString(),
+                    )
+                    currentEntry = entry
+                    historyStore?.let { store ->
+                        withContext(Dispatchers.IO) { runCatching { store.save(entry) } }
+                        refreshHistory()
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: SwingClipException) {
                 if (mine == generation) errorMessage = e.message
-            } catch (e: Exception) {
-                if (mine == generation) errorMessage = SwingVideoAnalyzer.UNREADABLE
+            } catch (_: Exception) {
+                if (mine == generation) errorMessage = "This clip could not be read. Try another video."
             } finally {
                 if (mine == generation) isAnalyzing = false
                 onFinished()
@@ -97,22 +218,6 @@ class SwingCoachModel {
         }
     }
 
-    /**
-     * Test seam: marks an import as running, the way [startImport] does, without reading a video. Returns the import's
-     * number, which [generation] must still match for a result to be applied.
-     */
-    internal fun beginImportForTest(scope: CoroutineScope): Int {
-        cancelImport()
-        generation += 1
-        isAnalyzing = true
-        job = scope.launch { kotlinx.coroutines.awaitCancellation() }
-        return generation
-    }
-
-    /** Test seam: true while the import numbered [started] is still the current one, so its result would be applied. */
-    internal fun importIsCurrentForTest(started: Int): Boolean = started == generation
-
-    /** Stops any import in flight and makes sure its late result can never be applied. */
     fun cancelImport() {
         job?.cancel()
         job = null
@@ -120,12 +225,16 @@ class SwingCoachModel {
         isAnalyzing = false
     }
 
-    private fun apply(newCapture: SwingCapture, newReport: SwingAnalysisReport?, newStills: Map<SwingKeyframePhase, Bitmap>) {
+    private fun apply(newCapture: SwingCapture, newReport: SwingAnalysisReport?, newStills: Map<SwingKeyframePhase, Bitmap>, uri: String?) {
         capture = newCapture
         report = newReport
         stills = newStills
+        cameraViewChoice = null
         session = SwingCoachSessionState()
         answer = null
         errorMessage = null
+        currentEntry = null
+        comparedEntry = null
+        videoUri = uri
     }
 }

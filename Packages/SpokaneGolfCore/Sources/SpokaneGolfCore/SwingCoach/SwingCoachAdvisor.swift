@@ -111,7 +111,7 @@ public struct SwingCoachSessionState: Codable, Equatable, Sendable {
     public var activePrompt: SwingCoachPrompt?
     public var visibleOverlays: Set<SwingOverlayKind>
 
-    public static let defaultOverlays: Set<SwingOverlayKind> = [.skeleton, .handPath]
+    public static let defaultOverlays: Set<SwingOverlayKind> = [.skeleton, .handPath, .swingPlane]
 
     public init(selectedPhase: SwingKeyframePhase = .address, activePrompt: SwingCoachPrompt? = nil,
                 visibleOverlays: Set<SwingOverlayKind> = SwingCoachSessionState.defaultOverlays) {

@@ -330,6 +330,7 @@ public enum SwingOverlayKind: String, CaseIterable, Codable, Sendable {
     case hipShiftArrow
     case wallLine
     case turnAngles
+    case swingPlane
 
     public var title: String {
         switch self {
@@ -339,6 +340,7 @@ public enum SwingOverlayKind: String, CaseIterable, Codable, Sendable {
         case .hipShiftArrow: return "Hip shift"
         case .wallLine: return "Wall"
         case .turnAngles: return "Turn angles"
+        case .swingPlane: return "Swing plane"
         }
     }
 }
@@ -463,6 +465,30 @@ public struct SwingOverlayGeometry: Codable, Equatable, Sendable {
     public let ballDirection: Double
     public let shoulderTurnDegrees: Double?
     public let hipTurnDegrees: Double?
+    /// Down-the-line swing plane line from address hands through address shoulders. Nil for face-on or missing joints.
+    public let swingPlane: SwingPlaneLine?
+
+    public init(
+        addressLineX: Double?,
+        wallLineX: Double?,
+        hipCenterAtAddress: NormalizedPoint?,
+        hipCenterAtImpact: NormalizedPoint?,
+        handPath: [NormalizedPoint],
+        ballDirection: Double,
+        shoulderTurnDegrees: Double?,
+        hipTurnDegrees: Double?,
+        swingPlane: SwingPlaneLine? = nil
+    ) {
+        self.addressLineX = addressLineX
+        self.wallLineX = wallLineX
+        self.hipCenterAtAddress = hipCenterAtAddress
+        self.hipCenterAtImpact = hipCenterAtImpact
+        self.handPath = handPath
+        self.ballDirection = ballDirection
+        self.shoulderTurnDegrees = shoulderTurnDegrees
+        self.hipTurnDegrees = hipTurnDegrees
+        self.swingPlane = swingPlane
+    }
 }
 
 /// Where the camera was relative to the golfer.

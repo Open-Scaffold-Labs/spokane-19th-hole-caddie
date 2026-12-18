@@ -114,6 +114,6 @@ data class SwingCoachSessionState(
     fun reset(): SwingCoachSessionState = SwingCoachSessionState()
 
     companion object {
-        val defaultOverlays: Set<SwingOverlayKind> = setOf(SwingOverlayKind.SKELETON, SwingOverlayKind.HAND_PATH)
+        val defaultOverlays: Set<SwingOverlayKind> = setOf(SwingOverlayKind.SKELETON, SwingOverlayKind.HAND_PATH, SwingOverlayKind.SWING_PLANE)
     }
 }

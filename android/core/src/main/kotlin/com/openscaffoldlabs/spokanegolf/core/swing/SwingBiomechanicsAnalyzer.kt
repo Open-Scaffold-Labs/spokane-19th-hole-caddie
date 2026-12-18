@@ -240,11 +240,13 @@ object SwingBiomechanicsAnalyzer {
             min(1.0, max(0.0, x - ballDirection * offset))
         }
         val handPath = track.subList(keyframes.address, keyframes.finish + 1).map { NormalizedPoint(it.x / aspect, it.y) }
+        val swingPlane = SwingOverlayMath.swingPlane(cameraView, address)
         val overlay = SwingOverlayGeometry(
             addressLineX = addressLineX, wallLineX = wallLineX,
             hipCenterAtAddress = hipAtAddress, hipCenterAtImpact = hipAtImpact,
             handPath = handPath, ballDirection = ballDirection,
             shoulderTurnDegrees = shoulderTurn, hipTurnDegrees = hipTurn,
+            swingPlane = swingPlane,
         )
 
         return SwingAnalysisReport(

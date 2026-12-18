@@ -72,7 +72,7 @@ struct SwingCoachView: View {
         }
         .task { await coach.refreshHistory() }
         .sheet(item: Binding(get: { coach.playback }, set: { if $0 == nil { coach.closePlayback() } })) { playback in
-            SwingVideoSheet(playback: playback) { coach.closePlayback() }
+            SwingVideoSheet(playback: playback, coach: coach) { coach.closePlayback() }
         }
         .onChange(of: pickerItem) { _, item in
             guard let item else { return }
@@ -193,16 +193,65 @@ struct SwingCoachView: View {
 
     private var frameView: some View {
         let phase = coach.session.selectedPhase
-        return SwingOverlayCanvas(
-            frame: coach.frame(for: phase),
-            still: coach.stills[phase],
-            aspectRatio: coach.capture.aspectRatio,
-            overlay: coach.report?.overlay,
-            phase: phase,
-            visible: coach.session.visibleOverlays,
-            hipShiftLabel: coach.report?.metric(.hipShiftTowardBall)?.formattedValue
-        )
-        .frame(maxWidth: .infinity, maxHeight: 460)
+        return VStack(alignment: .leading, spacing: 8) {
+            SwingOverlayCanvas(
+                frame: coach.frame(for: phase),
+                still: coach.stills[phase],
+                aspectRatio: coach.capture.aspectRatio,
+                overlay: coach.report?.overlay,
+                keyframes: coach.report?.keyframes,
+                phase: phase,
+                visible: coach.session.visibleOverlays,
+                hipShiftLabel: coach.report?.metric(.hipShiftTowardBall)?.formattedValue,
+                swingPlaneOverride: coach.resolvedSwingPlane,
+                comparison: coach.comparisonPath
+            )
+            .frame(maxWidth: .infinity, maxHeight: 460)
+
+            SwingOverlayLegend(
+                showHandPath: coach.session.visibleOverlays.contains(.handPath),
+                showSwingPlane: coach.session.visibleOverlays.contains(.swingPlane) && coach.resolvedSwingPlane != nil,
+                comparisonLabel: coach.comparisonPath?.label,
+                onClearComparison: { coach.clearComparison() }
+            )
+
+            if !coach.comparableHistory.isEmpty {
+                compareBar
+            }
+        }
+    }
+
+    private var compareBar: some View {
+        Menu {
+            if coach.comparedEntry != nil {
+                Button("Clear comparison") { coach.clearComparison() }
+                Divider()
+            }
+            ForEach(coach.comparableHistory) { row in
+                Button {
+                    coach.compareEntry(row.id)
+                } label: {
+                    let prefix = coach.comparedEntry?.id == row.id ? "✓ " : ""
+                    Text("\(prefix)\(row.savedAt.formatted(date: .abbreviated, time: .shortened)) · Score \(row.score)")
+                }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "line.diagonal")
+                Text(coach.comparedEntry == nil ? "Compare with saved swing" : "Change compared swing")
+                    .font(.system(.footnote, weight: .semibold))
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down")
+                    .font(.caption2)
+            }
+            .foregroundStyle(YardageBook.booked)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
+            .background(YardageBook.sheet, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("swing-compare-picker")
     }
 
     private var overlayToggles: some View {
@@ -212,18 +261,20 @@ struct SwingCoachView: View {
                 .foregroundStyle(YardageBook.ink)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 6)], alignment: .leading, spacing: 6) {
                 ForEach(SwingOverlayKind.allCases, id: \.self) { kind in
-                    let isOn = coach.session.visibleOverlays.contains(kind)
+                    let planeUnavailable = kind == .swingPlane && coach.resolvedSwingPlane == nil
+                    let isOn = coach.session.visibleOverlays.contains(kind) && !planeUnavailable
                     Button { coach.toggle(kind) } label: {
                         Text(kind.title)
                             .font(.system(.footnote, weight: .semibold))
-                            .foregroundStyle(isOn ? YardageBook.sheet : YardageBook.ink)
+                            .foregroundStyle(planeUnavailable ? YardageBook.quietInk : (isOn ? YardageBook.sheet : YardageBook.ink))
                             .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
                             .background(isOn ? YardageBook.ink : YardageBook.sheet, in: RoundedRectangle(cornerRadius: 8))
                             .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(kind.title) mark")
+                    .disabled(planeUnavailable)
+                    .accessibilityLabel(planeUnavailable ? "\(kind.title) mark, down-the-line view only" : "\(kind.title) mark")
                     .accessibilityAddTraits(isOn ? .isSelected : [])
                 }
             }

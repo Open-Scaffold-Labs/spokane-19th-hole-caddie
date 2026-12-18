@@ -225,6 +225,7 @@ enum class SwingOverlayKind(val title: String) {
     HIP_SHIFT_ARROW("Hip shift"),
     WALL_LINE("Wall"),
     TURN_ANGLES("Turn angles"),
+    SWING_PLANE("Swing plane"),
 }
 
 enum class SwingDrillKind { WALL_DRILL, TURN_IN_A_BARREL, TEMPO_THREE_TO_ONE, STEADY_HEAD }
@@ -329,6 +330,7 @@ data class SwingOverlayGeometry(
     val ballDirection: Double,
     val shoulderTurnDegrees: Double?,
     val hipTurnDegrees: Double?,
+    val swingPlane: SwingPlaneLine? = null,
 )
 
 /** Where the camera was relative to the golfer. */

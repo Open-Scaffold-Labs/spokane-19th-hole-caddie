@@ -44,6 +44,8 @@ final class SwingCoachModel {
     private(set) var videoMessage: String?
     private(set) var playback: SwingPlayback?
     private(set) var isLoadingVideo = false
+    /// An earlier saved swing selected for hand-path comparison, aligned at Address.
+    private(set) var comparedEntry: SwingHistoryEntry?
 
     init(historyStore: SwingHistoryStore = SwingCoachModel.defaultHistoryStore(),
          appVersion: String = SwingCoachModel.bundleValue("CFBundleShortVersionString"),
@@ -85,6 +87,47 @@ final class SwingCoachModel {
         guard let report else { return nil }
         let index = report.keyframes.index(for: phase)
         return capture.frames.indices.contains(index) ? capture.frames[index] : nil
+    }
+
+    /// Swing plane line for the current swing, falling back to address joints for older saved history entries.
+    var resolvedSwingPlane: SwingPlaneLine? {
+        guard let report else { return nil }
+        if let plane = report.overlay.swingPlane { return plane }
+        return SwingOverlayMath.swingPlane(cameraView: report.cameraView, addressFrame: frame(for: .address))
+    }
+
+    /// Saved swings eligible for comparison against the swing currently on screen.
+    var comparableHistory: [SwingHistorySummary] {
+        history.filter { $0.id != currentEntry?.id }
+    }
+
+    /// Earlier swing's hand path aligned to the current swing at Address, if comparison is active.
+    var comparisonPath: SwingComparisonPath? {
+        guard let report, let compared = comparedEntry else { return nil }
+        let currentSplit = SwingOverlayMath.splitHandPath(handPath: report.overlay.handPath, keyframes: report.keyframes)
+        let refSplit = SwingOverlayMath.splitHandPath(handPath: compared.report.overlay.handPath, keyframes: compared.report.keyframes)
+        let label = "\(compared.savedAt.formatted(date: .abbreviated, time: .shortened)) · \(compared.score)"
+        return SwingOverlayMath.alignedComparison(current: currentSplit, reference: refSplit, label: label)
+    }
+
+    /// Overlays an earlier saved swing on the current hand path, or clears it if already selected.
+    func compareEntry(_ id: UUID) {
+        if comparedEntry?.id == id {
+            comparedEntry = nil
+            return
+        }
+        guard id != currentEntry?.id, let entry = historyStore.load(id) else {
+            comparedEntry = nil
+            return
+        }
+        comparedEntry = entry
+        if !session.visibleOverlays.contains(.handPath) {
+            session.toggle(.handPath)
+        }
+    }
+
+    func clearComparison() {
+        comparedEntry = nil
     }
 
     /// "Camera: Face on (auto)" or "Camera: Face on (set by you)", shown beside the frame.
@@ -143,6 +186,7 @@ final class SwingCoachModel {
     func deleteEntry(_ id: UUID) {
         historyStore.delete(id)
         history.removeAll { $0.id == id }
+        if comparedEntry?.id == id { comparedEntry = nil }
         if currentEntry?.id == id { showSample() }
     }
 
@@ -294,6 +338,7 @@ final class SwingCoachModel {
         historyNote = nil
         videoAvailable = nil
         videoMessage = nil
+        comparedEntry = nil
     }
 }
 
