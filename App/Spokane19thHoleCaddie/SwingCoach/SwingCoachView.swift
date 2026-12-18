@@ -33,6 +33,8 @@ struct SwingCoachView: View {
     @State private var pickerItem: PhotosPickerItem?
     /// Height of the visible scroll area, used to keep the whole swing drawing above the tab bar on short screens.
     @State private var viewportHeight: CGFloat = 0
+    /// Bottom edge of the visible scroll area in global coordinates.
+    @State private var viewportBottomY: CGFloat = 0
 
     private var coach: SwingCoachModel { model.swingCoach }
 
@@ -76,6 +78,11 @@ struct SwingCoachView: View {
             proxy.size.height
         } action: { height in
             viewportHeight = height
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.frame(in: .global).maxY
+        } action: { y in
+            viewportBottomY = y
         }
         .task {
             coach.applyScreenshotLaunchArguments()
@@ -210,7 +217,8 @@ struct SwingCoachView: View {
             SwingOverlayStage(
                 aspectRatio: coach.capture.aspectRatio,
                 stackedMaxHeight: canvasMaxHeight,
-                sideMaxHeight: sideCanvasMaxHeight
+                sideMaxHeight: sideCanvasMaxHeight,
+                visibleBottomY: visibleBottomY
             ) {
                 SwingOverlayCanvas(
                     frame: coach.frame(for: phase),
@@ -252,7 +260,8 @@ struct SwingCoachView: View {
             SwingOverlayStage(
                 aspectRatio: coach.capture.aspectRatio,
                 stackedMaxHeight: canvasMaxHeight,
-                sideMaxHeight: sideCanvasMaxHeight
+                sideMaxHeight: sideCanvasMaxHeight,
+                visibleBottomY: visibleBottomY
             ) {
                 SwingOverlayCanvas(
                     frame: SwingOverlayMath.poseFrame(in: coach.capture, at: time),
@@ -289,6 +298,13 @@ struct SwingCoachView: View {
 
     /// When the legend sits beside the drawing instead of under it, the drawing can use the height the legend used
     /// to take, so it grows on short screens such as the closed iPhone Duo.
+    /// Global y the drawing must stay above: the floating tab bar covers the bottom of the scroll area.
+    private var visibleBottomY: CGFloat {
+        viewportBottomY > 0 ? viewportBottomY - Self.tabBarClearance : 0
+    }
+
+    private static let tabBarClearance: CGFloat = 88
+
     private var sideCanvasMaxHeight: CGFloat {
         guard viewportHeight > 0 else { return 460 }
         if viewportHeight >= 720 { return 460 }
@@ -577,10 +593,13 @@ struct SwingOverlayStage<CanvasContent: View, LegendContent: View>: View {
     let aspectRatio: Double
     let stackedMaxHeight: CGFloat
     let sideMaxHeight: CGFloat
+    /// Global y of the top of the floating tab bar; 0 until measured.
+    var visibleBottomY: CGFloat = 0
     @ViewBuilder let canvas: () -> CanvasContent
     @ViewBuilder let legend: () -> LegendContent
 
     @State private var availableWidth: CGFloat = 0
+    @State private var topY: CGFloat = 0
     private let gap: CGFloat = 12
     /// Narrowest legend column beside the drawing; legend text wraps within it.
     private let sideLegendWidth: CGFloat = 124
@@ -591,9 +610,16 @@ struct SwingOverlayStage<CanvasContent: View, LegendContent: View>: View {
         availableWidth > 0 ? min(availableWidth, stackedMaxHeight * ratio) : 0
     }
 
+    /// Height the drawing may use beside the legend: the side cap, and never past the tab bar from wherever the
+    /// drawing starts (a reopened swing or the playback preview adds a line above it).
+    private var sideHeightLimit: CGFloat {
+        guard visibleBottomY > 0, topY > 0 else { return sideMaxHeight }
+        return min(sideMaxHeight, max(160, visibleBottomY - topY - 6))
+    }
+
     private var sideWidth: CGFloat {
         guard availableWidth > 0 else { return 0 }
-        return min(availableWidth - sideLegendWidth - gap, sideMaxHeight * ratio)
+        return min(availableWidth - sideLegendWidth - gap, sideHeightLimit * ratio)
     }
 
     private var usesSideLegend: Bool {
@@ -623,6 +649,11 @@ struct SwingOverlayStage<CanvasContent: View, LegendContent: View>: View {
             proxy.size.width
         } action: { width in
             availableWidth = width
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.frame(in: .global).minY
+        } action: { y in
+            topY = y
         }
     }
 }

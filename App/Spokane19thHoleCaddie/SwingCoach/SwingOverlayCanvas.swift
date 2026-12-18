@@ -455,7 +455,7 @@ struct SwingOverlayLegend: View {
     }
 
     private func legendItem(color: Color, dashed: Bool, text: String) -> some View {
-        HStack(spacing: 5) {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
             Canvas { ctx, size in
                 var p = Path()
                 p.move(to: CGPoint(x: 0, y: size.height / 2))
