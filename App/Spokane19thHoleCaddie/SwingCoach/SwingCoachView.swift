@@ -332,12 +332,11 @@ struct SwingCoachView: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "line.diagonal")
-                Text(coach.comparedEntry == nil ? "Compare with saved swing" : "Change compared swing")
+                Text(coach.comparedEntry == nil ? "Compare swings" : "Change swing")
                     .font(.system(.footnote, weight: .semibold))
                     .multilineTextAlignment(.leading)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.down")
                     .font(.caption2)
