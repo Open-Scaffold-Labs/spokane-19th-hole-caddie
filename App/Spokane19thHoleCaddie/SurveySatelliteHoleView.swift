@@ -300,13 +300,22 @@ struct SurveySatelliteHoleView: View {
     @Environment(SurveyFullScreenPresenter.self) private var fullScreen
 
     /// Corners MapKit keeps for its logo and legal link, and the Expand button: labels stay out of them.
-    static func reservedAreas(size: CGSize, expandButton: Bool) -> [SurveyLabelLayout.Rect] {
+    static func reservedAreas(size: CGSize, expandButton: Bool, fullBleed: Bool = false) -> [SurveyLabelLayout.Rect] {
         let w = Double(size.width), h = Double(size.height)
         var areas = [SurveyLabelLayout.Rect(x: 0, y: h - 32, width: 130, height: 32),
                      SurveyLabelLayout.Rect(x: w - 70, y: h - 26, width: 70, height: 26)]
         if expandButton { areas.append(SurveyLabelLayout.Rect(x: w - 124, y: 0, width: 124, height: 58)) }
+        if fullBleed {
+            // Play HUD chrome drawn over the full-bleed map: the top hole-stats bar, and the bottom band holding the
+            // "< Hole N >" switcher (plus the compact tab bar clearance), so the TEE label is never covered by it.
+            areas.append(SurveyLabelLayout.Rect(x: 0, y: 0, width: w, height: 76))
+            areas.append(SurveyLabelLayout.Rect(x: 0, y: h - playHUDBottomBand, width: w, height: playHUDBottomBand))
+        }
         return areas
     }
+
+    /// Height of the bottom band the Play HUD's hole switcher occupies over a full-bleed map.
+    static let playHUDBottomBand: Double = 150
 
     var body: some View {
         if let layer = SatelliteHoleLayer(map: map, elevation: elevation) {
@@ -316,7 +325,8 @@ struct SurveySatelliteHoleView: View {
                 ZStack(alignment: .topTrailing) {
                     SatelliteHoleMap(layer: layer, framing: framing, position: .constant(.camera(camera)), interactive: false,
                                      labelCenter: center, labelDistance: camera.distance, size: proxy.size,
-                                     reserved: Self.reservedAreas(size: proxy.size, expandButton: framing == .wholeHole && !fullBleed))
+                                     reserved: Self.reservedAreas(size: proxy.size, expandButton: framing == .wholeHole && !fullBleed,
+                                                         fullBleed: fullBleed && framing == .wholeHole))
                     if framing == .wholeHole && !fullBleed {
                         Button {
                             fullScreen.open(.init(layer: layer, title: title,
@@ -424,11 +434,11 @@ struct SurveySatelliteFullScreenView: View {
         HStack(spacing: 8) {
             Button("Reset view") { reset() }
                 .buttonStyle(.yardage(.secondary))
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(minWidth: 46, minHeight: 46)
                 .accessibilityIdentifier("survey.fullscreen.reset")
             Button("Close") { dismiss() }
                 .buttonStyle(.yardage(.primary))
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(minWidth: 46, minHeight: 46)
                 .accessibilityIdentifier("survey.fullscreen.close")
         }
     }

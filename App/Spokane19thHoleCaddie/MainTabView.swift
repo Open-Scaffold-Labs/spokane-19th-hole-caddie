@@ -10,6 +10,7 @@ struct MainTabView: View {
     @Environment(GolferSession.self) private var session
     let mode: LayoutMode
     let windowWidth: CGFloat
+    @State private var visitedTabs: Set<GolferSession.Tab> = []
 
     var body: some View {
         @Bindable var session = session
@@ -19,17 +20,24 @@ struct MainTabView: View {
                 // Profile sits outside the tab bar; its Back button returns to the section the golfer came from.
                 content(for: .profile, layout: .compact)
             } else {
-                TabView(selection: $session.selectedTab) {
+                // Solid opaque matte Yardage Book bottom bar instead of the translucent system tab bar (no glass or blur).
+                // Each section keeps its state the way TabView kept it: sections stay alive once opened.
+                ZStack {
                     ForEach(GolferSession.Tab.barTabs) { tab in
-                        content(for: tab, layout: .compact)
-                            .floatingTabBarClearance()
-                            .tabItem { Label(tab.title, systemImage: tab.systemImage) }
-                            .tag(tab)
+                        if visitedTabs.contains(tab) || session.selectedTab == tab {
+                            content(for: tab, layout: .compact)
+                                .floatingTabBarClearance()
+                                .opacity(session.selectedTab == tab ? 1 : 0)
+                                .allowsHitTesting(session.selectedTab == tab)
+                                .accessibilityHidden(session.selectedTab != tab)
+                        }
                     }
                 }
-                .tint(YardageBook.booked)
-                .toolbarBackground(YardageBook.sheet, for: .tabBar)
-                .toolbarBackground(.visible, for: .tabBar)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    MatteTabBar(selection: $session.selectedTab)
+                }
+                .onAppear { visitedTabs.insert(session.selectedTab) }
+                .onChange(of: session.selectedTab) { _, tab in visitedTabs.insert(tab) }
             }
         case let .twoPane(leading, _, trailing):
             twoPane(leading: leading, trailing: trailing)
@@ -145,5 +153,56 @@ struct SidebarView: View {
         }
         .scrollIndicators(.hidden)
         .screenRoot("sidebar.root")
+    }
+}
+
+/// Solid matte bottom tab bar for compact widths: paper background (#F6F5F2), hairline top border, no Material or blur.
+/// Buttons keep the tab titles as accessibility labels and the tab.* identifiers the sidebar uses.
+struct MatteTabBar: View {
+    @Binding var selection: GolferSession.Tab
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(GolferSession.Tab.barTabs) { tab in
+                let selected = selection == tab
+                Button {
+                    selection = tab
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: selected ? filledImage(tab) : tab.systemImage)
+                            .font(.system(size: 21, weight: .medium))
+                            .frame(height: 24)
+                        Text(tab.title)
+                            .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .foregroundStyle(selected ? YardageBook.booked : YardageBook.ink)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tab.title)
+                .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
+                .accessibilityIdentifier(tab.identifier)
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.top, 4)
+        .background(YardageBook.paper.ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) {
+            Rectangle().fill(YardageBook.hairline).frame(height: 1)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("tabbar.matte")
+    }
+
+    private func filledImage(_ tab: GolferSession.Tab) -> String {
+        switch tab {
+        case .home: return "house.fill"
+        case .bag: return "bag.fill"
+        case .nineteenth: return "person.2.fill"
+        default: return tab.systemImage
+        }
     }
 }

@@ -285,6 +285,7 @@ struct PlayView: View {
                 )
             }
             .padding(.trailing, 8)
+            .fixedSize(horizontal: true, vertical: false)
             .background(PlayHUDPalette.carbon, in: RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(PlayHUDPalette.carbonBorder, lineWidth: 1))
         }
@@ -310,6 +311,8 @@ struct PlayView: View {
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 6)
+        // Keep the natural width so "503 Yds" never truncates to "5..." in the narrow Duo leading pane.
+        .fixedSize(horizontal: true, vertical: false)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(id)
     }
@@ -498,6 +501,8 @@ struct PlayView: View {
                         ForEach(GolferSession.Tab.barTabs) { tab in
                             Button(tab.title) { session.selectedTab = tab }
                                 .buttonStyle(.yardage(tab == session.selectedTab ? .primary : .secondary))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .accessibilityAddTraits(tab == session.selectedTab ? .isSelected : [])
                                 .accessibilityIdentifier(tab.identifier)
                         }
@@ -747,6 +752,37 @@ struct PlayView: View {
 
     // MARK: Sheets
 
+    /// Pinned matte-paper sheet header with the title and a Done button (44 pt or larger). Drawn by the sheet itself
+    /// rather than a navigation-bar toolbar item, because the closed iPhone Duo hid the navigation bar inside `.sheet`,
+    /// which left no way to dismiss Tools.
+    private func playSheetHeader(title: String, dismiss: @escaping () -> Void) -> some View {
+        HStack(spacing: 12) {
+            Text(title)
+                .font(YardageBook.text(.headline, weight: .semibold))
+                .foregroundStyle(YardageBook.ink)
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            Button("Done", action: dismiss)
+                .font(YardageBook.text(.body, weight: .semibold))
+                .foregroundStyle(YardageBook.booked)
+                .padding(.horizontal, 8)
+                .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
+                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityLabel("Done")
+                .accessibilityIdentifier("sheet.done")
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 8)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .background(YardageBook.paper)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(YardageBook.hairline).frame(height: 1)
+        }
+    }
+
     private var holePickerSheet: some View {
         NavigationStack {
             ScrollView {
@@ -779,12 +815,9 @@ struct PlayView: View {
             .background(YardageBook.paper)
             .navigationTitle("Select Hole")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { showHolePicker = false }
-                        .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
-                        .contentShape(Rectangle())
-                }
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                playSheetHeader(title: "Select Hole") { showHolePicker = false }
             }
         }
         .presentationDetents([.medium])
@@ -836,12 +869,9 @@ struct PlayView: View {
             .background(YardageBook.paper)
             .navigationTitle("Green Maps · Hole \(hole.number)")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { showGreenMap = false }
-                        .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
-                        .contentShape(Rectangle())
-                }
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                playSheetHeader(title: "Green Maps · Hole \(hole.number)") { showGreenMap = false }
             }
         }
     }
@@ -888,12 +918,9 @@ struct PlayView: View {
             .background(YardageBook.paper)
             .navigationTitle("Wind")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { showWindSheet = false }
-                        .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
-                        .contentShape(Rectangle())
-                }
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                playSheetHeader(title: "Wind") { showWindSheet = false }
             }
         }
         .presentationDetents([.medium])
@@ -925,12 +952,9 @@ struct PlayView: View {
             .background(YardageBook.paper)
             .navigationTitle("Score & Notes")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { showScoreSheet = false }
-                        .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
-                        .contentShape(Rectangle())
-                }
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                playSheetHeader(title: "Score & Notes") { showScoreSheet = false }
             }
         }
         .presentationDetents([.medium, .large])
@@ -948,12 +972,9 @@ struct PlayView: View {
             .background(YardageBook.paper)
             .navigationTitle("Tools")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { showToolsSheet = false }
-                        .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
-                        .contentShape(Rectangle())
-                }
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                playSheetHeader(title: "Tools") { showToolsSheet = false }
             }
         }
     }

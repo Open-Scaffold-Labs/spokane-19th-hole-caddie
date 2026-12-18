@@ -131,6 +131,13 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
     /// Closes the Tools sheet if it is open (compact Play).
     private func closePlayToolsIfOpen(_ app: XCUIApplication) {
+        // The Play sheets carry their own pinned header with a "sheet.done" button (the navigation bar is hidden).
+        let pinnedDone = app.buttons["sheet.done"]
+        if pinnedDone.exists && pinnedDone.isHittable {
+            pinnedDone.tap()
+            _ = waitUntilGone(pinnedDone)
+            return
+        }
         let done = app.buttons["Done"]
         if app.navigationBars["Tools"].exists && done.exists && done.isHittable {
             done.tap()
