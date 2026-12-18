@@ -207,9 +207,22 @@ struct SatelliteHoleLayer {
             // above the tee. Keep the TEE label out of that footprint so the two never touch.
             reserved.append(SurveyLabelLayout.Rect(x: tee.anchorX - 120, y: tee.anchorY - 125, width: 230, height: 118))
         }
+        // Keep bunker and water labels off the green itself: reserve the green's screen footprint plus a small margin,
+        // so a greenside bunker label never touches the green outline. The GREEN label is placed first and sits just
+        // above the green, so it is not affected.
+        if let greenRing = rings.first(where: { $0.kind == .green })?.points, greenRing.count >= 3 {
+            let pts = greenRing.map { hole.projection.project(SyncSurveyPoint(latitude: $0.latitude, longitude: $0.longitude)) }
+            let xs = pts.map { width / 2 + ($0.x - c.x) / metersPerPoint }
+            let ys = pts.map { height / 2 - ($0.y - c.y) / metersPerPoint }
+            let margin = 6.0
+            if let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() {
+                reserved.append(SurveyLabelLayout.Rect(x: minX - margin, y: minY - margin,
+                                                       width: maxX - minX + margin * 2, height: maxY - minY + margin * 2))
+            }
+        }
         let bounds = SurveyLabelLayout.Rect(x: 4, y: 4, width: width - 8, height: height - 8)
         let byID = Dictionary(uniqueKeysWithValues: wanted.map { ($0.id, $0) })
-        return SurveyLabelLayout.place(items, in: bounds, avoiding: reserved).compactMap { placement in
+        return SurveyLabelLayout.place(items, in: bounds, avoiding: reserved, gap: 6).compactMap { placement in
             byID[placement.id].map { ($0, placement) }
         }
     }

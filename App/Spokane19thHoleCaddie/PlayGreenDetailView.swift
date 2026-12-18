@@ -543,17 +543,8 @@ struct GreenGridModel {
         }
         if let f = pts.first, let l = pts.last, abs(f.x - l.x) < 1e-9, abs(f.y - l.y) < 1e-9 { pts.removeLast() }
         guard pts.count >= 3 else { return [] }
-        // One light pass only: three passes rounded the 12-point surveyed outline into a near-oval and cut off
-        // its corners. One pass takes the hard corners off without changing the surveyed shape.
-        for _ in 0..<1 {
-            var next: [CGPoint] = []
-            for i in 0..<pts.count {
-                let a = pts[i], b = pts[(i + 1) % pts.count]
-                next.append(CGPoint(x: 0.75 * a.x + 0.25 * b.x, y: 0.75 * a.y + 0.25 * b.y))
-                next.append(CGPoint(x: 0.25 * a.x + 0.75 * b.x, y: 0.25 * a.y + 0.75 * b.y))
-            }
-            pts = next
-        }
+        // No corner rounding: even one Chaikin pass pulled the drawn edge inside the surveyed outline along the
+        // top and bottom. The surveyed outline is already a gently angled polygon, so it is drawn as surveyed.
         return pts
     }
 
