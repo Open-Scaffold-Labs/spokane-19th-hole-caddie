@@ -481,6 +481,7 @@ struct SwingOverlayLegend: View {
             .frame(width: 16, height: 8)
             Text(text)
                 .font(YardageBook.caption)
+                .typesettingLanguage(Locale.Language(identifier: "zxx"))
                 .foregroundStyle(YardageBook.quietInk)
                 .fixedSize(horizontal: false, vertical: true)
         }
