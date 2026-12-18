@@ -432,13 +432,17 @@ struct SurveySatelliteFullScreenView: View {
 
     private var controls: some View {
         HStack(spacing: 8) {
-            Button("Reset view") { reset() }
+            // The minimum size goes on the label, inside the button, so the button's own accessibility frame (not just
+            // an outer wrapper) is at least 46 pt and clears the 44 pt floor even with sub-pixel rounding.
+            Button { reset() } label: {
+                Text("Reset view").frame(minWidth: 46, minHeight: 46)
+            }
                 .buttonStyle(.yardage(.secondary))
-                .frame(minWidth: 46, minHeight: 46)
                 .accessibilityIdentifier("survey.fullscreen.reset")
-            Button("Close") { dismiss() }
+            Button { dismiss() } label: {
+                Text("Close").frame(minWidth: 46, minHeight: 46)
+            }
                 .buttonStyle(.yardage(.primary))
-                .frame(minWidth: 46, minHeight: 46)
                 .accessibilityIdentifier("survey.fullscreen.close")
         }
     }

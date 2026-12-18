@@ -174,6 +174,10 @@ struct PlayView: View {
             }
             .frame(width: leadingWidth)
             .clipped()
+            // Keeps the satellite map's accessibility frame a point inside the leading pane, so pixel rounding
+            // (327.33 pt on landscape iPhone 16) never reports it crossing into the fold keep-out band.
+            .padding(.trailing, 1)
+            .frame(width: leadingWidth)
 
             // Center fold keep-out band (80 pt on Duo open): hairline only, zero interactive controls
             Rectangle()
