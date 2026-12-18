@@ -202,11 +202,11 @@ struct SwingOverlayCanvas: View {
     ) {
         if comparison.backswing.count > 1 {
             let path = smoothPath(for: comparison.backswing, in: rect)
-            inkStroke(&context, path, color: YardageBook.booked.opacity(0.55), width: 1.75, dash: [6, 4])
+            inkStroke(&context, path, color: YardageBook.booked.opacity(0.8), width: 2.25, dash: [7, 4])
         }
         if comparison.downswing.count > 1 {
             let path = smoothPath(for: comparison.downswing, in: rect)
-            inkStroke(&context, path, color: YardageBook.quietInk.opacity(0.85), width: 1.75, dash: [6, 4])
+            inkStroke(&context, path, color: YardageBook.ink.opacity(0.7), width: 2.25, dash: [7, 4])
         }
         for marker in comparison.markers where marker.phase == .top || marker.phase == .finish {
             let c = point(marker.point, rect)
@@ -394,14 +394,9 @@ struct SwingOverlayLegend: View {
     var body: some View {
         if showHandPath || showSwingPlane || comparisonLabel != nil {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 12) {
-                    if showHandPath {
-                        legendItem(color: YardageBook.booked, dashed: false, text: "Backswing")
-                        legendItem(color: YardageBook.ink, dashed: false, text: "Downswing")
-                    }
-                    if showSwingPlane {
-                        legendItem(color: YardageBook.arrived, dashed: true, text: "Hands-shoulders plane")
-                    }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { pathLegendItems }
+                    VStack(alignment: .leading, spacing: 4) { pathLegendItems }
                 }
                 if let comparisonLabel {
                     HStack(spacing: 8) {
@@ -423,6 +418,16 @@ struct SwingOverlayLegend: View {
         }
     }
 
+    @ViewBuilder private var pathLegendItems: some View {
+        if showHandPath {
+            legendItem(color: YardageBook.booked, dashed: false, text: "Backswing")
+            legendItem(color: YardageBook.ink, dashed: false, text: "Downswing")
+        }
+        if showSwingPlane {
+            legendItem(color: YardageBook.arrived, dashed: true, text: "Hands-shoulders plane")
+        }
+    }
+
     private func legendItem(color: Color, dashed: Bool, text: String) -> some View {
         HStack(spacing: 5) {
             Canvas { ctx, size in
@@ -439,7 +444,7 @@ struct SwingOverlayLegend: View {
             Text(text)
                 .font(YardageBook.caption)
                 .foregroundStyle(YardageBook.quietInk)
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

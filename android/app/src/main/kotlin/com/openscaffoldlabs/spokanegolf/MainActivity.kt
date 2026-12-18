@@ -1,6 +1,7 @@
 package com.openscaffoldlabs.spokanegolf
 
 import android.os.Bundle
+import com.openscaffoldlabs.spokanegolf.BuildConfig
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -27,6 +28,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (BuildConfig.DEBUG) {
+            viewModel.swingCoach.applyScreenshotHook(this, intent?.getStringExtra("swing_screenshot"))
+        }
         enableEdgeToEdge()
         lifecycleScope.launch {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
