@@ -315,6 +315,17 @@ public struct SyncOutingScore: Codable, Equatable, Sendable {
     public let strokes: Int
     public let enteredByGolferId: String
     public let enteredAt: Date
+    /// Putts on the hole, when the server has them.
+    public let putts: Int?
+
+    public init(golferId: String, hole: Int, strokes: Int, enteredByGolferId: String, enteredAt: Date, putts: Int? = nil) {
+        self.golferId = golferId
+        self.hole = hole
+        self.strokes = strokes
+        self.enteredByGolferId = enteredByGolferId
+        self.enteredAt = enteredAt
+        self.putts = putts
+    }
 }
 
 /// What happened to a score, in the outing's append-only record. A `cleared` event carries no strokes; every other

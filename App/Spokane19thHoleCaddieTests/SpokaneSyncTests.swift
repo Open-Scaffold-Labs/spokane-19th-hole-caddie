@@ -1202,4 +1202,66 @@ final class SpokaneSyncTests: XCTestCase {
         XCTAssertEqual(Set(store.load().pending.map(\.hole)), [3, 7],
                        "the mirror only takes back holes it saw leave the Play card")
     }
+
+    // MARK: Putts on the shared score
+
+    private func putBody(_ transport: ScriptedTransport, index: Int) throws -> NSDictionary {
+        let puts = transport.requests.filter { $0.method == "PUT" }
+        let request = try XCTUnwrap(puts.indices.contains(index) ? puts[index] : nil)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.body)) as? NSDictionary)
+    }
+
+    @MainActor
+    func testMirroredPuttsAreSentWithTheStrokes() async throws {
+        let (model, transport, _, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON()),
+            .reply(status: 200, body: sharedViewJSON()),
+            .reply(status: 200, body: sharedViewJSON()),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        await model.mirror([3: 5], course: .downriver, putts: [3: 2])
+        XCTAssertEqual(try putBody(transport, index: 0), ["hole": 3, "strokes": 5, "putts": 2])
+    }
+
+    @MainActor
+    func testPuttsRecordedAfterTheStrokesAreMirroredAndAScoreWithoutPuttsSendsNone() async throws {
+        let score = #"{"golferId":"golfer-a","hole":3,"strokes":5,"enteredByGolferId":"golfer-a","enteredAt":"2026-12-13T18:05:00Z"}"#
+        let withPutts = #"{"golferId":"golfer-a","hole":3,"strokes":5,"putts":2,"enteredByGolferId":"golfer-a","enteredAt":"2026-12-13T18:06:00Z"}"#
+        let (model, transport, _, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON()),
+            .reply(status: 200, body: sharedViewJSON(scores: "[\(score)]")),
+            .reply(status: 200, body: sharedViewJSON(scores: "[\(score)]")),
+            .reply(status: 200, body: sharedViewJSON(scores: "[\(withPutts)]")),
+            .reply(status: 200, body: sharedViewJSON(scores: "[\(withPutts)]")),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        await model.mirror([3: 5], course: .downriver)
+        XCTAssertEqual(try putBody(transport, index: 0), ["hole": 3, "strokes": 5], "no putts recorded: the field is left out")
+        // The group has 5 strokes and no putts. Recording 2 putts on the phone sends them even though strokes match.
+        let change = try XCTUnwrap(model.mirroredChanges([3: 5], course: .downriver, putts: [3: 2]))
+        XCTAssertEqual(change.holes, [3: 5])
+        await model.mirror([3: 5], course: .downriver, putts: [3: 2])
+        XCTAssertEqual(try putBody(transport, index: 1), ["hole": 3, "strokes": 5, "putts": 2])
+        XCTAssertEqual(model.view?.scores.first?.putts, 2)
+        XCTAssertNil(model.mirroredChanges([3: 5], course: .downriver, putts: [3: 2]), "the group already has these putts")
+    }
+
+    @MainActor
+    func testMirroredPuttsWaitOfflineInTheQueueAndGoUpWithTheScore() async throws {
+        let (model, transport, store, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON()),
+            .fail,
+            .reply(status: 200, body: sharedViewJSON()),
+            .reply(status: 200, body: sharedViewJSON()),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        await model.mirror([4: 4], course: .downriver, putts: [4: 1])
+        XCTAssertEqual(store.load().pending.map(\.putts), [1], "offline: putts wait in the queue with the strokes")
+        await model.refresh()
+        XCTAssertTrue(store.load().isEmpty)
+        let puts = transport.requests.filter { $0.method == "PUT" }
+        let last = try XCTUnwrap(puts.last)
+        XCTAssertEqual(try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(last.body)) as? NSDictionary),
+                       ["hole": 4, "strokes": 4, "putts": 1])
+    }
 }

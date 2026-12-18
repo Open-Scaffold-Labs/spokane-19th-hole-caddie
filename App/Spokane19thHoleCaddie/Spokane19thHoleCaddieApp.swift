@@ -26,7 +26,7 @@ struct Spokane19thHoleCaddieApp: App {
         let surveys = SpokaneSyncServices.makeCourseSurveyModel(tokens: tokens)
         _surveys = State(initialValue: surveys)
         // Scores on the golfer's own card (quick scoring, Voice Caddie) also flow to the followed shared outing.
-        session.sharedScoreSink = { scores, course in shared.mirrorOwnCard(scores, course: course) }
+        session.sharedScoreSink = { scores, course, putts in shared.mirrorOwnCard(scores, course: course, putts: putts) }
         // Starting a round warms the course's survey cache on the server, so the first hole map is usually there
         // by the time the golfer reaches for it. Weak capture: the sink must not keep the session alive.
         session.roundStartSurveySink = { [weak session] course in

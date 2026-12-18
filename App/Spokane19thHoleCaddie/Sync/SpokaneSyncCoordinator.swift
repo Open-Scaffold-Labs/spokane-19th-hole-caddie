@@ -153,13 +153,13 @@ actor SpokaneSyncCoordinator {
 
     /// Records a score as the signed-in golfer and tries to send. A no-op (nothing is queued) when sharing is off or nobody is signed in.
     @discardableResult
-    func queueScore(outingCode: String, hole: Int, strokes: Int, golferId: String? = nil) async throws -> Report {
+    func queueScore(outingCode: String, hole: Int, strokes: Int, golferId: String? = nil, putts: Int? = nil) async throws -> Report {
         guard let client else { return Report(skipped: .notConfigured, storageProblem: storageProblem) }
         guard let identity = client.identity else { return Report(skipped: .signedOut, storageProblem: storageProblem) }
         let before = outbox
         do {
             try outbox.enqueue(outingCode: outingCode, hole: hole, strokes: strokes, golferId: golferId,
-                               authorGolferId: identity.golferId, tenantId: identity.tenantId, at: now())
+                               authorGolferId: identity.golferId, tenantId: identity.tenantId, at: now(), putts: putts)
             try store.save(outbox)
             storageProblem = nil
         } catch {
@@ -228,7 +228,7 @@ actor SpokaneSyncCoordinator {
                 continue
             }
             do {
-                _ = try await client.putScore(code: code, SyncScoreRequest(hole: post.hole, strokes: post.strokes, golferId: post.golferId), using: session)
+                _ = try await client.putScore(code: code, SyncScoreRequest(hole: post.hole, strokes: post.strokes, golferId: post.golferId, putts: post.putts), using: session)
                 report.sent += 1
                 finish(post)
             } catch let error as SpokaneAPIError {

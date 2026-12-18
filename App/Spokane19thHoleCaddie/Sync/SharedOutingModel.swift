@@ -363,15 +363,24 @@ final class SharedOutingModel {
     /// The holes of the golfer's own card that the followed outing does not have yet (or has differently), and the
     /// outing they belong to. Nil when there is nothing to mirror: no outing followed, nobody signed in, the outing
     /// is finished, or the round is at a different course. Pure: says what would go, sends nothing.
-    func mirroredChanges(_ scores: [Int: Int], course: SpokaneCourse) -> (code: String, holes: [Int: Int])? {
+    func mirroredChanges(_ scores: [Int: Int], course: SpokaneCourse, putts: [Int: Int] = [:]) -> (code: String, holes: [Int: Int])? {
         guard let current = view, let myId = myGolferId, isSignedIn,
               current.outing.status == .open, current.outing.courseSlug == course,
               canScore(myId) else { return nil }
         let holes = scores.filter { entry in
-            SpokaneSync.holeRange.contains(entry.key) && SpokaneSync.strokeRange.contains(entry.value)
-                && current.scores.first { $0.golferId == myId && $0.hole == entry.key }?.strokes != entry.value
+            guard SpokaneSync.holeRange.contains(entry.key), SpokaneSync.strokeRange.contains(entry.value) else { return false }
+            let shared = current.scores.first { $0.golferId == myId && $0.hole == entry.key }
+            if shared?.strokes != entry.value { return true }
+            // Strokes already match: still send when this phone has putts the shared scorecard does not show yet.
+            if let mine = putts[entry.key], (0...10).contains(mine), shared?.putts != mine { return true }
+            return false
         }
         return holes.isEmpty ? nil : (current.outing.code, holes)
+    }
+
+    /// Putts the mirror sends with each hole. Only holes on the card count, and only putts from 0 to 10.
+    private func mirroredPutts(_ scores: [Int: Int], _ putts: [Int: Int]) -> [Int: Int] {
+        putts.filter { scores[$0.key] != nil && (0...10).contains($0.value) }
     }
 
     /// The card the mirror last saw at the followed outing's course, so a hole that leaves the card (an undo) can
@@ -387,18 +396,18 @@ final class SharedOutingModel {
     /// the Shared screen uses. A hole that left the card takes back its still-queued mirror, so the group never
     /// sees a score the golfer undid. What the group already has is left alone: undoing a score on the phone never
     /// clears it for the group, because there is no offline clear.
-    func mirrorOwnCard(_ scores: [Int: Int], course: SpokaneCourse) {
+    func mirrorOwnCard(_ scores: [Int: Int], course: SpokaneCourse, putts: [Int: Int] = [:]) {
         let tail = mirrorTail
         let task = Task {
             await tail?.value
-            await mirror(scores, course: course)
+            await mirror(scores, course: course, putts: putts)
         }
         mirrorTail = task
     }
 
     /// The mirror's serial body, one card-change at a time (tests drive it directly). The undo half runs before the
     /// send half, and both are pinned to the outing the card was handed in for.
-    func mirror(_ scores: [Int: Int], course: SpokaneCourse) async {
+    func mirror(_ scores: [Int: Int], course: SpokaneCourse, putts: [Int: Int] = [:]) async {
         guard let current = view, let myId = myGolferId, isSignedIn,
               current.outing.status == .open, current.outing.courseSlug == course,
               canScore(myId) else { return }
@@ -422,20 +431,20 @@ final class SharedOutingModel {
             await refreshQueued()
         }
         // Send half: unchanged from before — the holes the group does not have yet, one by one.
-        if let change = mirroredChanges(scores, course: course) {
-            await flushMirrored(change.holes, outingCode: change.code)
+        if let change = mirroredChanges(scores, course: course, putts: putts) {
+            await flushMirrored(change.holes, outingCode: change.code, putts: mirroredPutts(scores, putts))
         }
     }
 
     /// Sends mirrored holes one by one (usually it is one; a burst while offline flushes oldest first). Stops when
     /// the phone has moved on to another outing, so yesterday's scores can never land in today's.
-    func flushMirrored(_ holes: [Int: Int], outingCode: String) async {
+    func flushMirrored(_ holes: [Int: Int], outingCode: String, putts: [Int: Int] = [:]) async {
         guard let coordinator, view?.outing.code == outingCode else { return }
         var sent = 0
         for hole in holes.keys.sorted() {
             guard let strokes = holes[hole] else { continue }
             do {
-                let report = try await coordinator.queueScore(outingCode: outingCode, hole: hole, strokes: strokes)
+                let report = try await coordinator.queueScore(outingCode: outingCode, hole: hole, strokes: strokes, putts: putts[hole])
                 sent += report.sent
                 if let dropped = report.dropped.first { notice = dropped.message }
             } catch {

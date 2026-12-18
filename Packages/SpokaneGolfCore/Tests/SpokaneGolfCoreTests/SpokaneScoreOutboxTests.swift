@@ -120,4 +120,30 @@ final class SpokaneScoreOutboxTests: XCTestCase {
         XCTAssertEqual(box.pending.map(\.authorGolferId), [B])
         XCTAssertEqual(box.discard(forAuthor: A, tenantId: T), 0)
     }
+
+    func testPuttsRideWithTheQueuedScoreAndSurviveAStrokesOnlyCorrection() throws {
+        var box = SpokaneScoreOutbox()
+        try box.enqueue(outingCode: "K7M2PQ", hole: 3, strokes: 5, authorGolferId: A, tenantId: T, at: t0, putts: 2)
+        XCTAssertEqual(box.pending.map(\.putts), [2])
+        // Correcting the strokes while offline keeps the putts that were waiting with the hole.
+        try box.enqueue(outingCode: "K7M2PQ", hole: 3, strokes: 6, authorGolferId: A, tenantId: T, at: t0.addingTimeInterval(30))
+        XCTAssertEqual(box.pending.map(\.strokes), [6])
+        XCTAssertEqual(box.pending.map(\.putts), [2])
+        // New putts replace the waiting ones.
+        try box.enqueue(outingCode: "K7M2PQ", hole: 3, strokes: 6, authorGolferId: A, tenantId: T, at: t0.addingTimeInterval(60), putts: 1)
+        XCTAssertEqual(box.pending.map(\.putts), [1])
+        XCTAssertEqual(box.count, 1)
+    }
+
+    func testPuttsOutsideZeroToTenAreRefusedAndAQueueSavedBeforePuttsStillLoads() throws {
+        var box = SpokaneScoreOutbox()
+        XCTAssertThrowsError(try box.enqueue(outingCode: "K7M2PQ", hole: 1, strokes: 4, authorGolferId: A, tenantId: T, at: t0, putts: 11)) {
+            XCTAssertEqual($0 as? ScoreOutboxError, .invalidPutts(11))
+        }
+        XCTAssertTrue(box.isEmpty)
+        let old = #"{"pending":[{"outingCode":"K7M2PQ","hole":2,"strokes":4,"authorGolferId":"golfer-a","tenantId":"tenant-1","queuedAt":0}]}"#
+        let loaded = try JSONDecoder().decode(SpokaneScoreOutbox.self, from: Data(old.utf8))
+        XCTAssertEqual(loaded.pending.map(\.hole), [2])
+        XCTAssertNil(loaded.pending.first?.putts)
+    }
 }

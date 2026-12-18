@@ -58,7 +58,7 @@ final class GolferSession {
     @ObservationIgnored private(set) var voice: VoiceCaddieController!
     /// Set by the app entry point when sharing is available: after every change to the golfer's own card, the card
     /// and its course go here so a followed shared outing gets the same scores. Nil in a local-only build.
-    @ObservationIgnored var sharedScoreSink: ((_ scores: [Int: Int], _ course: SpokaneCourse) -> Void)?
+    @ObservationIgnored var sharedScoreSink: ((_ scores: [Int: Int], _ course: SpokaneCourse, _ putts: [Int: Int]) -> Void)?
     /// Fires when a round actually starts: the survey model warms the course cache on the server (phase 10).
     /// Wired by the app entry point; nil in builds without a server, so starting a round stays purely local.
     @ObservationIgnored var roundStartSurveySink: ((_ course: SpokaneCourse) -> Void)?
@@ -431,12 +431,21 @@ final class GolferSession {
     }
 
     /// Putts recorded for the golfer's own hole in the live round, from the local journal: the newest active hole
-    /// result on that hole that states putts. Kept on this phone; the shared score API carries strokes only.
+    /// result on that hole that states putts. The shared score mirror sends them with the hole's strokes.
     func putts(hole: Int) -> Int? {
         for draft in journal.holeResults(roundID: roundID).reversed() where draft.hole == hole {
             if let putts = draft.putts { return putts }
         }
         return nil
+    }
+
+    /// Putts recorded for each of the given holes in the live round, for the shared score mirror.
+    func recordedPutts(holes: some Sequence<Int>) -> [Int: Int] {
+        var result: [Int: Int] = [:]
+        for hole in holes {
+            if let putts = putts(hole: hole) { result[hole] = putts }
+        }
+        return result
     }
 
     /// Records putts for the golfer's own hole, keeping the strokes already on the card.
@@ -469,7 +478,7 @@ final class GolferSession {
     func syncGolferScores() {
         let derived = journal.holeScores(roundID: roundID)
         mutateRound { $0.syncGolferScores(derived) }
-        if let round = liveRound { sharedScoreSink?(derived, round.course) }
+        if let round = liveRound { sharedScoreSink?(derived, round.course, recordedPutts(holes: derived.keys)) }
     }
 
     // MARK: Journal
