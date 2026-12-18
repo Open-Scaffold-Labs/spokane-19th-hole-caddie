@@ -25,6 +25,11 @@ struct PlayView: View {
     @State private var targetHoleKey = ""
     /// False until the golfer drags the crosshair; until then it sits at the planned layup on the real tee-green line.
     @State private var targetMoved = false
+    /// Pin on the green as grid fractions, set with Edit Pin Location. Nil means the middle of the green.
+    @State private var greenPin: CGPoint?
+    @State private var greenStartsInHeatmap = false
+    @State private var showDistanceArcs = true
+    @State private var showGreenMapsButton = true
     @State private var useSketchMap = false
 
     @State private var showHolePicker = false
@@ -32,6 +37,7 @@ struct PlayView: View {
     @State private var showWindSheet = false
     @State private var showScoreSheet = false
     @State private var showToolsSheet = false
+    @State private var showVoiceNotes = false
     @State private var shotNoteDraft = ""
     private var twoPaneLayout: Bool {
         if case .twoPane = layout { return true }
@@ -76,17 +82,29 @@ struct PlayView: View {
     /// The surveyed satellite layer currently drawn under the HUD, if any.
     private var liveSatelliteLayer: SatelliteHoleLayer? {
         guard let loaded = loadedSurvey, !useSketchMap, !session.competitionMode else { return nil }
-        return SatelliteHoleLayer(map: loaded.map, elevation: surveys.elevation(course: course, hole: hole.number))
+        guard var layer = SatelliteHoleLayer(map: loaded.map, elevation: surveys.elevation(course: course, hole: hole.number)) else { return nil }
+        // Same full-bleed framing as the map underneath, so tee, green and target land where they are drawn.
+        layer.playHUDBottomBand = satelliteBottomBand
+        return layer
+    }
+
+    private var satelliteBottomBand: Double {
+        twoPaneLayout ? SurveySatelliteHoleView.playHUDTwoPaneBottomBand : SurveySatelliteHoleView.playHUDBottomBand
     }
 
     /// Shot plan anchored on the real tee and green when the live satellite map is showing, otherwise on the
     /// stylized canvas anchors. The size is the map view size, used so sideways offsets measure true distances.
     private func shotPlan(tee: NormalizedHolePoint, green: NormalizedHolePoint, size: CGSize) -> HoleShotPlan {
         let aligned = size.width > 1 && size.height > 1
-        let target = targetMoved || !aligned
+        var target = targetMoved || !aligned
             ? targetPoint
             : HoleShotPlanner.defaultTarget(holeLengthYards: holeLengthYards, driverCarryYards: driverCarryYards,
                                             tee: tee, green: green)
+        if aligned, !targetMoved, let onLine = centerlineDefaultTarget(size: size) {
+            // On the live satellite map the line of play is the surveyed centreline, which bends on doglegs;
+            // the straight tee-to-green line can run off the fairway.
+            target = onLine
+        }
         return HoleShotPlanner.plan(
             holeLengthYards: holeLengthYards,
             elevationDeltaFeet: hole.elevationDeltaFeet,
@@ -114,6 +132,14 @@ struct PlayView: View {
                 targetPoint = moved
             }
         }
+    }
+
+    /// Default target on the surveyed centreline at the planned tee-shot fraction, in screen fractions.
+    private func centerlineDefaultTarget(size: CGSize) -> NormalizedHolePoint? {
+        guard let layer = liveSatelliteLayer else { return nil }
+        let fraction = HoleShotPlanner.defaultTargetFraction(holeLengthYards: holeLengthYards, driverCarryYards: driverCarryYards)
+        guard let point = layer.centerlinePoint(fraction: fraction) else { return nil }
+        return layer.normalizedScreenPoint(of: point, size: size)
     }
 
     private func satelliteAnchors(size: CGSize) -> (tee: NormalizedHolePoint, green: NormalizedHolePoint)? {
@@ -149,6 +175,7 @@ struct PlayView: View {
         .sheet(isPresented: $showWindSheet) { windSheet }
         .sheet(isPresented: $showScoreSheet) { scoreSheet }
         .sheet(isPresented: $showToolsSheet) { toolsSheet }
+        .sheet(isPresented: $showVoiceNotes) { voiceNotesSheet }
     }
 
     private struct SurveyTaskKey: Hashable {
@@ -254,7 +281,8 @@ struct PlayView: View {
                 title: "\(course.displayName) · Hole \(hole.number)",
                 fullBleed: true,
                 bottomBand: twoPaneLayout ? SurveySatelliteHoleView.playHUDTwoPaneBottomBand
-                                          : SurveySatelliteHoleView.playHUDBottomBand
+                                          : SurveySatelliteHoleView.playHUDBottomBand,
+                showArcs: showDistanceArcs
             )
         } else {
             StylizedHoleCanvasView(
@@ -374,6 +402,7 @@ struct PlayView: View {
     private var rightFloatingRail: some View {
         VStack(spacing: 10) {
             // Green Maps thumbnail card
+            if showGreenMapsButton {
             Button {
                 showGreenMap = true
             } label: {
@@ -393,6 +422,7 @@ struct PlayView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Green Maps")
             .accessibilityIdentifier("play.hud.greenMaps")
+            }
 
             // Wind card — completely hidden in Competition Mode
             if !session.competitionMode {
@@ -890,41 +920,19 @@ struct PlayView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if let loaded = loadedSurvey, !session.competitionMode {
+                    if let loaded = loadedSurvey, !session.competitionMode, loaded.green != nil {
+                        PlayGreenDetailView(holeNumber: hole.number, green: loaded.green,
+                                            competitionMode: session.competitionMode, pin: $greenPin,
+                                            startInHeatmap: greenStartsInHeatmap) { showGreenMap = false }
                         SurveySatelliteHoleView(map: loaded.map, elevation: nil, framing: .green)
-                        if let green = loaded.green {
-                            SurveyGreenView(green: green)
-                            SurveyAttributionFooter(attribution: green.attribution, cached: green.cached, fetchedAt: green.fetchedAt)
-                        }
                     } else {
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack(spacing: 16) {
-                                GreenContourPreviewGraphic()
-                                    .frame(width: 96, height: 112)
-                                    .padding(12)
-                                    .background(PlayHUDPalette.carbon, in: RoundedRectangle(cornerRadius: 14))
-                                VStack(alignment: .leading, spacing: 8) {
-                                    Text("Hole \(hole.number) Green")
-                                        .font(YardageBook.heading(.title3))
-                                        .foregroundStyle(YardageBook.ink)
-                                    if let d = session.displayedDistances {
-                                        Text("Front \(d.front) yd · Mid \(d.center) yd · Back \(d.back) yd")
-                                            .font(YardageBook.body.monospacedDigit())
-                                            .foregroundStyle(YardageBook.ink)
-                                    } else {
-                                        Text("Mid green: \(holeLengthYards) yd")
-                                            .font(YardageBook.body.monospacedDigit())
-                                            .foregroundStyle(YardageBook.ink)
-                                    }
-                                    Text(session.competitionMode
-                                         ? "Survey green contours are hidden in Competition Mode."
-                                         : "Offline Yardage Book green preview. Connect to clubhouse survey cache for lidar contours.")
-                                        .font(YardageBook.caption)
-                                        .foregroundStyle(YardageBook.quietInk)
-                                }
-                            }
+                        PlayGreenDetailView(holeNumber: hole.number, green: nil,
+                                            competitionMode: session.competitionMode, pin: $greenPin) { showGreenMap = false }
+                        if let d = session.displayedDistances {
+                            Text("Front \(d.front) yd · Mid \(d.center) yd · Back \(d.back) yd")
+                                .font(YardageBook.body.monospacedDigit())
+                                .foregroundStyle(YardageBook.ink)
                         }
-                        .sheetCard()
                     }
                 }
                 .padding(16)
@@ -941,52 +949,36 @@ struct PlayView: View {
 
     private var windSheet: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 10) {
-                    CardTitle(text: "Wind speed")
-                    HStack {
-                        Button("-1 mph") { wind = WindCondition(speedMph: wind.speedMph - 1, directionDegrees: wind.directionDegrees) }
-                            .buttonStyle(.yardage(.secondary))
-                        Spacer()
-                        Text("\(wind.speedMph) mph")
-                            .font(YardageBook.heading(.title2).monospacedDigit())
-                            .foregroundStyle(YardageBook.ink)
-                        Spacer()
-                        Button("+1 mph") { wind = WindCondition(speedMph: wind.speedMph + 1, directionDegrees: wind.directionDegrees) }
-                            .buttonStyle(.yardage(.secondary))
-                    }
-                }
-                .sheetCard()
-
-                VStack(alignment: .leading, spacing: 10) {
-                    CardTitle(text: "Wind direction · \(wind.directionLabel)")
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                        let dirs: [(String, Double)] = [
-                            ("Help", 0), ("H-R", 45), ("L→R", 90), ("In-R", 135),
-                            ("Into", 180), ("In-L", 225), ("R→L", 270), ("H-L", 315),
-                        ]
-                        ForEach(dirs, id: \.0) { label, deg in
-                            Button(label) {
-                                wind = WindCondition(speedMph: wind.speedMph, directionDegrees: deg)
-                            }
-                            .buttonStyle(.yardage(abs(wind.directionDegrees - deg) < 1 ? .primary : .secondary, fillsWidth: true))
-                        }
-                    }
-                }
-                .sheetCard()
-
-                Spacer(minLength: 0)
-            }
-            .padding(16)
-            .background(YardageBook.paper)
-            .navigationTitle("Wind")
+            // Plays Like for the approach from the target to the green, the shot the wind matters most for.
+            let plan = shotPlan
+            PlayWindAdjustView(
+                wind: $wind,
+                actualYards: plan.targetToGreenRawYards,
+                playsLikeYards: plan.targetToGreenPlaysLikeYards ?? plan.targetToGreenRawYards,
+                clubCode: plan.recommendedClubShortCode,
+                onBack: { showWindSheet = false }
+            )
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) {
-                playSheetHeader(title: "Wind") { showWindSheet = false }
+                playSheetHeader(title: "Plays Like") { showWindSheet = false }
             }
         }
-        .presentationDetents([.medium])
+    }
+
+    private var voiceNotesSheet: some View {
+        NavigationStack {
+            ScrollView {
+                PlayVoiceNotesView(course: course, courseName: course.displayName, holeNumber: hole.number)
+                    .padding(16)
+            }
+            .background(YardageBook.paper)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                playSheetHeader(title: "Voice Notes") { showVoiceNotes = false }
+            }
+        }
     }
 
     private var scoreSheet: some View {
@@ -1027,6 +1019,20 @@ struct PlayView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    PlayToolsDrawer(
+                        useSketchMap: $useSketchMap,
+                        showDistanceArcs: $showDistanceArcs,
+                        showGreenMapsButton: $showGreenMapsButton,
+                        competitionMode: session.competitionMode,
+                        onOpenGreenMaps: {
+                            showToolsSheet = false
+                            greenStartsInHeatmap = false
+                            showGreenMap = true
+                        },
+                        onVoiceNotes: {
+                            showVoiceNotes = true
+                        }
+                    )
                     toolsCardContent
                     VoiceCaddieBar()
                 }
