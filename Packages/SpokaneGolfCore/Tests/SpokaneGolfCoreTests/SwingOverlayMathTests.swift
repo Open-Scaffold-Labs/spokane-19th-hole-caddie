@@ -208,4 +208,37 @@ final class SwingOverlayMathTests: XCTestCase {
         XCTAssertNil(decoded.swingPlane)
         XCTAssertEqual(decoded.handPath.count, 2)
     }
+
+    func testMarkerLabelsStayClearOfPoseBonesAndHandPathOnTheSampleSwing() throws {
+        for style in [SampleSwingSequence.Style.earlyExtension, .clean] {
+            let capture = SampleSwingSequence.capture(style)
+            let report = try SwingBiomechanicsAnalyzer.analyze(capture, cameraView: .downTheLine)
+            let split = SwingOverlayMath.splitHandPath(handPath: report.overlay.handPath, keyframes: report.keyframes)
+            let frame = capture.frames[report.keyframes.address]
+            // Label sizes for a ~260 x 460 pt canvas.
+            let sizes: [SwingKeyframePhase: NormalizedPoint] = [
+                .address: NormalizedPoint(x: 0.20, y: 0.036),
+                .top: NormalizedPoint(x: 0.12, y: 0.036),
+                .impact: NormalizedPoint(x: 0.18, y: 0.036),
+                .finish: NormalizedPoint(x: 0.16, y: 0.036),
+            ]
+            let obstacles = SwingOverlayMath.labelObstacles(frame: frame, split: split, plane: report.overlay.swingPlane)
+            XCTAssertFalse(obstacles.isEmpty)
+            let placed = SwingOverlayMath.layoutMarkerLabels(markers: split.markers, labelSizes: sizes, margin: 0.02, obstacles: obstacles)
+            XCTAssertEqual(placed.count, 4)
+            for item in placed {
+                XCTAssertEqual(SwingOverlayMath.obstacleHits(item.rect, obstacles: obstacles, padding: 0.004), 0,
+                               "\(item.text) label crosses a drawn line")
+                XCTAssertGreaterThanOrEqual(item.rect.minX, 0.02 - 1e-6)
+                XCTAssertLessThanOrEqual(item.rect.maxX, 0.98 + 1e-6)
+                XCTAssertGreaterThanOrEqual(item.rect.minY, 0.02 - 1e-6)
+                XCTAssertLessThanOrEqual(item.rect.maxY, 0.98 + 1e-6)
+            }
+            for i in 0..<placed.count {
+                for j in (i + 1)..<placed.count {
+                    XCTAssertFalse(placed[i].rect.intersects(placed[j].rect), "\(placed[i].text) and \(placed[j].text) overlap")
+                }
+            }
+        }
+    }
 }

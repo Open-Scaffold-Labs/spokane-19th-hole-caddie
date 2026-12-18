@@ -59,6 +59,58 @@ final class SwingCoachModel {
         SwingExportDocument.removeStaleTemporaryFiles()
     }
 
+    /// Screenshot/UI-test launch argument: seeds two built-in sample swings into a separate on-phone history folder and
+    /// opens the later one compared with the earlier one. Never touches the golfer's real swing history, and saves no video.
+    static let seedComparisonArgument = "-uiTestSwingSampleComparison"
+    /// Screenshot/UI-test launch argument: shows the playback overlay (pose and hand path drawn up to a moment in the
+    /// downswing) on the built-in sample swing, drawn on the plain sheet because the sample has no video.
+    static let playbackPreviewArgument = "-uiTestSwingPlaybackPreview"
+
+    /// Set by the playback-preview launch argument: seconds into the sample clip the overlay is drawn up to.
+    private(set) var playbackPreviewTime: Double?
+    /// The screenshot history folder, when the comparison launch argument seeded it.
+    private var seededStore: SwingHistoryStore?
+    private var activeStore: SwingHistoryStore { seededStore ?? historyStore }
+
+    nonisolated static func screenshotHistoryStore() -> SwingHistoryStore {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return SwingHistoryStore(directory: base.appendingPathComponent("SwingHistoryScreenshots", isDirectory: true))
+    }
+
+    /// Applies the screenshot launch arguments above. Does nothing unless one of them is present.
+    func applyScreenshotLaunchArguments(_ arguments: [String] = ProcessInfo.processInfo.arguments) {
+        let wantsComparison = arguments.contains(Self.seedComparisonArgument)
+        let wantsPlayback = arguments.contains(Self.playbackPreviewArgument)
+        guard wantsComparison || wantsPlayback else { return }
+        if wantsComparison {
+            let store = Self.screenshotHistoryStore()
+            store.deleteAll()
+            let earlierCapture = SampleSwingSequence.capture(.clean)
+            let laterCapture = SampleSwingSequence.capture(.earlyExtension)
+            if let earlierReport = try? SwingBiomechanicsAnalyzer.analyze(earlierCapture),
+               let laterReport = try? SwingBiomechanicsAnalyzer.analyze(laterCapture) {
+                let earlier = SwingHistoryEntry(savedAt: Date(timeIntervalSinceNow: -86_400 * 7), report: earlierReport,
+                                                capture: earlierCapture, appVersion: appVersion, appBuild: appBuild)
+                let later = SwingHistoryEntry(report: laterReport, capture: laterCapture, appVersion: appVersion, appBuild: appBuild)
+                try? store.save(earlier)
+                try? store.save(later)
+                seededStore = store
+                history = store.list()
+                apply(later.capture, report: later.report, stills: [:])
+                currentEntry = later
+                isReopened = true
+                comparedEntry = store.load(earlier.id)
+            }
+        }
+        if wantsPlayback, let report {
+            let kf = report.keyframes
+            let top = capture.frames[kf.top].timestamp
+            let impact = capture.frames[kf.impact].timestamp
+            playbackPreviewTime = top + (impact - top) * 0.55
+        }
+    }
+
     nonisolated static func defaultHistoryStore() -> SwingHistoryStore {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
@@ -116,7 +168,7 @@ final class SwingCoachModel {
             comparedEntry = nil
             return
         }
-        guard id != currentEntry?.id, let entry = historyStore.load(id) else {
+        guard id != currentEntry?.id, let entry = activeStore.load(id) else {
             comparedEntry = nil
             return
         }
@@ -162,6 +214,7 @@ final class SwingCoachModel {
 
     /// Reads the saved list off the main thread. Cheap to call again.
     func refreshHistory() async {
+        if seededStore != nil { return }
         let store = historyStore
         let rows = await Task.detached(priority: .utility) { store.list() }.value
         history = rows

@@ -27,6 +27,17 @@ public struct SwingCubicSegment: Equatable, Sendable {
     }
 }
 
+/// A straight line the label layout should keep clear of (a skeleton bone, a hand-path chord, the swing plane).
+public struct SwingLineSegment: Equatable, Sendable {
+    public let start: NormalizedPoint
+    public let end: NormalizedPoint
+
+    public init(start: NormalizedPoint, end: NormalizedPoint) {
+        self.start = start
+        self.end = end
+    }
+}
+
 /// One key-position marker on the hand path curve.
 public struct SwingPathMarker: Equatable, Sendable {
     public let phase: SwingKeyframePhase
@@ -293,15 +304,17 @@ public enum SwingOverlayMath {
 
     // MARK: 4. Key-position marker label layout
 
-    /// Places small labels for Address, Top, Impact and Finish inside the frame and clear of each other.
+    /// Places small labels for Address, Top, Impact and Finish inside the frame, clear of each other and clear of
+    /// the drawn lines in `obstacles` (pose bones, hand-path chords, swing plane). Labels may sit a little away from
+    /// their marker; the canvas joins them with a short leader tick.
     public static func layoutMarkerLabels(
         markers: [SwingPathMarker],
         labelSizes: [SwingKeyframePhase: NormalizedPoint],
-        margin: Double = 0.02
+        margin: Double = 0.02,
+        obstacles: [SwingLineSegment] = []
     ) -> [SwingPlacedLabel] {
         var placed: [SwingPlacedLabel] = []
-        let gap = 0.012
-        let pad = 0.008
+        let pad = 0.010
 
         for marker in markers {
             let size = labelSizes[marker.phase] ?? NormalizedPoint(x: 0.16, y: 0.05)
@@ -309,36 +322,40 @@ public enum SwingOverlayMath {
             let h = min(size.y, max(0.02, 1.0 - 2 * margin))
             let p = marker.point
 
-            let candidates: [(Double, Double)] = [
-                (p.x + gap, p.y - h - gap),             // top-right
-                (p.x - w - gap, p.y - h - gap),         // top-left
-                (p.x + gap, p.y + gap),                 // bottom-right
-                (p.x - w - gap, p.y + gap),             // bottom-left
-                (p.x - w / 2, p.y - h - gap * 1.4),     // above
-                (p.x - w / 2, p.y + gap * 1.4),         // below
-                (p.x + gap * 1.6, p.y - h / 2),         // right
-                (p.x - w - gap * 1.6, p.y - h / 2),     // left
-                (p.x + gap * 2.2, p.y - h * 1.8),       // far top-right
-                (p.x - w - gap * 2.2, p.y - h * 1.8),   // far top-left
-                (p.x + gap * 2.2, p.y + h * 0.9),       // far bottom-right
-                (p.x - w - gap * 2.2, p.y + h * 0.9),   // far bottom-left
-            ]
+            var candidates: [(Double, Double)] = []
+            // Several rings of offsets around the marker, eight directions each, so a label can step away from lines.
+            for ring in [0.012, 0.030, 0.052, 0.078, 0.108, 0.140] {
+                let cx = p.x - w / 2
+                let cy = p.y - h / 2
+                candidates.append((cx, p.y - h - ring))          // above
+                candidates.append((cx, p.y + ring))              // below
+                candidates.append((p.x + ring, cy))              // right
+                candidates.append((p.x - w - ring, cy))          // left
+                candidates.append((p.x + ring * 0.8, p.y - h - ring * 0.8))      // top-right
+                candidates.append((p.x - w - ring * 0.8, p.y - h - ring * 0.8))  // top-left
+                candidates.append((p.x + ring * 0.8, p.y + ring * 0.8))          // bottom-right
+                candidates.append((p.x - w - ring * 0.8, p.y + ring * 0.8))      // bottom-left
+            }
 
-            var bestRect = clampedRect(x: p.x + gap, y: p.y - h - gap, w: w, h: h, margin: margin)
+            var bestRect = clampedRect(x: p.x + 0.012, y: p.y - h - 0.012, w: w, h: h, margin: margin)
             var bestScore = Double.infinity
 
             for (cx, cy) in candidates {
                 let rect = clampedRect(x: cx, y: cy, w: w, h: h, margin: margin)
                 var score = 0.0
                 for other in placed {
-                    score += rect.overlapArea(with: other.rect, padding: pad) * 1000.0
+                    if rect.intersects(other.rect, padding: pad) {
+                        score += 2000.0 + rect.overlapArea(with: other.rect, padding: pad) * 1000.0
+                    }
                 }
-                for m in markers where m.phase != marker.phase {
-                    if rect.contains(m.point, padding: 0.012) { score += 5.0 }
+                score += obstacleHits(rect, obstacles: obstacles, padding: 0.008) * 60.0
+                for m in markers {
+                    if rect.contains(m.point, padding: 0.016) { score += m.phase == marker.phase ? 40.0 : 30.0 }
                 }
-                if rect.contains(p, padding: 0.004) { score += 2.0 }
                 let center = NormalizedPoint(x: rect.x + rect.width / 2, y: rect.y + rect.height / 2)
-                score += distance(center, p) * 0.5
+                score += distance(center, p) * 3.0
+                // Prefer the candidate that was not pushed by the frame clamp (keeps labels beside their marker).
+                score += (abs(rect.x - cx) + abs(rect.y - cy)) * 4.0
                 if score < bestScore {
                     bestScore = score
                     bestRect = rect
@@ -388,6 +405,56 @@ public enum SwingOverlayMath {
         }
 
         return placed
+    }
+
+    /// Number of sample points along the obstacle lines that fall inside the padded label rectangle.
+    static func obstacleHits(_ rect: SwingNormalizedRect, obstacles: [SwingLineSegment], padding: Double) -> Double {
+        guard !obstacles.isEmpty else { return 0 }
+        var hits = 0.0
+        for seg in obstacles {
+            let len = distance(seg.start, seg.end)
+            let steps = max(1, Int((len / 0.006).rounded(.up)))
+            for s in 0...steps {
+                let t = Double(s) / Double(steps)
+                let q = NormalizedPoint(x: seg.start.x + (seg.end.x - seg.start.x) * t,
+                                        y: seg.start.y + (seg.end.y - seg.start.y) * t)
+                if rect.contains(q, padding: padding) { hits += 1 }
+            }
+        }
+        return hits
+    }
+
+    /// Lines the key-position labels should avoid: every pose bone of `frame`, the hand path chords, the comparison
+    /// path chords and the swing plane line.
+    public static func labelObstacles(
+        frame: SwingPoseFrame?,
+        split: SwingSplitHandPath?,
+        comparison: SwingComparisonPath? = nil,
+        plane: SwingPlaneLine? = nil
+    ) -> [SwingLineSegment] {
+        var out: [SwingLineSegment] = []
+        if let frame {
+            for (a, b) in SwingJoint.skeletonBones {
+                if let pa = frame[a], let pb = frame[b] { out.append(SwingLineSegment(start: pa, end: pb)) }
+            }
+            if let nose = frame.head, let shoulders = frame.shoulderCenter {
+                out.append(SwingLineSegment(start: shoulders, end: nose))
+            }
+        }
+        func chords(_ pts: [NormalizedPoint]) {
+            guard pts.count > 1 else { return }
+            for i in 0..<(pts.count - 1) { out.append(SwingLineSegment(start: pts[i], end: pts[i + 1])) }
+        }
+        if let split {
+            chords(split.backswing)
+            chords(split.downswing)
+        }
+        if let comparison {
+            chords(comparison.backswing)
+            chords(comparison.downswing)
+        }
+        if let plane { out.append(SwingLineSegment(start: plane.start, end: plane.end)) }
+        return out
     }
 
     private static func clampedRect(x: Double, y: Double, w: Double, h: Double, margin: Double) -> SwingNormalizedRect {

@@ -263,7 +263,13 @@ struct SwingOverlayCanvas: View {
             )
         }
 
-        let placed = SwingOverlayMath.layoutMarkerLabels(markers: markers, labelSizes: sizes, margin: 0.02)
+        let obstacles = SwingOverlayMath.labelObstacles(
+            frame: frame,
+            split: effectiveSplitPath,
+            comparison: comparison,
+            plane: visible.contains(.swingPlane) ? effectiveSwingPlane : nil
+        )
+        let placed = SwingOverlayMath.layoutMarkerLabels(markers: markers, labelSizes: sizes, margin: 0.02, obstacles: obstacles)
 
         for item in placed {
             let dotCenter = point(item.anchor, rect)

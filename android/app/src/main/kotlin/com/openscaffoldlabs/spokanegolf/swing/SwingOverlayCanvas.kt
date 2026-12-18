@@ -126,7 +126,13 @@ fun SwingOverlayCanvas(
             }
             if (SwingOverlayKind.SKELETON in visible) skeleton(frame, halo)
             if (SwingOverlayKind.HAND_PATH in visible && effectiveSplit != null) {
-                drawKeyPositionMarkers(effectiveSplit.markers, phase, isOverVideo, halo, measurer)
+                drawKeyPositionMarkers(
+                effectiveSplit.markers, phase, isOverVideo, halo, measurer,
+                frame = frame,
+                split = effectiveSplit,
+                comparison = comparison,
+                plane = if (SwingOverlayKind.SWING_PLANE in visible) effectivePlane else null,
+            )
             }
             if (SwingOverlayKind.HIP_SHIFT_ARROW in visible && (phase == SwingKeyframePhase.IMPACT || phase == SwingKeyframePhase.FINISH)) {
                 hipShift(overlay, hipShiftLabel, halo, measurer)
@@ -340,6 +346,10 @@ private fun DrawScope.drawKeyPositionMarkers(
     isOverVideo: Boolean,
     halo: Boolean,
     m: TextMeasurer,
+    frame: SwingPoseFrame?,
+    split: SwingSplitHandPath?,
+    comparison: SwingComparisonPath?,
+    plane: SwingPlaneLine?,
 ) {
     if (markers.isEmpty() || size.width <= 1f || size.height <= 1f) return
     val layouts = HashMap<SwingKeyframePhase, TextLayoutResult>()
@@ -357,7 +367,8 @@ private fun DrawScope.drawKeyPositionMarkers(
         )
     }
 
-    val placed = SwingOverlayMath.layoutMarkerLabels(markers, sizes, margin = 0.02)
+    val obstacles = SwingOverlayMath.labelObstacles(frame, split, comparison, plane)
+    val placed = SwingOverlayMath.layoutMarkerLabels(markers, sizes, margin = 0.02, obstacles = obstacles)
     for (item in placed) {
         val dotCenter = pt(item.anchor)
         val color = markerColor(item.phase)
