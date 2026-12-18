@@ -162,6 +162,12 @@ final class SwingCoachModel {
         return SwingOverlayMath.alignedComparison(current: currentSplit, reference: refSplit, label: label)
     }
 
+    /// Short date of the earlier swing being compared, for the compact legend caption ("Earlier swing · Dec 10").
+    var comparisonShortLabel: String? {
+        guard comparisonPath != nil, let compared = comparedEntry else { return nil }
+        return compared.savedAt.formatted(.dateTime.month(.abbreviated).day())
+    }
+
     /// Overlays an earlier saved swing on the current hand path, or clears it if already selected.
     func compareEntry(_ id: UUID) {
         if comparedEntry?.id == id {

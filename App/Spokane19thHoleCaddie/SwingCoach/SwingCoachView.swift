@@ -101,7 +101,7 @@ struct SwingCoachView: View {
     // MARK: Left: the swing itself
 
     private var studyColumn: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             if showsSections {
                 SwingSectionsList()
             }
@@ -237,13 +237,14 @@ struct SwingCoachView: View {
                     showHandPath: coach.session.visibleOverlays.contains(.handPath),
                     showSwingPlane: coach.session.visibleOverlays.contains(.swingPlane) && coach.resolvedSwingPlane != nil,
                     comparisonLabel: coach.comparisonPath?.label,
+                    comparisonShortLabel: coach.comparisonShortLabel,
                     onClearComparison: { coach.clearComparison() }
                 )
+                if !coach.comparableHistory.isEmpty {
+                    compareBar
+                }
             }
 
-            if !coach.comparableHistory.isEmpty {
-                compareBar
-            }
         })
     }
 
@@ -281,7 +282,8 @@ struct SwingCoachView: View {
                 SwingOverlayLegend(
                     showHandPath: true,
                     showSwingPlane: coach.session.visibleOverlays.contains(.swingPlane) && coach.resolvedSwingPlane != nil,
-                    comparisonLabel: coach.comparisonPath?.label
+                    comparisonLabel: coach.comparisonPath?.label,
+                    comparisonShortLabel: coach.comparisonShortLabel
                 )
             }
         }
@@ -330,6 +332,8 @@ struct SwingCoachView: View {
                 Image(systemName: "line.diagonal")
                 Text(coach.comparedEntry == nil ? "Compare with saved swing" : "Change compared swing")
                     .font(.system(.footnote, weight: .semibold))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.down")
                     .font(.caption2)
