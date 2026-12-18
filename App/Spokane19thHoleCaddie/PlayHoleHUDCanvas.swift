@@ -398,7 +398,12 @@ enum PlayHUDCalloutLayout {
     static func teeShotCenter(plan: HoleShotPlan, size: CGSize) -> CGPoint {
         let w = size.width, h = size.height
         let mid = CGPoint(x: w * plan.teeToTargetMidpoint.x, y: h * plan.teeToTargetMidpoint.y)
-        return CGPoint(x: min(max(mid.x + 58, 96), max(96, w - 138)),
+        // Portrait: the floating right rail (68 pt wide, 10 pt from the edge) must not cover the Plays Like pill.
+        // Keep the callout's right edge at least 6 pt left of the rail. On the wide layout the rail lives in the
+        // trailing pane, so the map keeps the old limit.
+        let railInset: CGFloat = w < 600 ? 68 + 10 + 6 : 63
+        let maxX = max(96, w - railInset - teeShotSize.width / 2)
+        return CGPoint(x: min(max(mid.x + 58, 96), maxX),
                        y: min(max(mid.y, 160), max(160, h - 118)))
     }
 

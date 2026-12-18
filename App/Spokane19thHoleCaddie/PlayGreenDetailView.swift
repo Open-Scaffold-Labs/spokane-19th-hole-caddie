@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import SpokaneGolfCore
 
 /// Green Maps detail for the Play HUD: the surveyed green elevation grid shown as a 3D Green or a flat Green
@@ -146,7 +147,7 @@ struct PlayGreenDetailView: View {
     }
 
     private func greenCanvas(_ green: SyncSurveyGreen) -> some View {
-        let model = GreenGridModel(grid: green.grid)
+        let model = GreenGridModel(grid: green.grid, outline: green.outline)
         let scale = [0.8, 1.0, 1.35][Int(magnification)]
         return GeometryReader { proxy in
             let size = proxy.size
@@ -228,8 +229,16 @@ struct GreenGridModel {
     let maxHeight: Double
     let defaultPin: CGPoint
 
-    init(grid: SyncSurveyGreenGrid) {
+    /// Display edge in grid coordinates (column, row): the boundary of the surveyed on-green cells, with only the
+    /// one-cell stair steps rounded. It follows the surveyed green shape (lobes, flat edges, notches). Empty when
+    /// the grid has no on-green cells.
+    let outlineGrid: [CGPoint]
+
+    init(grid: SyncSurveyGreenGrid, outline: SyncSurveyGeometry? = nil) {
         self.grid = grid
+        // Follow the surveyed outline itself. Only when the survey has no outline, trace the surveyed cells.
+        let surveyed = GreenGridModel.outlineInGrid(outline, grid: grid)
+        outlineGrid = surveyed.count >= 3 ? surveyed : GreenGridModel.maskBoundary(grid: grid)
         slopes = SurveyGreenAnalytics.slopes(grid: grid)
         let levels = SurveyGreenAnalytics.contourLevelsCm(grid: grid)
         contoursMinor = levels.filter { !$0.major }.flatMap { SurveyGreenAnalytics.contourSegments(grid: grid, levelCm: $0.level) }
@@ -277,25 +286,284 @@ struct GreenGridModel {
     func drawHeatmap(in context: inout GraphicsContext, size: CGSize, zoom: Double) {
         let l = heatmapLayout(size: size, zoom: zoom)
         context.clip(to: Path(CGRect(origin: .zero, size: size)))
-        for r in 0..<grid.rows {
-            for c in 0..<grid.columns where grid.isGreen(row: r, column: c) {
-                let rect = CGRect(x: l.origin.x + CGFloat(c) * l.cell, y: l.origin.y + CGFloat(r) * l.cell,
-                                  width: l.cell + 0.5, height: l.cell + 0.5)
-                context.fill(Path(rect), with: .color(GreenHeightPalette.color(heightT(row: r, column: c))))
+        if let smooth = smoothedHeatmapImage() {
+            let rect = CGRect(x: l.origin.x, y: l.origin.y,
+                              width: l.cell * CGFloat(grid.columns), height: l.cell * CGFloat(grid.rows))
+            context.draw(Image(decorative: smooth, scale: 1), in: rect)
+        } else {
+            for r in 0..<grid.rows {
+                for c in 0..<grid.columns where grid.isGreen(row: r, column: c) {
+                    let rect = CGRect(x: l.origin.x + CGFloat(c) * l.cell, y: l.origin.y + CGFloat(r) * l.cell,
+                                      width: l.cell + 0.5, height: l.cell + 0.5)
+                    context.fill(Path(rect), with: .color(GreenHeightPalette.color(heightT(row: r, column: c))))
+                }
             }
         }
         func gp(_ column: Double, _ row: Double) -> CGPoint {
             CGPoint(x: l.origin.x + CGFloat(column) * l.cell, y: l.origin.y + CGFloat(row) * l.cell)
         }
-        for s in contoursMinor {
-            var p = Path(); p.move(to: gp(s.fromColumn, s.fromRow)); p.addLine(to: gp(s.toColumn, s.toRow))
-            context.stroke(p, with: .color(.white.opacity(0.45)), lineWidth: 0.6)
-        }
-        for s in contoursMajor {
-            var p = Path(); p.move(to: gp(s.fromColumn, s.fromRow)); p.addLine(to: gp(s.toColumn, s.toRow))
-            context.stroke(p, with: .color(.white.opacity(0.75)), lineWidth: 1.1)
-        }
+        var contourContext = context
+        if let clip = outlinePath({ c, r in gp(c, r) }) { contourContext.clip(to: clip) }
+        contourContext.stroke(contourPath(contoursMinor, gp), with: .color(.white.opacity(0.45)), lineWidth: 0.6)
+        contourContext.stroke(contourPath(contoursMajor, gp), with: .color(.white.opacity(0.75)), lineWidth: 1.1)
         drawArrows(in: &context) { c, r in gp(c, r) }
+    }
+
+    /// Display-only smoothing of the surveyed grid: bilinear heights between cell centres, and a green edge taken
+    /// from the interpolated green mask so the outline is not stair-stepped. Heights are never invented outside the
+    /// surveyed cells; off-green samples stay transparent.
+    func smoothedHeatmapImage(samplesPerCell: Int = 4) -> CGImage? {
+        let rows = grid.rows, cols = grid.columns
+        guard rows > 0, cols > 0 else { return nil }
+        let k = max(1, samplesPerCell)
+        let width = cols * k, height = rows * k
+        func mask(_ r: Int, _ c: Int) -> Double {
+            guard r >= 0, r < rows, c >= 0, c < cols else { return 0 }
+            return grid.isGreen(row: r, column: c) ? 1 : 0
+        }
+        func heightOrNil(_ r: Int, _ c: Int) -> Double? {
+            guard r >= 0, r < rows, c >= 0, c < cols, grid.isGreen(row: r, column: c),
+                  let h = grid.height(row: r, column: c) else { return nil }
+            return Double(h)
+        }
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        for py in 0..<height {
+            let gy = (Double(py) + 0.5) / Double(k) - 0.5
+            let r0 = Int(floor(gy)), fy = gy - Double(r0)
+            for px in 0..<width {
+                let gx = (Double(px) + 0.5) / Double(k) - 0.5
+                let c0 = Int(floor(gx)), fx = gx - Double(c0)
+                let corners = [(r0, c0, (1 - fx) * (1 - fy)), (r0, c0 + 1, fx * (1 - fy)),
+                               (r0 + 1, c0, (1 - fx) * fy), (r0 + 1, c0 + 1, fx * fy)]
+                var m = 0.0, hSum = 0.0, hW = 0.0
+                for (r, c, wgt) in corners {
+                    m += mask(r, c) * wgt
+                    if let h = heightOrNil(r, c) { hSum += h * wgt; hW += wgt }
+                }
+                let inside: Bool
+                if outlineGrid.count >= 3 {
+                    // Column/row sample position: pixel centre in grid units.
+                    inside = Self.contains(outlineGrid, x: (Double(px) + 0.5) / Double(k), y: (Double(py) + 0.5) / Double(k))
+                } else {
+                    inside = m >= 0.5
+                }
+                guard inside else { continue }
+                var h: Double
+                if hW > 0 {
+                    h = hSum / hW
+                } else if let near = nearestGreenHeight(column: (Double(px) + 0.5) / Double(k), row: (Double(py) + 0.5) / Double(k)) {
+                    h = near
+                } else { continue }
+                let t = maxHeight > minHeight ? (h - minHeight) / (maxHeight - minHeight) : 0.5
+                let ui = UIColor(GreenHeightPalette.color(t))
+                var cr: CGFloat = 0, cg: CGFloat = 0, cb: CGFloat = 0, ca: CGFloat = 0
+                ui.getRed(&cr, green: &cg, blue: &cb, alpha: &ca)
+                let i = (py * width + px) * 4
+                pixels[i] = UInt8(max(0, min(255, cr * 255)))
+                pixels[i + 1] = UInt8(max(0, min(255, cg * 255)))
+                pixels[i + 2] = UInt8(max(0, min(255, cb * 255)))
+                pixels[i + 3] = 255
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                       space: CGColorSpaceCreateDeviceRGB(),
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
+    /// Joins contour segments into polylines, drops tiny closed loops (single-cell rings that read as pale squares),
+    /// and rounds the remaining lines for display. Levels and positions still come from the surveyed grid.
+    func contourPath(_ segments: [SurveyGreenAnalytics.ContourSegment], _ map: (Double, Double) -> CGPoint) -> Path {
+        struct Key: Hashable { let x: Int; let y: Int }
+        func key(_ c: Double, _ r: Double) -> Key { Key(x: Int((c * 1000).rounded()), y: Int((r * 1000).rounded())) }
+        var pts: [Key: (Double, Double)] = [:]
+        var adj: [Key: [Int]] = [:]
+        for (i, s) in segments.enumerated() {
+            let a = key(s.fromColumn, s.fromRow), b = key(s.toColumn, s.toRow)
+            pts[a] = (s.fromColumn, s.fromRow); pts[b] = (s.toColumn, s.toRow)
+            adj[a, default: []].append(i); adj[b, default: []].append(i)
+        }
+        var used = [Bool](repeating: false, count: segments.count)
+        func other(_ i: Int, _ k: Key) -> Key {
+            let s = segments[i]
+            let a = key(s.fromColumn, s.fromRow)
+            return a == k ? key(s.toColumn, s.toRow) : a
+        }
+        var path = Path()
+        let starts = adj.keys.sorted { ($0.y, $0.x) < ($1.y, $1.x) }
+        // Open chains first (endpoints), then closed loops.
+        let ordered = starts.filter { adj[$0]!.count == 1 } + starts.filter { adj[$0]!.count != 1 }
+        for start in ordered {
+            for first in adj[start]! where !used[first] {
+                var chain: [Key] = [start]
+                var cur = start, seg = first
+                while true {
+                    used[seg] = true
+                    let nxt = other(seg, cur)
+                    chain.append(nxt)
+                    cur = nxt
+                    guard let candidates = adj[cur], let next = candidates.first(where: { !used[$0] }) else { break }
+                    if cur == start { break }
+                    seg = next
+                }
+                let closed = chain.count > 3 && chain.first == chain.last
+                var length = 0.0
+                for i in 1..<chain.count {
+                    let a = pts[chain[i - 1]]!, b = pts[chain[i]]!
+                    length += hypot(b.0 - a.0, b.1 - a.1)
+                }
+                if closed && length < 6 { continue }
+                let mapped = chain.map { k -> CGPoint in let p = pts[k]!; return map(p.0, p.1) }
+                guard mapped.count >= 2 else { continue }
+                if mapped.count == 2 {
+                    path.move(to: mapped[0]); path.addLine(to: mapped[1]); continue
+                }
+                // Midpoint quadratic smoothing.
+                if closed {
+                    let m0 = CGPoint(x: (mapped[0].x + mapped[1].x) / 2, y: (mapped[0].y + mapped[1].y) / 2)
+                    path.move(to: m0)
+                    for i in 1..<mapped.count {
+                        let cur = mapped[i], nxt = mapped[(i + 1) % (mapped.count - 1)]
+                        let mid = CGPoint(x: (cur.x + nxt.x) / 2, y: (cur.y + nxt.y) / 2)
+                        path.addQuadCurve(to: mid, control: cur)
+                    }
+                } else {
+                    path.move(to: mapped[0])
+                    for i in 1..<(mapped.count - 1) {
+                        let cur = mapped[i], nxt = mapped[i + 1]
+                        let mid = CGPoint(x: (cur.x + nxt.x) / 2, y: (cur.y + nxt.y) / 2)
+                        path.addQuadCurve(to: mid, control: cur)
+                    }
+                    path.addLine(to: mapped[mapped.count - 1])
+                }
+            }
+        }
+        return path
+    }
+
+    /// Nearest surveyed on-green height to a grid position, used only to colour the thin strip between the
+    /// raster mask edge and the surveyed outline. No new heights are created.
+    private func nearestGreenHeight(column: Double, row: Double) -> Double? {
+        var best: Double?, bestD = Double.greatestFiniteMagnitude
+        for r in 0..<grid.rows {
+            for c in 0..<grid.columns where grid.isGreen(row: r, column: c) {
+                guard let h = grid.height(row: r, column: c) else { continue }
+                let d = pow(Double(c) + 0.5 - column, 2) + pow(Double(r) + 0.5 - row, 2)
+                if d < bestD { bestD = d; best = Double(h) }
+            }
+        }
+        return best
+    }
+
+    static func contains(_ poly: [CGPoint], x: Double, y: Double) -> Bool {
+        var inside = false
+        var j = poly.count - 1
+        for i in 0..<poly.count {
+            let pi = poly[i], pj = poly[j]
+            if (Double(pi.y) > y) != (Double(pj.y) > y),
+               x < Double(pj.x - pi.x) * (y - Double(pi.y)) / Double(pj.y - pi.y) + Double(pi.x) {
+                inside.toggle()
+            }
+            j = i
+        }
+        return inside
+    }
+
+    /// Traces the outer boundary of the surveyed on-green cells (cell edges shared with off-green cells), then
+    /// rounds the stair steps with two Chaikin passes. Chaikin moves each corner by at most a quarter cell, so the
+    /// surveyed shape stays; only the one-cell steps become a smooth curve.
+    static func maskBoundary(grid: SyncSurveyGreenGrid) -> [CGPoint] {
+        let rows = grid.rows, cols = grid.columns
+        func green(_ r: Int, _ c: Int) -> Bool { r >= 0 && r < rows && c >= 0 && c < cols && grid.isGreen(row: r, column: c) }
+        struct Key: Hashable { let x: Int; let y: Int }
+        var next: [Key: [Key]] = [:]
+        for r in 0..<rows {
+            for c in 0..<cols where green(r, c) {
+                // Directed so the green stays on the left in grid coordinates (y down): consistent winding.
+                if !green(r - 1, c) { next[Key(x: c, y: r), default: []].append(Key(x: c + 1, y: r)) }
+                if !green(r, c + 1) { next[Key(x: c + 1, y: r), default: []].append(Key(x: c + 1, y: r + 1)) }
+                if !green(r + 1, c) { next[Key(x: c + 1, y: r + 1), default: []].append(Key(x: c, y: r + 1)) }
+                if !green(r, c - 1) { next[Key(x: c, y: r + 1), default: []].append(Key(x: c, y: r)) }
+            }
+        }
+        var best: [Key] = []
+        var visitedStarts = Set<Key>()
+        for start in next.keys where !visitedStarts.contains(start) {
+            var loop: [Key] = [start]
+            var cur = start
+            var guardCount = 0
+            while guardCount < 100_000 {
+                guardCount += 1
+                guard var outs = next[cur], !outs.isEmpty else { break }
+                let nxt = outs.removeFirst()
+                next[cur] = outs
+                if nxt == start { break }
+                loop.append(nxt)
+                cur = nxt
+            }
+            for k in loop { visitedStarts.insert(k) }
+            if loop.count > best.count { best = loop }
+        }
+        guard best.count >= 4 else { return [] }
+        // Drop collinear points so long straight surveyed edges stay straight.
+        var pts: [CGPoint] = []
+        let n = best.count
+        for i in 0..<n {
+            let a = best[(i + n - 1) % n], b = best[i], c = best[(i + 1) % n]
+            if (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) != 0 { pts.append(CGPoint(x: b.x, y: b.y)) }
+        }
+        guard pts.count >= 3 else { return [] }
+        for _ in 0..<2 {
+            var out: [CGPoint] = []
+            for i in 0..<pts.count {
+                let a = pts[i], b = pts[(i + 1) % pts.count]
+                out.append(CGPoint(x: 0.75 * a.x + 0.25 * b.x, y: 0.75 * a.y + 0.25 * b.y))
+                out.append(CGPoint(x: 0.25 * a.x + 0.75 * b.x, y: 0.25 * a.y + 0.75 * b.y))
+            }
+            pts = out
+        }
+        return pts
+    }
+
+    /// Maps the surveyed outline (lng/lat) into grid coordinates using the grid's corner coordinates, then lightly
+    /// rounds the corners (one Chaikin pass) so the drawn edge keeps the surveyed shape.
+    static func outlineInGrid(_ outline: SyncSurveyGeometry?, grid: SyncSurveyGreenGrid) -> [CGPoint] {
+        guard let ring = outline?.polygons.first?.first, ring.count >= 4 else { return [] }
+        let c = grid.cornersLngLat
+        guard c.nw.count >= 2, c.ne.count >= 2, c.sw.count >= 2 else { return [] }
+        let ax = c.ne[0] - c.nw[0], ay = c.ne[1] - c.nw[1]
+        let bx = c.sw[0] - c.nw[0], by = c.sw[1] - c.nw[1]
+        let det = ax * by - ay * bx
+        guard abs(det) > 1e-18 else { return [] }
+        var pts: [CGPoint] = ring.map { p in
+            let px = p.longitude - c.nw[0], py = p.latitude - c.nw[1]
+            let u = (px * by - py * bx) / det, v = (ax * py - ay * px) / det
+            return CGPoint(x: u * Double(grid.columns), y: v * Double(grid.rows))
+        }
+        if let f = pts.first, let l = pts.last, abs(f.x - l.x) < 1e-9, abs(f.y - l.y) < 1e-9 { pts.removeLast() }
+        guard pts.count >= 3 else { return [] }
+        // One light pass only: three passes rounded the 12-point surveyed outline into a near-oval and cut off
+        // its corners. One pass takes the hard corners off without changing the surveyed shape.
+        for _ in 0..<1 {
+            var next: [CGPoint] = []
+            for i in 0..<pts.count {
+                let a = pts[i], b = pts[(i + 1) % pts.count]
+                next.append(CGPoint(x: 0.75 * a.x + 0.25 * b.x, y: 0.75 * a.y + 0.25 * b.y))
+                next.append(CGPoint(x: 0.25 * a.x + 0.75 * b.x, y: 0.25 * a.y + 0.75 * b.y))
+            }
+            pts = next
+        }
+        return pts
+    }
+
+    func outlinePath(_ map: (Double, Double) -> CGPoint) -> Path? {
+        guard outlineGrid.count >= 3 else { return nil }
+        var p = Path()
+        p.move(to: map(Double(outlineGrid[0].x), Double(outlineGrid[0].y)))
+        for q in outlineGrid.dropFirst() { p.addLine(to: map(Double(q.x), Double(q.y))) }
+        p.closeSubpath()
+        return p
     }
 
     // MARK: 3D (oblique view, surveyed heights exaggerated)
@@ -311,7 +579,7 @@ struct GreenGridModel {
         let cols = CGFloat(grid.columns), rows = CGFloat(grid.rows)
         let spanX = (cols + rows) * 0.866
         let spanY = (cols + rows) * 0.5
-        let unit = min(size.width * 0.9 / spanX, size.height * 0.6 / spanY) * CGFloat(zoom)
+        let unit = min(size.width * 0.96 / spanX, size.height * 0.78 / spanY) * CGFloat(zoom)
         let reliefCm = CGFloat(max(maxHeight - minHeight, 1))
         // Exaggerate: the full relief is drawn about as tall as 6 cells.
         let heightScale = unit * 6 / (reliefCm / 10)
@@ -359,6 +627,10 @@ struct GreenGridModel {
         context.clip(to: Path(CGRect(origin: .zero, size: size)))
         let drop = l.unit * 2.0 + CGFloat(maxHeight - minHeight) / 10 * l.heightScale
 
+        if outlineGrid.count >= 3 {
+            drawSmoothThreeD(in: &context, l: l, drop: drop)
+            return
+        }
         // Skirt under the green: front-facing edges of green cells that border off-green cells.
         for r in 0..<grid.rows {
             for c in 0..<grid.columns where grid.isGreen(row: r, column: c) {
@@ -376,8 +648,11 @@ struct GreenGridModel {
                     wall.addLine(to: CGPoint(x: pb.x, y: pb.y + drop))
                     wall.addLine(to: CGPoint(x: pa.x, y: pa.y + drop))
                     wall.closeSubpath()
-                    context.fill(wall, with: .color(Color(white: edge == 1 ? 0.70 : 0.80)))
-                    context.stroke(wall, with: .color(Color(white: 0.55)), lineWidth: 0.5)
+                    // Fill slightly past the shared edge so neighbouring wall pieces meet without hairline gaps,
+                    // and leave the wall unstroked so the skirt reads as one smooth side.
+                    let side = Color(white: edge == 1 ? 0.72 : 0.82)
+                    context.fill(wall, with: .color(side))
+                    context.stroke(wall, with: .color(side), lineWidth: 0.8)
                 }
             }
         }
@@ -396,6 +671,75 @@ struct GreenGridModel {
             }
         }
         drawArrows(in: &context) { c, r in
+            self.project(c, r, rise: self.cornerRise(column: c, row: r, l: l), l: l)
+        }
+    }
+
+    /// 3D view clipped to the surveyed outline: the side is one continuous wall dropped from the outline, shaded
+    /// smoothly by direction, and the top is the smoothed height colours clipped to the same outline.
+    private func drawSmoothThreeD(in context: inout GraphicsContext, l: ThreeDLayout, drop: CGFloat) {
+        let n = outlineGrid.count
+        func top(_ i: Int) -> CGPoint {
+            let q = outlineGrid[(i + n) % n]
+            return project(Double(q.x), Double(q.y), rise: cornerRise(column: Double(q.x), row: Double(q.y), l: l), l: l)
+        }
+        let tops = (0..<n).map { top($0) }
+        // Signed area tells the winding so outward normals can be found.
+        var area = 0.0
+        for i in 0..<n {
+            let a = tops[i], b = tops[(i + 1) % n]
+            area += Double(a.x * b.y - b.x * a.y)
+        }
+        for i in 0..<n {
+            let a = tops[i], b = tops[(i + 1) % n]
+            var nx = Double(b.y - a.y), ny = Double(-b.x + a.x)
+            if area < 0 { nx = -nx; ny = -ny }
+            let len = max(hypot(nx, ny), 1e-6)
+            nx /= len; ny /= len
+            guard ny > -0.15 else { continue } // back-facing sides are hidden by the top
+            // Light from the front-left: front faces lighter, right faces slightly darker.
+            let shade = 0.80 - 0.08 * ny + 0.05 * nx
+            let side = Color(white: min(max(shade, 0.66), 0.86))
+            var wall = Path()
+            wall.move(to: a)
+            wall.addLine(to: b)
+            wall.addLine(to: CGPoint(x: b.x, y: b.y + drop))
+            wall.addLine(to: CGPoint(x: a.x, y: a.y + drop))
+            wall.closeSubpath()
+            context.fill(wall, with: .color(side))
+            context.stroke(wall, with: .color(side), lineWidth: 0.8)
+        }
+
+        guard let clip = outlinePath({ c, r in
+            self.project(c, r, rise: self.cornerRise(column: c, row: r, l: l), l: l)
+        }) else { return }
+        var topContext = context
+        topContext.clip(to: clip)
+        // Surveyed cells carry the colours; the clip trims them to the smooth outline. Cells just outside the
+        // raster mask but inside the outline are coloured from the nearest surveyed on-green height.
+        for r in -1...grid.rows {
+            for c in -1...grid.columns {
+                let onMask = grid.isGreen(row: r, column: c)
+                let centreInside = Self.contains(outlineGrid, x: Double(c) + 0.5, y: Double(r) + 0.5)
+                guard onMask || centreInside else { continue }
+                let corners = [(Double(c), Double(r)), (Double(c + 1), Double(r)), (Double(c + 1), Double(r + 1)), (Double(c), Double(r + 1))]
+                let pts = corners.map { project($0.0, $0.1, rise: cornerRise(column: $0.0, row: $0.1, l: l), l: l) }
+                var quad = Path()
+                quad.move(to: pts[0])
+                for q in pts.dropFirst() { quad.addLine(to: q) }
+                quad.closeSubpath()
+                let t: Double
+                if onMask {
+                    t = heightT(row: r, column: c)
+                } else if let h = nearestGreenHeight(column: Double(c) + 0.5, row: Double(r) + 0.5), maxHeight > minHeight {
+                    t = (h - minHeight) / (maxHeight - minHeight)
+                } else { continue }
+                let color = GreenHeightPalette.color(t)
+                topContext.fill(quad, with: .color(color))
+                topContext.stroke(quad, with: .color(color), lineWidth: 0.6)
+            }
+        }
+        drawArrows(in: &topContext) { c, r in
             self.project(c, r, rise: self.cornerRise(column: c, row: r, l: l), l: l)
         }
     }

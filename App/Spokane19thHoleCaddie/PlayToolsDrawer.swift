@@ -12,7 +12,6 @@ struct PlayToolsDrawer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            CardTitle(text: "Tools")
             Text("Use the pin to add or remove a feature from the map.")
                 .font(YardageBook.caption)
                 .foregroundStyle(YardageBook.quietInk)

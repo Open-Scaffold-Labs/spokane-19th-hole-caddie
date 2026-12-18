@@ -63,6 +63,7 @@ fun SurveySatelliteHoleMap(
     topKeepOutDp: Float = 0f,
     loadTimeoutMs: Long = 12_000,
     onLoadFailed: () -> Unit = {},
+    showArcs: Boolean = true,
 ) {
     val density = LocalDensity.current
     BoxWithConstraints(
@@ -126,7 +127,7 @@ fun SurveySatelliteHoleMap(
             if (!greenCloseUp) {
                 Polyline(points = plan.line.latLngs(), color = SatelliteOverlayColors.White.copy(alpha = 0.75f), width = stroke(1.2f),
                     pattern = listOf(Dash(stroke(4f)), Gap(stroke(5f))), zIndex = 5f)
-                for (arc in plan.arcs) {
+                for (arc in if (showArcs) plan.arcs else emptyList()) {
                     Polyline(points = arc.points.latLngs(), color = SatelliteOverlayColors.White.copy(alpha = 0.6f), width = stroke(1f),
                         pattern = listOf(Dash(stroke(2f)), Gap(stroke(3f))), zIndex = 5f)
                 }

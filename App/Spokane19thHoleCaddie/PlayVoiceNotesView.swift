@@ -174,8 +174,9 @@ struct PlayVoiceNotesView: View {
                 .accessibilityIdentifier("play.voiceNotes.discard")
             }
         }
-        .padding(12)
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(YardageBook.ink, lineWidth: 1))
+        .padding(.vertical, 12)
+        .overlay(alignment: .top) { Rectangle().fill(YardageBook.hairline).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(YardageBook.hairline).frame(height: 1) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("play.voiceNotes.confirmation")
         .id("play.voiceNotes.confirmation")

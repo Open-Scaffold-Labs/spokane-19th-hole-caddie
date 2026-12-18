@@ -74,21 +74,27 @@ struct PlayWindAdjustView: View {
 
                     Divider().overlay(YardageBook.hairline)
 
-                    HStack(spacing: 10) {
-                        Text("Current Conditions")
-                            .font(YardageBook.text(.subheadline, weight: .semibold))
-                            .foregroundStyle(YardageBook.ink)
-                        Spacer(minLength: 0)
-                        Text("\(wind.speedMph) mph")
-                            .font(YardageBook.text(.subheadline, weight: .bold).monospacedDigit())
-                        Image(systemName: "arrow.up")
-                            .rotationEffect(.degrees(wind.directionDegrees))
-                            .accessibilityHidden(true)
-                        Text(wind.directionLabel)
-                            .font(YardageBook.text(.subheadline, weight: .semibold))
-                        let delta = playsLikeYards - actualYards
-                        Text("\(delta > 0 ? "+" : "")\(delta) yds")
-                            .font(YardageBook.text(.subheadline, weight: .bold).monospacedDigit())
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 10) {
+                            Text("Current Conditions")
+                                .font(YardageBook.text(.subheadline, weight: .semibold))
+                                .foregroundStyle(YardageBook.ink)
+                            Spacer(minLength: 0)
+                            Text("\(wind.speedMph) mph")
+                                .font(YardageBook.text(.subheadline, weight: .bold).monospacedDigit())
+                            let delta = playsLikeYards - actualYards
+                            Text("\(delta > 0 ? "+" : "")\(delta) yds")
+                                .font(YardageBook.text(.subheadline, weight: .bold).monospacedDigit())
+                                .frame(minWidth: 64, alignment: .trailing)
+                        }
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.up")
+                                .rotationEffect(.degrees(wind.directionDegrees))
+                                .accessibilityHidden(true)
+                            Text(wind.directionLabel)
+                                .font(YardageBook.text(.subheadline, weight: .semibold))
+                                .lineLimit(1)
+                        }
                     }
                     .foregroundStyle(YardageBook.ink)
                     .accessibilityElement(children: .combine)
@@ -113,6 +119,8 @@ struct PlayWindAdjustView: View {
                 .font(YardageBook.caption)
                 .foregroundStyle(YardageBook.quietInk)
                 .multilineTextAlignment(.center)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text(value)
                     .font(YardageBook.heading(.title2).monospacedDigit())
