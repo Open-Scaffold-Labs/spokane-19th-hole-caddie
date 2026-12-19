@@ -34,6 +34,8 @@ jobs:
         working-directory: Packages/SpokaneGolfCore
         shell: bash
         run: grep -E "Executed [0-9]+ tests" swift-test.log | tail -n 1 | tee -a "$GITHUB_STEP_SUMMARY" || true
+      - name: Parse the iOS swing UI sources (syntax only)
+        run: swiftc -frontend -parse App/Spokane19thHoleCaddie/SwingCoach/*.swift App/Spokane19thHoleCaddie/AppRootView.swift App/Spokane19thHoleCaddie/MainTabView.swift App/Spokane19thHoleCaddieUITests/Spokane19thHoleCaddieUITests.swift
       # The app target needs Xcode, so build App/Spokane19thHoleCaddie/Sync and run its tests as a throwaway package.
       - name: Sync folder compile check and tests
         shell: bash
@@ -150,3 +152,10 @@ jobs:
           path: android/app/build/outputs/apk/debug/*.apk
           retention-days: 7
           if-no-files-found: error
+      - name: Attach swing UI evidence from the bundled example
+        if: always() && hashFiles('android/app/build/reports/swing-film/*.png') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: swing-film-screens
+          path: android/app/build/reports/swing-film/*.png
+          retention-days: 7

@@ -14,12 +14,24 @@ struct MainTabView: View {
     @State private var visitedTabs: Set<GolferSession.Tab> = []
 
     var body: some View {
+        let playingFilm = session.selectedTab == .swing && !model.swingCoachLocked
+        ZStack {
+            ordinaryTabs.opacity(playingFilm ? 0 : 1)
+                .allowsHitTesting(!playingFilm).accessibilityHidden(playingFilm)
+            if playingFilm {
+                SwingFilmView(coach: model.swingCoach, mode: mode) { session.selectedTab = .home }
+                    .screenRoot("swing.root")
+            }
+        }
+    }
+
+    @ViewBuilder private var ordinaryTabs: some View {
         @Bindable var session = session
         switch mode {
         case .singlePane:
             if session.selectedTab == .profile {
                 // Profile sits outside the tab bar; its Back button returns to the section the golfer came from.
-                content(for: .profile, layout: .compact)
+                content(for: .profile)
             } else {
                 // Solid opaque matte Yardage Book bottom bar instead of the translucent system tab bar (no glass or blur).
                 // Each section keeps its state the way TabView kept it: sections stay alive once opened.
@@ -30,7 +42,7 @@ struct MainTabView: View {
                     ZStack {
                         ForEach(GolferSession.Tab.barTabs) { tab in
                             if visitedTabs.contains(tab) || session.selectedTab == tab {
-                                content(for: tab, layout: .compact)
+                                content(for: tab)
                                     .opacity(session.selectedTab == tab ? 1 : 0)
                                     .allowsHitTesting(session.selectedTab == tab)
                                     .accessibilityHidden(session.selectedTab != tab)
@@ -53,11 +65,12 @@ struct MainTabView: View {
     // MARK: Content
 
     @ViewBuilder
-    private func content(for tab: GolferSession.Tab, layout: SwingCoachView.Layout) -> some View {
+    private func content(for tab: GolferSession.Tab) -> some View {
         switch tab {
         case .home: HomeView()
         case .play: PlayView(layout: usesSideRail ? .compactWithSideRail : .compact)
-        case .swing: SwingTabView(layout: layout)
+        case .swing:
+            if model.swingCoachLocked { SwingCoachLockedView() } else { Color.clear }
         case .nineteenth: NineteenthHoleHubView()
         case .bag: MyBagView()
         case .profile: ProfileView()
@@ -68,19 +81,9 @@ struct MainTabView: View {
 
     private func twoPane(leading: PaneFrame, trailing: PaneFrame) -> some View {
         let band = CGFloat(trailing.minX - leading.maxX)
-        let swingFullWidth = session.selectedTab == .swing && !model.swingCoachLocked
         let playFullWidth = session.selectedTab == .play
         return Group {
-            if swingFullWidth {
-                // Swing Coach uses both panes: the frame on the leading side, the coach on the trailing side. The
-                // sections list sits at the top of the leading pane, wholly left of the fold band, so the golfer can
-                // always leave the Swing tab.
-                SwingCoachView(
-                    layout: .twoPane(leadingWidth: CGFloat(leading.width), bandWidth: band, trailingWidth: CGFloat(trailing.width)),
-                    showsSections: true
-                )
-                .screenRoot("swing.root")
-            } else if playFullWidth {
+            if playFullWidth {
                 // Play uses both panes on Duo open: full-bleed satellite hole map + HUD on the leading side, matte-paper
                 // Yardage Book side rail (Green Maps, Wind, Score, Voice Caddie, Tools) on the trailing side.
                 PlayView(
@@ -97,7 +100,7 @@ struct MainTabView: View {
                         .frame(width: band)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
-                    content(for: session.selectedTab, layout: .compact)
+                    content(for: session.selectedTab)
                         .frame(width: CGFloat(trailing.width))
                 }
             }

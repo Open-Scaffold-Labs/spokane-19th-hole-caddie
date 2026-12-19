@@ -87,6 +87,7 @@ fun AppRoot(viewModel: AppViewModel, hinge: Hinge?, initialTab: Tab = Tab.Home, 
     var tabBeforeProfile by rememberSaveable(key = "tabBeforeProfile.v2", stateSaver = TabNameSaver) { mutableStateOf(initialTabBeforeProfile.name) }
     val tab = Tab.fromName(tabName)
     val state by viewModel.state.collectAsState()
+    val cinema = tab == Tab.Swing && !state.settings.competitionMode
     fun goTo(target: Tab) {
         if (target == Tab.Profile && tab != Tab.Profile) tabBeforeProfile = tab.name
         tabName = target.name
@@ -104,12 +105,12 @@ fun AppRoot(viewModel: AppViewModel, hinge: Hinge?, initialTab: Tab = Tab.Home, 
         val layout = FoldLayoutRules.layout(maxWidth.value, hinge)
         ProvideLayout(layout) {
             Scaffold(
-                containerColor = YardageColors.Paper,
+                containerColor = if (cinema) YardageColors.Ink else YardageColors.Paper,
                 // Profile sits outside the tab bar, as on the iPhone: the bar is hidden while Profile is open, and Back returns.
-                bottomBar = { if (tab != Tab.Profile) TabBar(tab, layout) { goTo(it) } },
+                bottomBar = { if (!cinema && tab != Tab.Profile) TabBar(tab, layout) { goTo(it) } },
             ) { padding ->
                 Column(Modifier.fillMaxSize().padding(padding)) {
-                    state.notice?.let {
+                    if (!cinema) state.notice?.let {
                         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
                             Notice(it, onDismiss = { viewModel.local { dismissNotice() } })
                         }
@@ -117,7 +118,7 @@ fun AppRoot(viewModel: AppViewModel, hinge: Hinge?, initialTab: Tab = Tab.Home, 
                     when (tab) {
                         Tab.Home -> HomeScreen(viewModel, state, onGoTo = { goTo(it) })
                         Tab.Play -> PlayScreen(viewModel, state, onBack = { goTo(Tab.Home) })
-                        Tab.Swing -> SwingScreen(viewModel, state, onBackToPlay = { goTo(Tab.Play) })
+                        Tab.Swing -> SwingScreen(viewModel, state, onBackToPlay = { goTo(Tab.Play) }, onExit = { goTo(Tab.Home) })
                         Tab.NineteenthHole -> NineteenthHoleScreen(viewModel, state)
                         Tab.MyBag -> MyBagScreen(viewModel, state)
                         Tab.Profile -> ProfileScreen(viewModel, state, onBack = { closeProfile() })

@@ -206,7 +206,7 @@ class ScreenshotV02Test {
         swingSample()
         size(411)
         showApp(411, Tab.Swing)
-        compose.onNodeWithText("What to work on").performScrollTo()
+        compose.onNodeWithTag("film.coach").performClick()
         compose.waitForIdle()
         capture("phone-4b-swing-coach-feedback")
     }

@@ -33,6 +33,7 @@ struct AppRootView: View {
     @State private var satelliteFullScreen = SurveyFullScreenPresenter()
 
     var body: some View {
+        let filmActive = !session.showsOnboarding && session.selectedTab == .swing && !model.swingCoachLocked
         GeometryReader { proxy in
             // The reader sits inside the safe area, so add the insets back to get the full window width.
             let metrics = WindowMetrics(
@@ -54,12 +55,17 @@ struct AppRootView: View {
                     MainTabView(mode: mode, windowWidth: proxy.size.width, usesSideRail: usesSideRail)
                 }
             }
-            .statusBarBacking()
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Color.clear.frame(height: 0)
+                    .background((filmActive ? Color.black : YardageBook.paper).ignoresSafeArea(edges: .top))
+                    .accessibilityHidden(true)
+            }
             .onChange(of: metrics, initial: true) { _, new in
                 model.handleWindowResize(width: new.width, trailingSafeInset: new.trailingInset, leadingSafeInset: new.leadingInset)
             }
         }
-        .background(YardageBook.paper.ignoresSafeArea())
+        .background((filmActive ? Color.black : YardageBook.paper).ignoresSafeArea())
+        .statusBarHidden(filmActive)
         .environment(satelliteFullScreen)
         // Own the presentation above the compact / open layout switch. Folding must not restart capture.
         .fullScreenCover(isPresented: Binding(
@@ -67,12 +73,6 @@ struct AppRootView: View {
             set: { model.swingCoach.showCamera = $0 }
         )) {
             StudioCamera(coach: model.swingCoach)
-        }
-        .fullScreenCover(item: Binding(
-            get: { model.swingCoach.playback },
-            set: { if $0 == nil { model.swingCoach.closePlayback() } }
-        )) { playback in
-            SwingVideoSheet(playback: playback, coach: model.swingCoach) { model.swingCoach.closePlayback() }
         }
         .fullScreenCover(item: $satelliteFullScreen.request) { request in
             SurveySatelliteFullScreenView(layer: request.layer, title: request.title, attribution: request.attribution)

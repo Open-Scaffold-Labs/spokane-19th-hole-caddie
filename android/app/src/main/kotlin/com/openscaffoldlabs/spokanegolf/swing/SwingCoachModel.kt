@@ -42,6 +42,7 @@ import java.util.Date
 class SwingCoachModel(
     private var historyStore: SwingHistoryStore? = null,
 ) {
+    var filmPosition: Double? = null
     var reviewing by mutableStateOf(false)
     var panel by mutableStateOf(StudioPanel.COACH)
     var leftHanded by mutableStateOf(false)
@@ -291,7 +292,7 @@ class SwingCoachModel(
             try {
                 val result = withContext(Dispatchers.Default) { SwingVideoAnalyzer(appContext).analyze(uri, selection) }
                 if (mine == generation) {
-                    apply(result.capture, result.report, result.stills, uri = uri.toString())
+                    apply(result.capture, result.report, emptyMap(), uri = uri.toString())
                     reviewing = true
                     val entry = SwingHistoryEntry(
                         savedAtEpochMs = System.currentTimeMillis(),
@@ -337,6 +338,7 @@ class SwingCoachModel(
     internal fun importIsCurrentForTest(started: Int): Boolean = started == generation
 
     private fun fallback(message: String?) {
+        filmPosition = null
         errorMessage = message ?: "The clip could not be analyzed."
         reviewOnly = true
         reviewing = true
@@ -362,6 +364,7 @@ class SwingCoachModel(
         showOriginal = false
         practiceCount = 0
         panel = StudioPanel.COACH
+        filmPosition = null
         capture = newCapture
         report = newReport
         stills = newStills

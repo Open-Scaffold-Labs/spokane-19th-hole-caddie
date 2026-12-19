@@ -12,7 +12,6 @@ import com.openscaffoldlabs.spokanegolf.core.swing.SwingAnalysis
 import com.openscaffoldlabs.spokanegolf.core.swing.SwingAnalysisError
 import com.openscaffoldlabs.spokanegolf.core.swing.SwingAnalysisReport
 import com.openscaffoldlabs.spokanegolf.core.swing.SwingCapture
-import com.openscaffoldlabs.spokanegolf.core.swing.SwingKeyframePhase
 import com.openscaffoldlabs.spokanegolf.core.swing.SwingPoseFrame
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -22,8 +21,6 @@ import java.io.IOException
 class SwingAnalysisResult(
     val capture: SwingCapture,
     val report: SwingAnalysisReport,
-    /** One picture per keyframe, drawn under the marks. Held in memory only, never written anywhere. */
-    val stills: Map<SwingKeyframePhase, Bitmap>,
 )
 
 /** How a clip failed, in words a golfer can act on. */
@@ -101,14 +98,8 @@ class SwingVideoAnalyzer(private val context: Context) {
                 val dense = read(lo, hi, pose)
                 try { dense to SwingAnalysis.analyze(dense) } catch (_: SwingAnalysisError) { coarse to first }
             }
-            val stills = HashMap<SwingKeyframePhase, Bitmap>()
-            for (phase in SwingKeyframePhase.entries) {
-                currentCoroutineContext().ensureActive()
-                val time = capture.frames.getOrNull(report.keyframes.index(phase))?.timestamp ?: continue
-                val raw = retriever.getFrameAtTime((time * 1_000_000).toLong(), MediaMetadataRetriever.OPTION_CLOSEST) ?: continue
-                stills[phase] = uprightFrame(raw, rotation, declaredW, declaredH, STILL_SIDE_PX)
-            }
-            return SwingAnalysisResult(capture, report, stills)
+            // Playback seeks the actual movie. Skip extracting four extra thumbnails.
+            return SwingAnalysisResult(capture, report)
         } finally {
             runCatching { retriever.release() }
         }
@@ -133,7 +124,6 @@ class SwingVideoAnalyzer(private val context: Context) {
         const val UNREADABLE = "This clip could not be read. Try another video."
         const val NOT_A_VIDEO = "That item is not a video. Pick a swing clip."
         private const val MODEL_SIDE_PX = 480
-        private const val STILL_SIDE_PX = 720
 
         /**
          * Scales a frame so its long side is at most [maxSide], and turns it upright if the phone handed it over sideways

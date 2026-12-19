@@ -106,52 +106,7 @@ private struct StudioPreview: UIViewRepresentable {
     }
 }
 
-/// Keep the media session owned above the adaptive layout. Only the viewfinder and
-/// controls move when the golfer opens the phone. Both stay clear of the fold.
-struct StudioMediaLayout<Header: View, Media: View, Controls: View>: View {
-    let header: Header
-    let media: Media
-    let controls: Controls
-
-    var body: some View {
-        GeometryReader { proxy in
-            let width = Double(proxy.size.width)
-            let rail = max(Double(proxy.safeAreaInsets.trailing), DuoLayoutRules.rightRailSafeInsetPt)
-            let mode = DuoLayoutRules.layoutMode(forWindowWidth: width, trailingSafeInset: rail,
-                leadingSafeInset: Double(proxy.safeAreaInsets.leading))
-            switch mode {
-            case .singlePane:
-                if proxy.size.width > proxy.size.height && width >= 540 {
-                    HStack(spacing: 8) {
-                        media.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        tools.frame(width: max(292, proxy.size.width * 0.46))
-                    }
-                } else {
-                    VStack(spacing: 10) {
-                        header
-                        media.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        controls
-                    }
-                }
-            case let .twoPane(leading, _, trailing):
-                HStack(spacing: 0) {
-                    Color.clear.frame(width: CGFloat(leading.minX)).allowsHitTesting(false)
-                    media.frame(width: CGFloat(leading.width)).frame(maxHeight: .infinity)
-                    Color.clear.frame(width: CGFloat(trailing.minX - leading.maxX)).allowsHitTesting(false)
-                    tools.frame(width: CGFloat(trailing.width))
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-    }
-
-    private var tools: some View {
-        ScrollView {
-            VStack(spacing: 16) { header; controls }.frame(maxWidth: .infinity)
-        }
-    }
-}
-
+/// The capture session stays alive when the viewfinder moves between layouts.
 struct StudioCamera: View {
     let coach: SwingCoachModel
     @Environment(\.scenePhase) private var scenePhase
@@ -176,11 +131,16 @@ struct StudioCamera: View {
     private var heading: some View {
         HStack {
             Button("Cancel") { coach.showCamera = false }
-                .frame(minHeight: 44)
+                .frame(minWidth: 44, minHeight: 44)
             Spacer()
-            Text("Swing camera").font(YardageBook.heading())
+            if recording {
+                Circle().fill(Color.red).frame(width: 10, height: 10)
+            }
+            Text(status).font(.headline)
         }
-        .padding(.horizontal, 18).padding(.top, 12)
+        .buttonStyle(.plain)
+        .padding(.horizontal, 18).padding(.vertical, 6)
+        .background(LinearGradient(colors: [.black.opacity(0.8), .clear], startPoint: .top, endPoint: .bottom))
     }
 
     private var viewfinder: some View {
@@ -191,8 +151,7 @@ struct StudioCamera: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .padding(.horizontal, 12)
+        .clipped()
     }
 
     private var recordingControls: some View {
@@ -200,8 +159,8 @@ struct StudioCamera: View {
             if accessoryAvailable {
                 Toggle("Show countdown on outer display", isOn: $accessory)
             }
-            Text("Frame your feet and club. Recording stops after 15 seconds. No sound is recorded.")
-                .font(YardageBook.caption)
+            Text("Keep the whole club in frame  ·  15 s  ·  Silent")
+                .font(.footnote).multilineTextAlignment(.center)
             Button {
                 if recording {
                     stopping = true
@@ -217,8 +176,10 @@ struct StudioCamera: View {
                       systemImage: recording ? "stop.circle.fill" : "record.circle")
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 56)
-                    .background(recording ? YardageBook.now : YardageBook.arrived, in: RoundedRectangle(cornerRadius: 12))
+                    .foregroundStyle(recording ? Color.white : Color.filmBlack)
+                    .background(recording ? YardageBook.now : Color.filmGreen, in: Capsule())
             }
+            .buttonStyle(.plain)
             .disabled(!ready || stopping)
             .opacity(ready ? 1 : 0.5)
             .accessibilityIdentifier("studio.capture")
@@ -227,9 +188,42 @@ struct StudioCamera: View {
     }
 
     var body: some View {
-        StudioMediaLayout(header: heading, media: viewfinder, controls: recordingControls)
+        GeometryReader { g in
+            let mode = DuoLayoutRules.layoutMode(
+                forWindowWidth: Double(g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing),
+                trailingSafeInset: Double(g.safeAreaInsets.trailing), leadingSafeInset: Double(g.safeAreaInsets.leading))
+            if case let .twoPane(left,_,right) = mode, g.size.height >= 540 {
+                HStack(spacing: 0) {
+                    viewfinder.frame(width: CGFloat(left.width))
+                    Color.clear.frame(width: CGFloat(right.minX-left.maxX))
+                    VStack {
+                        heading
+                        Spacer(minLength: 8)
+                        Text("Leave room for the club").font(.title2.bold()).padding(.horizontal,18)
+                        Text("Check your feet and the top of the swing. Step back into position during the countdown.")
+                            .foregroundStyle(Color.filmGrey).padding(.horizontal,18)
+                        Spacer(minLength: 8)
+                        recordingControls
+                    }
+                    .frame(width: CGFloat(right.width))
+                    .background(Color.filmBlack)
+                }
+            } else {
+                ZStack {
+                    viewfinder
+                    VStack(spacing: 0) {
+                        heading
+                        Spacer(minLength: 0)
+                        recordingControls
+                            .padding(.top,12)
+                            .background(LinearGradient(colors: [.clear, .black.opacity(0.9)], startPoint: .top, endPoint: .bottom))
+                    }
+                }
+            }
+        }
         .foregroundStyle(.white)
-        .background(YardageBook.ink.ignoresSafeArea())
+        .tint(.filmGreen)
+        .background(Color.black.ignoresSafeArea())
         .sceneAccessory {
             CameraCaptureAccessory(isEnabled: $accessory) {
                 VStack {

@@ -12,6 +12,7 @@ import SwiftUI
 @MainActor
 @Observable
 final class SwingCoachModel {
+    var filmPosition: Double?
     var reviewing = false
     var panel = StudioPanel.coach
     var leftHanded = false
@@ -477,13 +478,8 @@ final class SwingCoachModel {
             guard !Task.isCancelled, generation == importGeneration else { return }
             stage = "Checking the angle and finding key moments"
             let newReport = try SwingBiomechanicsAnalyzer.analyze(imported)
-            var times: [SwingKeyframePhase: Double] = [:]
-            for phase in SwingKeyframePhase.allCases {
-                times[phase] = imported.frames[newReport.keyframes.index(for: phase)].timestamp
-            }
-            let newStills = await extractor.stills(from: url, at: times)
-            guard !Task.isCancelled, generation == importGeneration else { return }
-            apply(imported, report: newReport, stills: newStills)
+            // The new player seeks the original movie. It needs no second decode of four preview cards.
+            apply(imported, report: newReport, stills: [:])
             let video = workingIdentifier.map { SwingVideoLink.photos(localIdentifier: $0) } ?? .none
             let entry = SwingHistoryEntry(report: newReport, capture: imported, appVersion: appVersion,
                                           appBuild: appBuild, video: video)
@@ -494,6 +490,7 @@ final class SwingCoachModel {
         } catch {
             guard !Task.isCancelled, generation == importGeneration else { return }
             // Keep the video for manual review. Never draw a previous swing on this clip.
+            filmPosition = nil
             reviewOnly = true
             reviewing = true
             report = nil
@@ -509,6 +506,7 @@ final class SwingCoachModel {
         panel = .coach
         showOriginal = false
         practiceCount = 0
+        filmPosition = nil
         self.capture = capture
         self.report = report ?? (try? SwingBiomechanicsAnalyzer.analyze(capture))
         self.stills = stills
