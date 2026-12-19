@@ -13,7 +13,7 @@ struct SwingKeyframeStill: @unchecked Sendable {
 }
 
 /// A video the golfer picked, copied into this app's temporary folder so it can be read frame by frame.
-/// The copy is deleted as soon as analysis finishes.
+/// A private working copy is removed when the golfer closes or replaces the review.
 struct SwingMovieFile: Transferable {
     let url: URL
 
@@ -47,16 +47,19 @@ struct OnDeviceSwingPoseExtractor: Sendable {
     /// Reads up to 120 frames (30 per second for clips up to 4 s, evenly spread for longer ones). A longer clip is then
     /// read a second time at up to 30 fps around the swing the first pass found (from just before the backswing to
     /// well past impact), so a swing in a 15 to 20 s clip is not left with 5 to 8 frames per second.
-    func extractPoses(from url: URL) async throws -> SwingCapture {
+    func extractPoses(from url: URL, selection: ClosedRange<Double>? = nil) async throws -> SwingCapture {
         let asset = AVURLAsset(url: url)
-        let duration = try await asset.load(.duration).seconds
+        let videoLength = try await asset.load(.duration).seconds
+        let start = selection?.lowerBound ?? 0
+        let duration = min(videoLength, selection?.upperBound ?? videoLength) - start
         guard duration.isFinite, duration > 0 else { throw SwingVideoError.unreadableVideo }
         let generator = Self.makeGenerator(asset)
         let count = min(Self.maximumFrames, max(1, Int(duration * Self.preferredFramesPerSecond)))
         let step = duration / Double(count)
-        let coarse = try await readFrames(generator, times: (0..<count).map { Double($0) * step })
+        let coarse = try await readFrames(generator, times: (0..<count).map { start + Double($0) * step })
         guard duration > Self.densePassMinimumDuration,
-              let window = Self.swingWindow(in: coarse, duration: duration) else { return coarse }
+              let found = Self.swingWindow(in: coarse, duration: start + duration) else { return coarse }
+        let window = max(start, found.lowerBound)...found.upperBound
 
         let denseCount = min(Self.maximumDenseFrames, max(1, Int((window.upperBound - window.lowerBound) * Self.preferredFramesPerSecond)))
         let denseStep = (window.upperBound - window.lowerBound) / Double(denseCount)
@@ -81,16 +84,38 @@ struct OnDeviceSwingPoseExtractor: Sendable {
     private func readFrames(_ generator: AVAssetImageGenerator, times: [Double]) async throws -> SwingCapture {
         var frames: [SwingPoseFrame] = []
         var aspectRatio = 1.0
-        for seconds in times {
+        var votes: [Double] = []
+        for (index, seconds) in times.enumerated() {
             try Task.checkCancellation()
             guard let result = try? await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600)) else { continue }
+            let actual = result.actualTime.seconds
+            guard actual.isFinite, actual >= 0, actual > (frames.last?.timestamp ?? -1) else { continue }
             let image = result.image
+            if index % max(1, times.count / 6) == 0, let angle = Self.sceneVote(image) { votes.append(angle) }
             aspectRatio = Double(image.width) / Double(max(1, image.height))
             if let frame = try Self.pose(in: image, at: result.actualTime.seconds) {
                 frames.append(frame)
             }
         }
-        return SwingCapture(frames: frames, aspectRatio: aspectRatio, isSampleData: false)
+        var capture = SwingCapture(frames: frames, aspectRatio: aspectRatio, isSampleData: false)
+        capture.studioScene = StudioScene(votes: votes)
+        return capture
+    }
+
+    private static func sceneVote(_ image: CGImage) -> Double? {
+        let scale = 160.0 / Double(max(image.width, image.height))
+        let width = max(1, Int((Double(image.width) * scale).rounded()))
+        let height = max(1, Int((Double(image.height) * scale).rounded()))
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        let drawn = pixels.withUnsafeMutableBytes { data -> Bool in
+            guard let context = CGContext(data: data.baseAddress, width: width, height: height,
+                                          bitsPerComponent: 8, bytesPerRow: width,
+                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0) else { return false }
+            context.interpolationQuality = .medium
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        return drawn ? StudioScene.vote(luma: pixels, width: width, height: height) : nil
     }
 
     /// One still per keyframe time, for drawing under the overlays.
@@ -109,7 +134,7 @@ struct OnDeviceSwingPoseExtractor: Sendable {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 720, height: 720)
-        let tolerance = CMTime(value: 1, timescale: 60)
+        let tolerance = CMTime.zero
         generator.requestedTimeToleranceBefore = tolerance
         generator.requestedTimeToleranceAfter = tolerance
         return generator

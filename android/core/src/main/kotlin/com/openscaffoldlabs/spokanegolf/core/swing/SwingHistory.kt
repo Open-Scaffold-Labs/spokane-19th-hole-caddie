@@ -45,6 +45,7 @@ private data class SavedCaptureDto(
     val frames: List<SavedPoseFrameDto>,
     val aspectRatio: Double,
     val isSampleData: Boolean,
+    val studioScene: StudioScene? = null,
 )
 
 @Serializable
@@ -63,6 +64,7 @@ private data class SavedHistoryEntryDto(
             frames = capture.frames.map { SwingPoseFrame(it.timestamp, it.joints) },
             aspectRatio = capture.aspectRatio,
             isSampleData = capture.isSampleData,
+            studioScene = capture.studioScene,
         ),
         videoUri = videoUri,
     )
@@ -76,6 +78,7 @@ private data class SavedHistoryEntryDto(
                 frames = entry.capture.frames.map { SavedPoseFrameDto(it.timestamp, it.joints) },
                 aspectRatio = entry.capture.aspectRatio,
                 isSampleData = entry.capture.isSampleData,
+                studioScene = entry.capture.studioScene,
             ),
             videoUri = entry.videoUri,
         )

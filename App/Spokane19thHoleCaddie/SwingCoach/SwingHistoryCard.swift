@@ -2,71 +2,6 @@ import AVKit
 import SpokaneGolfCore
 import SwiftUI
 
-/// "This swing" actions (replay the clip, share the data) for the swing on screen.
-struct SwingCurrentSwingCard: View {
-    let coach: SwingCoachModel
-
-    var body: some View {
-        if let entry = coach.currentEntry {
-            VStack(alignment: .leading, spacing: 10) {
-                CardTitle(text: "This swing")
-                Text(coach.savedSwingLabel ?? "Saved on this phone")
-                    .font(YardageBook.caption)
-                    .foregroundStyle(YardageBook.quietInk)
-                    .accessibilityIdentifier("swing-saved-label")
-                if let note = coach.historyNote {
-                    Text(note)
-                        .font(YardageBook.caption)
-                        .foregroundStyle(YardageBook.now)
-                        .accessibilityIdentifier("swing-history-note")
-                }
-                if coach.videoIdentifier != nil {
-                    Button {
-                        Task { await coach.playVideo() }
-                    } label: {
-                        Label("Play video", systemImage: "play.rectangle")
-                            .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
-                    }
-                    .buttonStyle(.yardage(.secondary, fillsWidth: true))
-                    .disabled(coach.isLoadingVideo || coach.videoAvailable == false)
-                    .accessibilityIdentifier("swing-play-video")
-                } else {
-                    Text("No video link for this swing.")
-                        .font(YardageBook.caption)
-                        .foregroundStyle(YardageBook.quietInk)
-                        .accessibilityIdentifier("swing-no-video-link")
-                }
-                if let message = coach.videoMessage {
-                    Text(message)
-                        .font(YardageBook.caption)
-                        .foregroundStyle(YardageBook.now)
-                        .accessibilityIdentifier("swing-video-message")
-                } else if coach.videoAvailable == false {
-                    Text("The original video is no longer in Photos.")
-                        .font(YardageBook.caption)
-                        .foregroundStyle(YardageBook.now)
-                }
-                ShareLink(
-                    item: SwingExportDocument(id: entry.id, store: coach.historyStoreForExport, fallback: entry),
-                    preview: SharePreview(entry.suggestedFileName())
-                ) {
-                    Label("Share swing data", systemImage: "square.and.arrow.up")
-                        .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
-                }
-                .buttonStyle(.yardage(.secondary, fillsWidth: true))
-                .accessibilityIdentifier("swing-share-data")
-                Text("Shares the readings and pose points as a JSON file. It never includes the video.")
-                    .font(YardageBook.caption)
-                    .foregroundStyle(YardageBook.quietInk)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .sheetCard()
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("swing-current-card")
-        }
-    }
-}
-
 /// The list of saved swings. Everything here is on this phone; the only way data leaves is the Share button.
 struct SwingHistoryCard: View {
     let coach: SwingCoachModel
@@ -87,7 +22,7 @@ struct SwingHistoryCard: View {
                     historyRow(row)
                 }
             }
-            Text("Saved on this phone only. The video stays in your Photos.")
+            Text("Saved on this phone only. History stores readings without video.")
                 .font(.system(.caption, weight: .semibold))
                 .foregroundStyle(YardageBook.arrived)
                 .fixedSize(horizontal: false, vertical: true)
@@ -123,22 +58,19 @@ struct SwingHistoryCard: View {
                                 .foregroundStyle(YardageBook.quietInk)
                         }
                         Spacer(minLength: 8)
-                        Text("\(row.score)")
-                            .font(.system(.title3, weight: .semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(YardageBook.ink)
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(YardageBook.booked)
                     }
                     .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Swing from \(row.savedAt.formatted(date: .abbreviated, time: .shortened)), \(viewText(row)), score \(row.score)")
+                .accessibilityLabel("Swing from \(row.savedAt.formatted(date: .abbreviated, time: .shortened)), \(viewText(row))")
                 .accessibilityHint("Opens this swing")
                 .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
                 .accessibilityIdentifier("swing-history-row-\(row.id.uuidString)")
 
-                if !isCurrent {
+                if coach.reviewing && !isCurrent {
                     Button { coach.compareEntry(row.id) } label: {
                         Text(isComparing ? "Comparing" : "Compare")
                             .font(.system(.caption, weight: .semibold))
@@ -208,6 +140,8 @@ struct SwingVideoSheet: View {
     @State private var rate: Float = 1.0
     @State private var timeObserver: Any?
 
+    @State private var start = 0.0
+    @State private var end: Double?
     private let rates: [Float] = [1.0, 0.5, 0.25]
 
     var body: some View {
@@ -226,7 +160,9 @@ struct SwingVideoSheet: View {
 
             ZStack {
                 SwingPlayerLayerView(player: playback.player)
-                if let report = coach.report {
+                if let report = coach.report,
+                   let first = coach.capture.frames.first, let last = coach.capture.frames.last,
+                   currentTime >= first.timestamp && currentTime <= last.timestamp {
                     let liveFrame = SwingOverlayMath.poseFrame(in: coach.capture, at: currentTime)
                     let livePath = SwingOverlayMath.handPath(
                         handPath: report.overlay.handPath,
@@ -241,17 +177,18 @@ struct SwingVideoSheet: View {
                         overlay: report.overlay,
                         keyframes: report.keyframes,
                         phase: activePhase(for: currentTime, report: report),
-                        visible: coach.session.visibleOverlays,
-                        hipShiftLabel: report.metric(.hipShiftTowardBall)?.formattedValue,
+                        visible: coach.visibleMarks,
+                        hipShiftLabel: nil,
                         splitHandPathOverride: livePath,
                         swingPlaneOverride: coach.resolvedSwingPlane,
-                        comparison: coach.comparisonPath,
+                        comparison: coach.permittedPath,
                         isOverVideo: true
                     )
                     .allowsHitTesting(false)
                 }
             }
-            .aspectRatio(CGFloat(coach.capture.aspectRatio), contentMode: .fit)
+            .aspectRatio(coach.reviewOnly ? nil : CGFloat(coach.capture.aspectRatio), contentMode: .fit)
+            .modifier(StudioLevel(angle: coach.rotation, aspect: coach.capture.aspectRatio))
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
             .padding(.horizontal, 16)
@@ -304,7 +241,7 @@ struct SwingVideoSheet: View {
                             Button {
                                 pauseAndSeek(to: targetTime)
                             } label: {
-                                Text(phase.title)
+                                Text(phase == .impact ? "Return" : phase.title)
                                     .font(.system(.caption, weight: .semibold))
                                     .foregroundStyle(YardageBook.ink)
                                     .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
@@ -318,11 +255,23 @@ struct SwingVideoSheet: View {
                     }
                 }
 
-                SwingOverlayLegend(
-                    showHandPath: coach.session.visibleOverlays.contains(.handPath),
-                    showSwingPlane: coach.session.visibleOverlays.contains(.swingPlane) && coach.resolvedSwingPlane != nil,
-                    comparisonLabel: coach.comparisonPath?.label
-                )
+                if coach.workingURL != nil {
+                    let limit = end ?? duration
+                    HStack {
+                        Button("Set start") { start = currentTime }
+                        Spacer()
+                        Text(String(format: "%.2f – %.2f s", start, limit)).font(.footnote.monospacedDigit())
+                        Spacer()
+                        Button("Set end") { end = currentTime }
+                    }.frame(minHeight: 44)
+                    HStack {
+                        Button("Reset") { start = 0; end = nil }
+                        Spacer()
+                        Button("Analyze selection") { coach.analyzeSelection(from: start, to: limit) }
+                            .disabled(limit - start < 0.4)
+                            .accessibilityIdentifier("studio.analyzeRange")
+                    }.frame(minHeight: 44)
+                }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 16)
@@ -365,6 +314,10 @@ struct SwingVideoSheet: View {
                     isPlaying = false
                 }
             }
+        }
+        playback.player.isMuted = true
+        if let time = coach.frame(for: coach.session.selectedPhase)?.timestamp, time > 0 {
+            seek(to: time)
         }
         playback.player.playImmediately(atRate: rate)
         isPlaying = true

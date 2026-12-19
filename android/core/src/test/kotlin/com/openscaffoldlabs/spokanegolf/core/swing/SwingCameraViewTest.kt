@@ -98,8 +98,8 @@ class SwingCameraViewTest {
             SwingJoint.LEFT_SHOULDER to NormalizedPoint(0.5 + seen / 2, 0.4),
             SwingJoint.RIGHT_SHOULDER to NormalizedPoint(0.5 - seen / 2, 0.4),
         ))
-        assertEquals(SwingCameraView.FACE_ON, SwingBiomechanicsAnalyzer.detectCameraView(frame(0.66 * w), w, 1.0))
-        assertEquals(SwingCameraView.DOWN_THE_LINE, SwingBiomechanicsAnalyzer.detectCameraView(frame(0.64 * w), w, 1.0))
+        assertEquals(SwingCameraView.FACE_ON, SwingBiomechanicsAnalyzer.detectCameraView(frame(0.81 * w), w, 1.0))
+        assertEquals(SwingCameraView.DOWN_THE_LINE, SwingBiomechanicsAnalyzer.detectCameraView(frame(0.79 * w), w, 1.0))
         assertEquals(SwingCameraView.DOWN_THE_LINE, SwingBiomechanicsAnalyzer.detectCameraView(SwingPoseFrame(0.0, emptyMap()), w, 1.0))
     }
 

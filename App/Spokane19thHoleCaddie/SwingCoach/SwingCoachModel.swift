@@ -12,6 +12,40 @@ import SwiftUI
 @MainActor
 @Observable
 final class SwingCoachModel {
+    var reviewing = false
+    var panel = StudioPanel.coach
+    var leftHanded = false
+    var showOriginal = false
+    var showCamera = false
+    var practiceCount = 0
+    private(set) var workingURL: URL?
+    private(set) var reviewOnly = false
+    private var workingIdentifier: String?
+    private(set) var stage = ""
+    var study: SwingStudy? {
+        guard let report, !reviewOnly else { return nil }
+        return SwingStudy(capture, report: report, manual: cameraViewChoice, leftHanded: leftHanded)
+    }
+
+    var visibleMarks: Set<SwingOverlayKind> {
+        guard !showOriginal || stills.isEmpty && workingURL == nil else { return [] }
+        var allowed: Set<SwingOverlayKind> = [.skeleton, .handPath, .addressLine]
+        if study?.view == .downTheLine && study?.canCompare == true { allowed.insert(.swingPlane) }
+        return session.visibleOverlays.intersection(allowed)
+    }
+
+    var rotation: Double { showOriginal ? 0 : -(study?.roll ?? 0) }
+
+    var referenceStudy: SwingStudy? {
+        guard let ref = comparedEntry else { return nil }
+        return SwingStudy(ref.capture, report: ref.report,
+                          manual: ref.report.cameraViewSource == .manual ? ref.report.cameraView : nil, leftHanded: leftHanded)
+    }
+    var permittedPath: SwingComparisonPath? {
+        guard let study, let ref = referenceStudy, study.allowsOverlay(with: ref) else { return nil }
+        return comparisonPath
+    }
+
     private(set) var capture: SwingCapture
     private(set) var report: SwingAnalysisReport?
     private(set) var session = SwingCoachSessionState()
@@ -57,6 +91,13 @@ final class SwingCoachModel {
         capture = sample
         report = try? SwingBiomechanicsAnalyzer.analyze(sample)
         SwingExportDocument.removeStaleTemporaryFiles()
+        // Clean up temporary media left behind by an interrupted app session.
+        let tmp = FileManager.default.temporaryDirectory
+        for file in (try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil)) ?? []
+          where file.lastPathComponent.hasPrefix("swing-") && ["mov", "m4v", "mp4"].contains(file.pathExtension.lowercased()) {
+            if let date = try? file.resourceValues(forKeys: [.creationDateKey]).creationDate,
+               date.timeIntervalSinceNow < -86400 { try? FileManager.default.removeItem(at: file) }
+        }
     }
 
     /// Screenshot/UI-test launch argument: seeds two built-in sample swings into a separate on-phone history folder and
@@ -84,6 +125,7 @@ final class SwingCoachModel {
         let wantsComparison = arguments.contains(Self.seedComparisonArgument)
         let wantsPlayback = arguments.contains(Self.playbackPreviewArgument)
         guard wantsComparison || wantsPlayback else { return }
+        reviewing = true
         if wantsComparison {
             let store = Self.screenshotHistoryStore()
             store.deleteAll()
@@ -150,7 +192,7 @@ final class SwingCoachModel {
         return SwingOverlayMath.swingPlane(cameraView: report.cameraView, addressFrame: frame(for: .address))
     }
 
-    /// Saved swings eligible for comparison against the swing currently on screen.
+    /// Saved swings eligible for comparison in the history list.
     var comparableHistory: [SwingHistorySummary] {
         history.filter { $0.id != currentEntry?.id }
     }
@@ -160,7 +202,7 @@ final class SwingCoachModel {
         guard let report, let compared = comparedEntry else { return nil }
         let currentSplit = SwingOverlayMath.splitHandPath(handPath: report.overlay.handPath, keyframes: report.keyframes)
         let refSplit = SwingOverlayMath.splitHandPath(handPath: compared.report.overlay.handPath, keyframes: compared.report.keyframes)
-        let label = "\(compared.savedAt.formatted(date: .abbreviated, time: .shortened)) · \(compared.score)"
+        let label = "\(compared.savedAt.formatted(date: .abbreviated, time: .shortened))"
         return SwingOverlayMath.alignedComparison(current: currentSplit, reference: refSplit, label: label)
     }
 
@@ -208,7 +250,10 @@ final class SwingCoachModel {
         }
         cameraViewChoice = view
         report = newReport
+        clearComparison()
+        let phase = session.selectedPhase
         session.reset()
+        session.select(phase)
         answer = nil
         // One history row per swing: replace the saved record with the new view, source and score.
         if var entry = currentEntry {
@@ -236,7 +281,9 @@ final class SwingCoachModel {
             history.removeAll { $0.id == id }
             return
         }
+        discardMedia()
         apply(entry.capture, report: entry.report, stills: [:])
+        reviewing = true
         cameraViewChoice = entry.report.cameraViewSource == .manual ? entry.report.cameraView : nil
         currentEntry = entry
         isReopened = true
@@ -281,11 +328,18 @@ final class SwingCoachModel {
 
     /// Asks Photos access only now, then opens the clip from this phone. Never downloads from iCloud.
     func playVideo() async {
+        if let url = workingURL {
+            playback = SwingPlayback(player: AVPlayer(url: url))
+            return
+        }
         guard let id = videoIdentifier, !isLoadingVideo else { return }
         isLoadingVideo = true
         videoMessage = nil
         defer { isLoadingVideo = false }
-        switch await SwingVideoLibrary.player(for: id) {
+        let generation = importGeneration
+        let result = await SwingVideoLibrary.player(for: id)
+        guard generation == importGeneration, videoIdentifier == id, reviewing else { return }
+        switch result {
         case let .ready(player):
             videoAvailable = true
             playback = SwingPlayback(player: player)
@@ -319,74 +373,142 @@ final class SwingCoachModel {
         session.toggle(overlay)
     }
 
+    private func discardMedia() {
+        closePlayback()
+        if let workingURL { try? FileManager.default.removeItem(at: workingURL) }
+        workingURL = nil
+        workingIdentifier = nil
+        reviewOnly = false
+    }
+
     func showSample() {
         cancelImport()
-        closePlayback()
+        discardMedia()
+        showCamera = false
+        reviewing = false
+        playbackPreviewTime = nil
         apply(SampleSwingSequence.preview, stills: [:])
     }
 
-    /// Starts importing a picked clip and keeps the task so showSample() (including the Competition Mode lock) can cancel it.
+    func demo() {
+        showSample()
+        reviewing = true
+    }
+
     func startImport(_ item: PhotosPickerItem) {
-        cancelImport()
-        importGeneration += 1
-        let generation = importGeneration
-        importTask = Task { [weak self] in
-            await self?.importVideo(item, generation: generation)
+        begin(photosID: item.itemIdentifier) {
+            guard let file = try await item.loadTransferable(type: SwingMovieFile.self) else {
+                throw SwingVideoError.unreadableVideo
+            }
+            return file.url
         }
     }
 
-    /// Stops any import in flight and makes sure its late result can never be applied.
+    func importFile(_ url: URL) {
+        begin(photosID: nil) {
+            try await Task.detached(priority: .userInitiated) {
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                let ext = url.pathExtension.isEmpty ? "mov" : url.pathExtension
+                let dest = FileManager.default.temporaryDirectory.appendingPathComponent("swing-\(UUID().uuidString).\(ext)")
+                try FileManager.default.copyItem(at: url, to: dest)
+                return dest
+            }.value
+        }
+    }
+
+    func recorded(_ url: URL) {
+        showCamera = false
+        begin(photosID: nil) { url }
+    }
+
+    func failed(_ text: String) { errorMessage = text }
+
+    private func begin(photosID: String?, load: @escaping @MainActor () async throws -> URL) {
+        cancelImport()
+        let generation = importGeneration
+        isAnalyzing = true
+        errorMessage = nil
+        stage = "Opening your video"
+        importTask = Task {
+            do {
+                let url = try await load()
+                guard !Task.isCancelled, generation == importGeneration else {
+                    try? FileManager.default.removeItem(at: url)
+                    return
+                }
+                discardMedia()
+                workingURL = url
+                workingIdentifier = photosID
+                await analyze(url, generation: generation, selection: nil)
+            } catch {
+                guard generation == importGeneration else { return }
+                isAnalyzing = false
+                errorMessage = "Couldn’t open the video. Choose a local movie in Photos or Files."
+            }
+        }
+    }
+
+    func analyzeSelection(from: Double, to: Double) {
+        guard let url = workingURL, from.isFinite, to.isFinite, from >= 0, to - from >= 0.4 else { return }
+        closePlayback()
+        cancelImport()
+        let generation = importGeneration
+        isAnalyzing = true
+        importTask = Task { await analyze(url, generation: generation, selection: from...to) }
+    }
+
     func cancelImport() {
         importTask?.cancel()
         importTask = nil
         importGeneration += 1
+        if isAnalyzing { discardMedia(); reviewing = false }
         isAnalyzing = false
     }
 
-    /// Copies the picked clip into the temporary folder, reads poses on-device, analyzes, saves the readings to history,
-    /// then deletes the copy. The Photos identifier (when the picker gives one) is the only link kept to the clip.
-    func importVideo(_ item: PhotosPickerItem, generation: Int? = nil) async {
-        let generation = generation ?? importGeneration
-        let identifier = item.itemIdentifier
-        isAnalyzing = true
+    private func analyze(_ url: URL, generation: Int, selection: ClosedRange<Double>?) async {
+        guard generation == importGeneration, !Task.isCancelled else { return }
         errorMessage = nil
+        stage = "Tracking your swing"
         defer { if generation == importGeneration { isAnalyzing = false } }
         do {
-            guard let movie = try await item.loadTransferable(type: SwingMovieFile.self) else {
-                guard !Task.isCancelled, generation == importGeneration else { return }
-                errorMessage = "That item is not a video. Pick a swing clip from your library."
-                return
-            }
-            defer { try? FileManager.default.removeItem(at: movie.url) }
             let extractor = OnDeviceSwingPoseExtractor()
-            let imported = try await extractor.extractPoses(from: movie.url)
+            let imported = try await extractor.extractPoses(from: url, selection: selection)
+            guard !Task.isCancelled, generation == importGeneration else { return }
+            stage = "Checking the angle and finding key moments"
             let newReport = try SwingBiomechanicsAnalyzer.analyze(imported)
             var times: [SwingKeyframePhase: Double] = [:]
             for phase in SwingKeyframePhase.allCases {
                 times[phase] = imported.frames[newReport.keyframes.index(for: phase)].timestamp
             }
-            let newStills = await extractor.stills(from: movie.url, at: times)
-            // Drop the result if this import was cancelled (sample restored or Competition Mode turned on) or replaced.
+            let newStills = await extractor.stills(from: url, at: times)
             guard !Task.isCancelled, generation == importGeneration else { return }
             apply(imported, report: newReport, stills: newStills)
-            let video = identifier.map { SwingVideoLink.photos(localIdentifier: $0) } ?? .none
-            let entry = SwingHistoryEntry(report: newReport, capture: imported, appVersion: appVersion, appBuild: appBuild, video: video)
+            let video = workingIdentifier.map { SwingVideoLink.photos(localIdentifier: $0) } ?? .none
+            let entry = SwingHistoryEntry(report: newReport, capture: imported, appVersion: appVersion,
+                                          appBuild: appBuild, video: video)
             currentEntry = entry
             persist(entry)
+            reviewing = true
             refreshVideoAvailability()
-        } catch let error as SwingAnalysisError {
-            guard !Task.isCancelled, generation == importGeneration else { return }
-            errorMessage = error.message
-        } catch is CancellationError {
-            guard generation == importGeneration else { return }
-            errorMessage = nil
         } catch {
             guard !Task.isCancelled, generation == importGeneration else { return }
-            errorMessage = "This clip could not be read. Try another video."
+            // Keep the video for manual review. Never draw a previous swing on this clip.
+            reviewOnly = true
+            reviewing = true
+            report = nil
+            currentEntry = nil
+            comparedEntry = nil
+            stills = [:]
+            errorMessage = (error as? SwingAnalysisError)?.message ?? "The clip could not be analyzed."
         }
     }
 
     private func apply(_ capture: SwingCapture, report: SwingAnalysisReport? = nil, stills: [SwingKeyframePhase: SwingKeyframeStill]) {
+        reviewOnly = false
+        panel = .coach
+        showOriginal = false
+        practiceCount = 0
         self.capture = capture
         self.report = report ?? (try? SwingBiomechanicsAnalyzer.analyze(capture))
         self.stills = stills
