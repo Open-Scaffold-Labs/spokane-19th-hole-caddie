@@ -96,7 +96,7 @@ final class AppSessionModelTests: XCTestCase {
         XCTAssertEqual(coach.cameraViewChoice, .faceOn)
         XCTAssertEqual(coach.cameraBadge, "Camera: Face on (set by you)")
         XCTAssertNil(coach.answer, "the answer is reset because the numbers behind it changed")
-        XCTAssertEqual(coach.session, SwingCoachSessionState())
+        XCTAssertEqual(coach.session, SwingCoachSessionState(selectedPhase: .impact))
         XCTAssertEqual(coach.report?.keyframes, keyframes, "keyframes do not depend on the camera view")
 
         coach.setCameraView(nil)

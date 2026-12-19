@@ -151,9 +151,9 @@ struct SwingCoachView: View {
                 .background(YardageBook.arrived, in: RoundedRectangle(cornerRadius: 18))
             }.buttonStyle(.plain).accessibilityIdentifier("studio.record")
             PhotosPicker(selection: $pickerItem, matching: .videos, photoLibrary: .shared()) {
-                action("Import video", symbol: "photo.on.rectangle", tint: YardageBook.booked)
+                StudioActionRow(title: "Import video", symbol: "photo.on.rectangle", tint: YardageBook.booked)
             }.buttonStyle(.plain).accessibilityIdentifier("swing-import")
-            Button { files = true } label: { action("Browse Files", symbol: "folder", tint: YardageBook.quietInk) }
+            Button { files = true } label: { StudioActionRow(title: "Browse Files", symbol: "folder", tint: YardageBook.quietInk) }
                 .buttonStyle(.plain).accessibilityIdentifier("studio.files")
             Button("Explore a sample swing", action: coach.demo)
                 .buttonStyle(.plain).foregroundStyle(YardageBook.booked)
@@ -161,17 +161,23 @@ struct SwingCoachView: View {
         }
     }
 
-    private func action(_ title: String, symbol: String, tint: Color) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: symbol).frame(width: 24)
-            Text(title).font(.headline)
-            Spacer()
-            Image(systemName: "chevron.right").font(.caption)
+    private struct StudioActionRow: View {
+        let title: String
+        let symbol: String
+        let tint: Color
+
+        var body: some View {
+            HStack(spacing: 14) {
+                Image(systemName: symbol).frame(width: 24)
+                Text(title).font(.headline)
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption)
+            }
+            .foregroundStyle(tint).padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 60)
+            .background(YardageBook.sheet, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(YardageBook.hairline))
+            .contentShape(Rectangle())
         }
-        .foregroundStyle(tint).padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 60)
-        .background(YardageBook.sheet, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(YardageBook.hairline))
-        .contentShape(Rectangle())
     }
 
     private var replayButton: some View {
