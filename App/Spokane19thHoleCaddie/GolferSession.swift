@@ -58,7 +58,10 @@ final class GolferSession {
     @ObservationIgnored private(set) var voice: VoiceCaddieController!
     /// Set by the app entry point when sharing is available: after every change to the golfer's own card, the card
     /// and its course go here so a followed shared outing gets the same scores. Nil in a local-only build.
-    @ObservationIgnored var sharedScoreSink: ((_ scores: [Int: Int], _ course: SpokaneCourse) -> Void)?
+    @ObservationIgnored var sharedScoreSink: ((_ scores: [Int: Int], _ course: SpokaneCourse, _ putts: [Int: Int]) -> Void)?
+    /// Fires when a round actually starts: the survey model warms the course cache on the server (phase 10).
+    /// Wired by the app entry point; nil in builds without a server, so starting a round stays purely local.
+    @ObservationIgnored var roundStartSurveySink: ((_ course: SpokaneCourse) -> Void)?
 
     private let profileStore: any ProfileStore
     private let journalStore: JSONFileJournalStore
@@ -279,6 +282,7 @@ final class GolferSession {
         persistRound()
         selectedTab = .play
         voice.refreshWake()
+        roundStartSurveySink?(course)
     }
 
     func requestEndRound() {
@@ -426,12 +430,55 @@ final class GolferSession {
         recordScore(player: player, hole: hole, strokes: min(max(next, ScoreRules.strokeRange.lowerBound), ScoreRules.strokeRange.upperBound))
     }
 
+    /// Putts recorded for the golfer's own hole in the live round, from the local journal: the newest active hole
+    /// result on that hole that states putts. The shared score mirror sends them with the hole's strokes.
+    func putts(hole: Int) -> Int? {
+        for draft in journal.holeResults(roundID: roundID).reversed() where draft.hole == hole {
+            if let putts = draft.putts { return putts }
+        }
+        return nil
+    }
+
+    /// Putts recorded for each of the given holes in the live round, for the shared score mirror.
+    func recordedPutts(holes: some Sequence<Int>) -> [Int: Int] {
+        var result: [Int: Int] = [:]
+        for hole in holes {
+            if let putts = putts(hole: hole) { result[hole] = putts }
+        }
+        return result
+    }
+
+    /// Records putts for the golfer's own hole, keeping the strokes already on the card.
+    func setPutts(hole: Int, putts: Int) {
+        guard liveRound != nil, ScoreRules.holeRange.contains(hole), (0...10).contains(putts) else { return }
+        let strokes = score(player: LiveRound.golferID, hole: hole)
+        let par = app.selectedCourse.hole(hole)?.par
+        journal.appendHoleResult(HoleDraft(hole: hole, strokes: strokes, putts: putts).inferringGIR(par: par), roundID: roundID)
+        persistJournal()
+        syncGolferScores()
+    }
+
+    /// Plus and minus on the putts control. The first plus starts at 2 putts.
+    func adjustPutts(hole: Int, delta: Int) {
+        let current = putts(hole: hole)
+        guard current != nil || delta > 0 else { return }
+        let next = current.map { $0 + delta } ?? 2
+        setPutts(hole: hole, putts: min(max(next, 0), 10))
+    }
+
+    /// Saves a confirmed voice note: every understood shot, the hole result (strokes and putts), and the note text.
+    func saveVoiceNoteStats(_ interpretation: VoiceNoteInterpretation) {
+        for shot in interpretation.shots { _ = commit(.shot(shot)) }
+        if let result = interpretation.holeResult { _ = commit(.holeResult(result)) }
+        _ = commit(.note(interpretation.transcript))
+    }
+
     /// The one funnel every change to the golfer's own card passes through (quick scoring, Voice Caddie, undo and
     /// redo), which is why the shared-outing mirror hangs here and nowhere else.
     func syncGolferScores() {
         let derived = journal.holeScores(roundID: roundID)
         mutateRound { $0.syncGolferScores(derived) }
-        if let round = liveRound { sharedScoreSink?(derived, round.course) }
+        if let round = liveRound { sharedScoreSink?(derived, round.course, recordedPutts(holes: derived.keys)) }
     }
 
     // MARK: Journal
@@ -581,6 +628,17 @@ final class GolferSession {
     /// Applies launch arguments used by UI tests and screenshot runs: `--launch-swing-coach` opens the Swing tab.
     func applyLaunchArguments() {
         if AppSessionModel.isLaunchSwingCoach { selectedTab = .swing }
+        #if DEBUG
+        // Screenshot runs only: SPOKANE_LAUNCH_HOLE=downriver:7 opens Play on that course and hole.
+        if let spec = ProcessInfo.processInfo.environment["SPOKANE_LAUNCH_HOLE"] {
+            let parts = spec.split(separator: ":")
+            if parts.count == 2, let course = SpokaneCourse(rawValue: String(parts[0])), let hole = Int(parts[1]) {
+                app.selectCourse(course)
+                app.selectHole(hole)
+                selectedTab = .play
+            }
+        }
+        #endif
     }
 
     // MARK: Intents and lifecycle

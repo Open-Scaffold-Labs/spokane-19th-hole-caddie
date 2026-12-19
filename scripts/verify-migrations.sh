@@ -85,7 +85,7 @@ n() { echo "WITH x AS ($1 RETURNING 1) SELECT count(*) FROM x"; }   # affected-r
 
 echo "-- schema"
 expect "every table ENABLE+FORCE RLS" owner UNSET UNSET "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='$S' AND c.relkind='r' AND NOT (c.relrowsecurity AND c.relforcerowsecurity)" "0"
-expect "twenty-two tables (12 from 0001 + 9 from 0003 + 1 from 0006)" owner UNSET UNSET "SELECT count(*) FROM pg_tables WHERE schemaname='$S'" "22"
+expect "twenty-four tables (12 from 0001 + 9 from 0003 + 1 from 0006 + 2 from 0007)" owner UNSET UNSET "SELECT count(*) FROM pg_tables WHERE schemaname='$S'" "24"
 expect "no float/real/money columns" owner UNSET UNSET "SELECT count(*) FROM information_schema.columns WHERE table_schema='$S' AND data_type IN ('real','double precision','money')" "0"
 expect "cents columns are bigint" owner UNSET UNSET "SELECT count(*) FROM information_schema.columns WHERE table_schema='$S' AND column_name LIKE '%cents%' AND data_type <> 'bigint'" "0"
 expect "app role is neither SUPERUSER nor BYPASSRLS" owner UNSET UNSET "SELECT rolsuper::text||','||rolbypassrls::text FROM pg_roles WHERE rolname='$APP'" "false,false"
@@ -754,7 +754,7 @@ set +e; OUT="$("$PSQL_BIN" -X -q -v ON_ERROR_STOP=1 -h "$TMP" -p "$PORT" -U owne
 if [ "$RC" -eq 0 ]; then ok "0006 is re-runnable: a second apply succeeds"; else bad "0006 is re-runnable: a second apply succeeds" "exit $RC: $OUT"; fi
 AFTER6="$("${PSQL[@]}" -tA -c "$SNAP6")"
 if [ "$BEFORE6" = "$AFTER6" ]; then ok "0006 re-apply changed nothing (events:triggers:policies:constraints:indexes:locked outings = $AFTER6)"; else bad "0006 re-apply changed nothing" "before $BEFORE6, after $AFTER6"; fi
-expect "0006 re-apply keeps the schema (still 22 tables, 37 definer functions)" owner UNSET UNSET "SELECT (SELECT count(*) FROM pg_tables WHERE schemaname='$S')||':'||(SELECT count(*) FROM pg_proc WHERE pronamespace='$S'::regnamespace AND prosecdef)" "22:37"
+expect "0006 re-apply keeps the schema (still 24 tables, 37 definer functions)" owner UNSET UNSET "SELECT (SELECT count(*) FROM pg_tables WHERE schemaname='$S')||':'||(SELECT count(*) FROM pg_proc WHERE pronamespace='$S'::regnamespace AND prosecdef)" "24:37"
 
 make_probe probe_0006_upg
 probe probe_0006_upg -f "${MIG4}" >/dev/null
@@ -767,6 +767,18 @@ UPG6="$(probe probe_0006_upg -tA -c "SELECT (SELECT count(*) FROM ${S}.outing_sc
 if [ "$UPG6" = "2:true" ]; then ok "0006 upgrades a database with 0003-era outings (one entered event per score, lock backfilled from the first)"; else bad "0006 upgrades a database with 0003-era outings" "got $UPG6"; fi
 UPG6B="$(probe probe_0006_upg -tA -c "SELECT (SELECT count(*) FROM ${S}.outing_hole_scores WHERE cleared_at IS NULL AND cleared_by_golfer_id IS NULL)||':'||(SELECT count(*) FROM ${S}.outings WHERE games_locked_at IS NULL)")"
 if [ "$UPG6B" = "2:1" ]; then ok "0006 upgrade: existing scores stay active; an outing with no scores stays unlocked"; else bad "0006 upgrade: existing scores stay active" "got $UPG6B"; fi
+
+echo "-- 0007: course survey session cache (tenant RLS, idempotent)"
+setup owner UNSET UNSET "INSERT INTO $S.course_survey_cache (cache_key, tenant_id, payload, expires_at) VALUES ('holes:1483','$CITY','{}',now() + interval '20 hours')"
+expect "survey cache visible to its own tenant" "$APP" "$CITY" UNSET "SELECT count(*) FROM $S.course_survey_cache WHERE cache_key='holes:1483'" "1"
+expect "survey cache hidden from another tenant" "$APP" "$OTHER" UNSET "SELECT count(*) FROM $S.course_survey_cache WHERE cache_key='holes:1483'" "0"
+expect_error "survey cache rejects a cross-tenant insert" "$APP" "$CITY" UNSET "INSERT INTO $S.course_survey_cache (cache_key, tenant_id, payload, expires_at) VALUES ('x','$OTHER','{}',now() + interval '20 hours')" "42501" "row-level security policy"
+setup owner UNSET UNSET "INSERT INTO $S.course_survey_spend (tenant_id, period, spent_micros) VALUES ('$CITY','2026-12-01',1000)"
+expect "survey spend ledger visible to its own tenant" "$APP" "$CITY" UNSET "SELECT count(*) FROM $S.course_survey_spend" "1"
+expect "survey spend ledger hidden from another tenant" "$APP" "$OTHER" UNSET "SELECT count(*) FROM $S.course_survey_spend" "0"
+set +e; OUT="$("$PSQL_BIN" -X -q -v ON_ERROR_STOP=1 -h "$TMP" -p "$PORT" -U owner -d postgres -f "${ROOT}/db/migrations/0007_course_survey_cache.sql" 2>&1)"; RC=$?; set -e
+if [ "$RC" -eq 0 ]; then ok "0007 is re-runnable: a second apply succeeds"; else bad "0007 is re-runnable: a second apply succeeds" "exit $RC: $OUT"; fi
+expect "still twenty-four tables after the 0007 re-apply" owner UNSET UNSET "SELECT count(*) FROM pg_tables WHERE schemaname='$S'" "24"
 
 total=$((passes+fails))
 if [ "$fails" -gt 0 ]; then echo "verify-migrations: $passes passed, $fails failed (of $total)"; exit 1; fi

@@ -116,7 +116,7 @@ fun AppRoot(viewModel: AppViewModel, hinge: Hinge?, initialTab: Tab = Tab.Home, 
                     }
                     when (tab) {
                         Tab.Home -> HomeScreen(viewModel, state, onGoTo = { goTo(it) })
-                        Tab.Play -> PlayScreen(viewModel, state)
+                        Tab.Play -> PlayScreen(viewModel, state, onBack = { goTo(Tab.Home) })
                         Tab.Swing -> SwingScreen(viewModel, state, onBackToPlay = { goTo(Tab.Play) })
                         Tab.NineteenthHole -> NineteenthHoleScreen(viewModel, state)
                         Tab.MyBag -> MyBagScreen(viewModel, state)

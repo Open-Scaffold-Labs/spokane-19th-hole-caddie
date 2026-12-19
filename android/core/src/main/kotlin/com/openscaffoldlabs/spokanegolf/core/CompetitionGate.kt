@@ -23,6 +23,12 @@ object CompetitionGate {
 
         /** Importing, recording or analyzing swing video. */
         SWING_COACH,
+
+        /**
+         * Surveyed hole maps, satellite hole views, green slopes and elevation tags. Locked as a whole, before any
+         * network call, exactly as on the iPhone.
+         */
+        COURSE_SURVEYS,
     }
 
     fun allows(feature: Feature, competitionMode: Boolean): Boolean = when (feature) {
@@ -32,6 +38,7 @@ object CompetitionGate {
         Feature.PLAYS_LIKE -> CompetitionMode.playsLikeAllowed(competitionMode)
         Feature.VOICE_ADVICE -> CompetitionMode.clubAdviceAllowed(competitionMode)
         Feature.SWING_COACH -> !competitionMode
+        Feature.COURSE_SURVEYS -> !competitionMode
     }
 
     fun swingCoachLocked(competitionMode: Boolean): Boolean = !allows(Feature.SWING_COACH, competitionMode)

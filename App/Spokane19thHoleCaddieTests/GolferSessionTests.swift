@@ -520,3 +520,48 @@ final class GolferSessionTests: XCTestCase {
         XCTAssertNotNil(session.displayedDistances?.center)
     }
 }
+
+@MainActor
+final class GolferSessionPuttsTests: XCTestCase {
+    private let suite = "spokane-putts-tests-\(UUID().uuidString)"
+
+    private func makeSession() -> GolferSession {
+        let defaults = UserDefaults(suiteName: suite) ?? .standard
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(suite)
+        return GolferSession(
+            app: AppSessionModel(), arguments: [],
+            profileStore: UserDefaultsProfileStore(defaults: defaults),
+            journalStore: JSONFileJournalStore(url: dir.appendingPathComponent("journal.json")),
+            defaults: defaults, speaker: FakeVoiceOutput(isRoutePrivate: false)
+        )
+    }
+
+    func testPuttsAreSavedPerHoleAndSurviveStrokeChanges() {
+        let session = makeSession()
+        session.startRound(course: .downriver)
+        XCTAssertNil(session.putts(hole: 1))
+        session.adjustPutts(hole: 1, delta: 1)
+        XCTAssertEqual(session.putts(hole: 1), 2)
+        session.adjustPutts(hole: 1, delta: 1)
+        XCTAssertEqual(session.putts(hole: 1), 3)
+        session.adjustPutts(hole: 1, delta: -1)
+        XCTAssertEqual(session.putts(hole: 1), 2)
+        session.recordScore(player: LiveRound.golferID, hole: 1, strokes: 5)
+        XCTAssertEqual(session.putts(hole: 1), 2, "changing strokes keeps the recorded putts")
+        XCTAssertEqual(session.score(player: LiveRound.golferID, hole: 1), 5)
+        XCTAssertNil(session.putts(hole: 2))
+    }
+
+    func testConfirmedVoiceNoteSavesShotsScorePuttsAndNoteText() {
+        let session = makeSession()
+        session.startRound(course: .downriver)
+        let interpretation = VoiceNoteInterpreter.interpret(
+            "driver in the fairway, 7 iron on the green, two putts, par",
+            context: VoiceContext(currentHole: 1, par: 4))
+        XCTAssertTrue(interpretation.hasStats)
+        session.saveVoiceNoteStats(interpretation)
+        XCTAssertEqual(session.journal.activeShots(hole: 1, roundID: session.roundID).count, 2)
+        XCTAssertEqual(session.putts(hole: 1), 2)
+        XCTAssertEqual(session.score(player: LiveRound.golferID, hole: 1), 4)
+    }
+}

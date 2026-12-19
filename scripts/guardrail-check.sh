@@ -63,6 +63,7 @@ check_scoped() {
   hits="$(grep -rInE "${CODE_INCLUDES[@]}" "${CODE_EXCLUDES[@]}" -e "$pattern" "${CODE_PATHS[@]}" 2>/dev/null | drop_generated \
     | grep -vE '\.sql:[0-9]+:[[:space:]]*--|\.(sh|py):[0-9]+:[[:space:]]*#' | grep -vE "$SCOPED_DIRS_REGEX")"
   if [ -n "$extra_dir" ]; then hits="$(printf '%s\n' "$hits" | grep -vE "^App/Spokane19thHoleCaddie/${extra_dir}/" | sed '/^$/d')"; fi
+  if [ -n "${4:-}" ]; then hits="$(printf '%s\n' "$hits" | grep -vE "$4" | sed '/^$/d')"; fi
   if [ -n "$hits" ]; then
     echo "FAIL: $label"
     echo "$hits" | sed 's/^/  /'
@@ -71,7 +72,21 @@ check_scoped() {
     echo "ok:   $label"
   fi
 }
-check_scoped "CoreLocation only in App/.../Location"      'CoreLocation|CLLocation|CLLocationManager|CLGeocoder'
+# Proposed amendment (feat/realistic-hole-view, needs Dale and CTO sign-off before merge): the satellite hole view may
+# name the plain coordinate value type MapKit draws with (CLLocationCoordinate2D) in that one file. It is a latitude and
+# longitude pair, not location access; every other CoreLocation symbol there still fails, and the check below fails the
+# file if it ever shows or asks for the golfer's position.
+SATELLITE_COORDINATE_ONLY='^App/Spokane19thHoleCaddie/SurveySatelliteHoleView\.swift:[0-9]+:'
+check_scoped "CoreLocation only in App/.../Location"      'CoreLocation|CLLocationManager|CLGeocoder|CLLocation([^C]|C[^o]|$)' '' "$SATELLITE_COORDINATE_ONLY"
+check_scoped "CoreLocation coordinates only in App/.../Location or the satellite view" 'CLLocationCoordinate2D' '' "$SATELLITE_COORDINATE_ONLY"
+satellite_hits="$(grep -nE 'CoreLocation|CLLocationManager|CLGeocoder|CLLocation([^C]|C[^o]|$)|UserAnnotation|showsUserLocation|MapUserLocationButton|userTrackingMode|requestWhenInUse|requestAlways' App/Spokane19thHoleCaddie/SurveySatelliteHoleView.swift 2>/dev/null)"
+if [ -n "$satellite_hits" ]; then
+  echo "FAIL: satellite hole view never shows or asks for the golfer's location"
+  echo "$satellite_hits" | sed 's/^/  /'
+  failures=$((failures + 1))
+else
+  echo "ok:   satellite hole view never shows or asks for the golfer's location"
+fi
 check_scoped "Speech only in App/.../Voice"               'import[[:space:]]+Speech|SFSpeech'
 check_scoped "AVAudio and speech synthesis only in App/.../Voice" 'import[[:space:]]+AVFAudio|AVAudio|AVSpeechSynthesizer'
 # AVFoundation also reads video frames for Swing Coach (no audio), so that one folder may import it as well.
@@ -141,7 +156,38 @@ android_check() {
 }
 android_check "android: no WebView"                                  'WebView|android\.webkit|CustomTabs|androidx\.browser|loadUrl\('
 android_check "android: no Play billing or in-app purchase"          'com\.android\.billingclient|BillingClient|play-services-wallet|in-app-billing|com\.android\.vending\.BILLING|InAppPurchase'
-android_check "android: no Firebase, Crashlytics, analytics or Play services SDKs" 'com\.google\.firebase|firebase-|crashlytics|com\.google\.android\.gms|play-services|google-services|com\.google\.android\.play|mixpanel|amplitude|segment\.analytics|appcenter|sentry|bugsnag|datadog|com\.facebook\.|appsflyer|adjust\.sdk|FirebaseAnalytics'
+# Narrow exception (satellite hole view, 2026-12-17; needs Dale + CTO sign-off before merge, like the iOS coordinate
+# exception): the map SDK for Android (play-services-maps) and its Compose wrapper (maps-compose) may appear only in the
+# app's ui/survey folder, the version catalog and the app build file, and only for those two libraries. Any other Play
+# services library (location, analytics, Firebase, ads, ...) fails there too, and these two fail anywhere else.
+MAPS_SDK_PATTERN='com\.google\.firebase|firebase-|crashlytics|com\.google\.android\.gms|play-services|google-services|com\.google\.android\.play|mixpanel|amplitude|segment\.analytics|appcenter|sentry|bugsnag|datadog|com\.facebook\.|appsflyer|adjust\.sdk|FirebaseAnalytics'
+MAPS_SDK_ALLOWED_PATHS='^android/(app/src/main/(kotlin|java)/com/openscaffoldlabs/spokanegolf/ui/survey/[^:/]+\.kt|gradle/libs\.versions\.toml|app/build\.gradle\.kts):[0-9]+:'
+maps_hits="$(grep -rInE --include='*.kt' --include='*.kts' --include='*.xml' --include='*.toml' --include='*.java' --include='*.properties' --exclude-dir=build --exclude-dir=.gradle --exclude-dir=node_modules -e "$MAPS_SDK_PATTERN" android 2>/dev/null \
+  | grep -vE '\.(kts?|java):[0-9]+:[[:space:]]*(//|\*|/\*)' \
+  | { grep -vE "$MAPS_SDK_ALLOWED_PATHS" || true; })"
+maps_other="$(grep -rInE --include='*.kt' --include='*.kts' --include='*.xml' --include='*.toml' --include='*.java' --include='*.properties' --exclude-dir=build --exclude-dir=.gradle --exclude-dir=node_modules -e "$MAPS_SDK_PATTERN" android 2>/dev/null \
+  | grep -vE '\.(kts?|java):[0-9]+:[[:space:]]*(//|\*|/\*)' \
+  | grep -E "$MAPS_SDK_ALLOWED_PATHS" \
+  | { grep -vE 'com\.google\.android\.gms\.(maps|common)\b|play-services-maps|com\.google\.maps\.android|maps-compose' || true; } \
+  | { grep -E 'com\.google\.android\.gms|play-services' || true; })"
+if [ -n "$maps_hits$maps_other" ]; then
+  echo "FAIL: android: no Firebase, Crashlytics, analytics or Play services SDKs (maps SDK only for the satellite hole view)"
+  printf '%s\n%s\n' "$maps_hits" "$maps_other" | sed '/^$/d' | sed 's/^/  /'
+  failures=$((failures + 1))
+else
+  echo "ok:   android: no Firebase, Crashlytics, analytics or Play services SDKs (maps SDK only for the satellite hole view)"
+fi
+
+# The Android satellite hole view never shows the golfer's own position: no location layer and no location button.
+android_maps_location="$(grep -rInE --include='*.kt' --include='*.java' --exclude-dir=build -e 'isMyLocationEnabled[[:space:]]*=[[:space:]]*true|myLocationButtonEnabled[[:space:]]*=[[:space:]]*true|setMyLocationEnabled[[:space:]]*\([[:space:]]*true|isMyLocationButtonEnabled[[:space:]]*=[[:space:]]*true|FusedLocationProvider|LocationSource' android/app/src/main/kotlin/com/openscaffoldlabs/spokanegolf/ui/survey android/app/src/main/java/com/openscaffoldlabs/spokanegolf/ui/survey 2>/dev/null \
+  | grep -vE '\.(kt|java):[0-9]+:[[:space:]]*(//|\*|/\*)')"
+if [ -n "$android_maps_location" ]; then
+  echo "FAIL: android satellite hole view never shows the golfer's location"
+  echo "$android_maps_location" | sed 's/^/  /'
+  failures=$((failures + 1))
+else
+  echo "ok:   android satellite hole view never shows the golfer's location"
+fi
 android_check "android: no SQLite or Room"                           'androidx\.room|androidx\.sqlite|SQLiteOpenHelper|SQLiteDatabase|android\.database\.sqlite|sqlite3|\.sqlite\b|room-runtime|room-compiler|sqldelight'
 
 # Android network APIs (S3-6). Raw network code may live only in android/core/src/main/kotlin/**/core/api/. Tests under

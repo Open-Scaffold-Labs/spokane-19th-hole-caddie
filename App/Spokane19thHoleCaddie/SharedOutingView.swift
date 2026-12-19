@@ -118,7 +118,7 @@ struct SharedOutingView: View {
             if isRegistering {
                 LabeledField(label: "Your name", placeholder: "Dale", text: $name, identifier: "shared.register.name")
             }
-            LabeledField(label: "Email", placeholder: "you@example.com", text: $email, identifier: "shared.account.email", keyboard: .number)
+            LabeledField(label: "Email", placeholder: "you@example.com", text: $email, identifier: "shared.account.email", keyboard: .email)
             passwordField
             if isRegistering {
                 Button("Create account") {
@@ -158,6 +158,7 @@ struct SharedOutingView: View {
             SecureField("Password", text: $password)
                 .font(YardageBook.body)
                 .foregroundStyle(YardageBook.ink)
+                .textContentType(isRegistering ? .newPassword : .password)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .padding(.horizontal, 12)

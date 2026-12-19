@@ -92,7 +92,16 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
     /// Controls that are on screen and tappable.
     private func visibleButtons(_ app: XCUIApplication) -> [XCUIElement] {
-        app.buttons.allElementsBoundByIndex.filter { $0.exists && $0.isHittable }
+        app.buttons.allElementsBoundByIndex.filter { button in
+            guard button.exists else { return false }
+            let f = button.frame
+            // Off-screen elements inside a scroll view can make isHittable raise "Activation point invalid".
+            guard !f.isEmpty, f.intersects(app.windows.firstMatch.frame) else { return false }
+            // Only controls whose center is on screen count: a control scrolled out of its scroll view can still
+            // report a window-intersecting frame, and isHittable raises "Activation point invalid" for it.
+            guard app.windows.firstMatch.frame.contains(CGPoint(x: f.midX, y: f.midY)) else { return false }
+            return button.isHittable
+        }
     }
 
     /// Static texts that are in the accessibility tree and have a real frame.
@@ -100,12 +109,78 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         app.staticTexts.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
     }
 
+    /// The Play HUD hole button: play.hud.currentHole on the regular iPhone HUD, the hole dropdown
+    /// (play.hud.holeDropdown) on the closed Duo stats strip. Either one means the Play HUD is showing.
+    private func currentHoleButton(_ app: XCUIApplication) -> XCUIElement {
+        let current = app.buttons["play.hud.currentHole"]
+        if current.exists { return current }
+        let dropdown = app.buttons["play.hud.holeDropdown"]
+        return dropdown.exists ? dropdown : current
+    }
+
+    private func waitForCurrentHole(_ app: XCUIApplication, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if currentHoleButton(app).exists { return true }
+            Thread.sleep(forTimeInterval: 0.25)
+        } while Date() < deadline
+        return currentHoleButton(app).exists
+    }
+
     /// Play tab, with the hole card visible.
     private func showCaddie(_ app: XCUIApplication) {
         openTab(app, "play")
         // Retry once if the first tap landed during a scene transition and was dropped.
-        if !app.buttons["Hole 1"].waitForExistence(timeout: 3) { openTab(app, "play") }
-        XCTAssertTrue(app.buttons["Hole 1"].waitForExistence(timeout: 5))
+        if !waitForCurrentHole(app, timeout: 3) { openTab(app, "play") }
+        XCTAssertTrue(waitForCurrentHole(app, timeout: 5))
+    }
+
+    /// Compact Play keeps Competition Mode, elevation, Plays like, Voice Caddie and the course selector in the Tools
+    /// sheet; the Duo open layout shows them in the right rail. Opens Tools only when they are not already on screen.
+    private func revealPlayControls(_ app: XCUIApplication) {
+        let toggle = app.buttons["competition.toggle"]
+        if toggle.exists && toggle.isHittable { return }
+        let tools = app.buttons["play.hud.tools"]
+        if tools.exists && tools.isHittable {
+            tools.tap()
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5), "Tools sheet did not show Competition Mode")
+        }
+    }
+
+    /// Closes the Tools sheet if it is open (compact Play).
+    private func closePlayToolsIfOpen(_ app: XCUIApplication) {
+        // The Play sheets carry their own pinned header with a "sheet.done" button (the navigation bar is hidden).
+        let pinnedDone = app.buttons["sheet.done"]
+        if pinnedDone.exists && pinnedDone.isHittable {
+            pinnedDone.tap()
+            _ = waitUntilGone(pinnedDone)
+            return
+        }
+        let done = app.buttons["Done"]
+        if app.navigationBars["Tools"].exists && done.exists && done.isHittable {
+            done.tap()
+            _ = waitUntilGone(app.navigationBars["Tools"])
+        }
+    }
+
+    /// Picks a hole: from the old grid if it is still on screen, otherwise through the HUD hole dropdown's picker.
+    private func pickHole(_ app: XCUIApplication, _ number: Int) {
+        let grid = app.buttons["Hole \(number)"]
+        if !(grid.exists && grid.isHittable) {
+            let dropdown = app.buttons["play.hud.holeDropdown"]
+            XCTAssertTrue(dropdown.waitForExistence(timeout: 5), "hole dropdown missing")
+            dropdown.tap()
+        }
+        scrollIntoView(app, grid)
+        grid.tap()
+    }
+
+    /// True when the Play HUD shows the given hole.
+    private func hudShowsHole(_ app: XCUIApplication, _ number: Int) -> Bool {
+        guard waitForCurrentHole(app, timeout: 5) else { return false }
+        let label = currentHoleButton(app).label
+        // The closed Duo dropdown reads "Select hole, currently hole N".
+        return label == "Hole \(number)" || label == "Select hole, currently hole \(number)"
     }
 
     /// 19th Hole tab on the v1 sample rounds, where the gross leaderboard and the strokes buttons live.
@@ -120,6 +195,7 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
     private func openCourseSelector(_ app: XCUIApplication) {
         let selector = app.buttons["course-selector"]
         if !selector.exists { showCaddie(app) }
+        if (!(selector.exists && selector.isHittable)) { revealPlayControls(app) }
         XCTAssertTrue(selector.waitForExistence(timeout: 5))
         selector.tap()
         XCTAssertTrue(app.buttons["course-option-downriver"].waitForExistence(timeout: 5))
@@ -247,7 +323,7 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
         // Play is the on-course caddie only: no Swing Coach switch on it.
         openTab(app, "play")
-        XCTAssertTrue(app.buttons["Hole 1"].waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForCurrentHole(app, timeout: 5))
         XCTAssertFalse(app.buttons["Swing Coach"].exists, "Play no longer switches to Swing Coach")
         XCTAssertFalse(app.buttons["Hole card"].exists)
     }
@@ -294,6 +370,7 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
     func testCompetitionModeHidesElevationAndPlaysLike() {
         let app = launch()
         showCaddie(app)
+        revealPlayControls(app)
         // Downriver hole 1 has USGS elevation, so both rows show by default.
         let elevation = anyElement(app, "elevation-row")
         let playsLike = anyElement(app, "plays-like-row")
@@ -315,8 +392,10 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         attachScreenshot("hole-card-competition-on")
 
         // Stays on across holes.
-        scrollIntoView(app, app.buttons["Hole 7"])
-        app.buttons["Hole 7"].tap()
+        closePlayToolsIfOpen(app)
+        pickHole(app, 7)
+        XCTAssertTrue(hudShowsHole(app, 7))
+        revealPlayControls(app)
         XCTAssertFalse(elevation.exists)
         XCTAssertTrue(anyElement(app, "competition-mode-note").exists)
 
@@ -330,11 +409,13 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
     func testSwingCoachShowsLockedUSGACardInCompetitionMode() {
         let app = launch()
         showCaddie(app)
+        revealPlayControls(app)
         let toggle = app.buttons["competition.toggle"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         bringIntoView(app, toggle)
         toggle.tap()
         XCTAssertEqual(toggle.value as? String, "On")
+        closePlayToolsIfOpen(app)
 
         openTab(app, "swing")
         XCTAssertTrue(anyElement(app, "swing.locked").waitForExistence(timeout: 10), "locked card missing in Competition Mode")
@@ -349,13 +430,15 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         let back = app.buttons["swing.locked.back"]
         bringIntoView(app, back)
         back.tap()
-        XCTAssertTrue(app.buttons["Hole 1"].waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForCurrentHole(app, timeout: 5))
+        revealPlayControls(app)
         let toggleAgain = app.buttons["competition.toggle"]
         bringIntoView(app, toggleAgain)
         toggleAgain.tap()
         let confirm = app.buttons["competition.confirmOff"]
         if confirm.waitForExistence(timeout: 3) { confirm.tap() }
         XCTAssertEqual(toggleAgain.value as? String, "Off")
+        closePlayToolsIfOpen(app)
         openTab(app, "swing")
         XCTAssertTrue(anyElement(app, "swing-sample-label").waitForExistence(timeout: 10), "Swing Coach should reopen when Competition Mode is off")
         XCTAssertFalse(anyElement(app, "swing.locked").exists)
@@ -391,6 +474,54 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
             XCTAssertTrue(app.buttons["course-option-\(id)"].exists, "missing course \(id)")
         }
         check("course selector open")
+        // Landscape: the side control column pairs its buttons, so check width and height there too.
+        let done = app.buttons["Done"]
+        if done.exists && done.isHittable { done.tap() }
+        showCaddie(app)
+        rotate(app, to: .landscapeLeft)
+        Thread.sleep(forTimeInterval: 2)
+        check("play landscape")
+        for id in ["play.hud.prevHole", "play.hud.nextHole", "tab.home", "tab.play", "tab.swing", "tab.nineteenth", "tab.bag", "play.hud.greenMaps", "play.hud.wind", "play.hud.score", "play.hud.tools"] {
+            let b = app.buttons[id]
+            if b.exists && !b.frame.isEmpty {
+                XCTAssertGreaterThanOrEqual(b.frame.width + tolerance, minTarget, "play landscape: \(id) is \(b.frame.width) wide")
+                XCTAssertGreaterThanOrEqual(b.frame.height + tolerance, minTarget, "play landscape: \(id) is \(b.frame.height) tall")
+            }
+        }
+        rotate(app, to: .portrait)
+    }
+
+    /// iPhone landscape Green Maps: the compact Low / Med / High magnification buttons must each be at least
+    /// 44 pt wide and 44 pt tall. On that pane the buttons must exist: a missing button fails.
+    func testGreenMapsLandscapeMagnificationButtonsMeetMinimumTouchTarget() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestReset", "-uiTestSkipOnboarding"]
+        // Load the DEBUG survey fixture for hole 2, the same way the screenshot captures do, so the surveyed green
+        // (and its magnification buttons) is actually on screen.
+        app.launchEnvironment = ["SPOKANE_SURVEY_FIXTURE_DIR": ProcessInfo.processInfo.environment["SPOKANE_SURVEY_FIXTURE_DIR"] ?? "",
+                                 "SPOKANE_LAUNCH_HOLE": "downriver:2", "SPOKANE_LAUNCH_SCROLL": "hole"]
+        app.launch()
+        showCaddie(app)
+        rotate(app, to: .landscapeLeft)
+        let window = windowFrame(app)
+        // iPhone 16 landscape is 852 x 393 pt, so gate on the short side: only short landscape panes use the compact Low | Med | High row.
+        try XCTSkipUnless(window.width > window.height && window.height < 460, "Checks the iPhone landscape Green Maps pane")
+        let greenMaps = app.buttons["play.hud.greenMaps"]
+        XCTAssertTrue(greenMaps.waitForExistence(timeout: 10), "Green Maps control missing")
+        if !greenMaps.isHittable {
+            app.descendants(matching: .any)["play.duo.controlColumn"].swipeUp()
+            Thread.sleep(forTimeInterval: 1)
+        }
+        greenMaps.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["play.green.detail"].waitForExistence(timeout: 10), "Green Maps detail missing")
+        Thread.sleep(forTimeInterval: 2)
+        for name in ["Low", "Medium", "High"] {
+            let b = app.buttons["Magnification \(name)"]
+            XCTAssertTrue(b.waitForExistence(timeout: 5), "Magnification \(name) button missing")
+            XCTAssertGreaterThanOrEqual(b.frame.width + tolerance, minTarget, "Magnification \(name) is \(b.frame.width) wide")
+            XCTAssertGreaterThanOrEqual(b.frame.height + tolerance, minTarget, "Magnification \(name) is \(b.frame.height) tall")
+        }
+        rotate(app, to: .portrait)
     }
 
     // MARK: Fold band
@@ -444,15 +575,15 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
     private func snapshot(_ app: XCUIApplication) -> Snapshot {
         showCaddie(app)
-        let holeSelected = app.buttons["Hole 7"].isSelected
+        let holeSelected = hudShowsHole(app, 7)
         showNineteenthHole(app)
         return Snapshot(score: firstScoreLabel(app), holeSelected: holeSelected, leaderboardGrossSelected: app.buttons["Gross"].isSelected)
     }
 
     private func enterState(_ app: XCUIApplication) -> Snapshot {
         showCaddie(app)
-        scrollIntoView(app, app.buttons["Hole 7"])
-        app.buttons["Hole 7"].tap()
+        pickHole(app, 7)
+        XCTAssertTrue(hudShowsHole(app, 7))
         showNineteenthHole(app)
         let before = firstScoreLabel(app)
         let more = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'More strokes for'")).firstMatch
@@ -586,6 +717,7 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
         // Play and the Voice Caddie text fallback.
         showCaddie(app)
+        revealPlayControls(app)
         let field = app.textFields["voice.textInput"]
         scrollIntoView(app, field)
         field.tap()
@@ -606,10 +738,11 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         scrollBackIntoView(app, toggle)
         XCTAssertEqual(toggle.value as? String, "Off")
         scrollToBottom(app)
-        let strokeIndex = app.staticTexts["Stroke index"]
+        let strokeIndex = anyElement(app, "play.tools.strokeIndex")
         XCTAssertTrue(strokeIndex.waitForExistence(timeout: 5), "Play hole card shows Stroke index")
         assertAboveTabBar(app, strokeIndex, "Play Stroke index row")
         attachScreenshot("play-bottom")
+        closePlayToolsIfOpen(app)
 
         // 19th Hole, My Bag, Profile.
         openTab(app, "nineteenth")
@@ -680,6 +813,7 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         let app = launch()
         app.buttons["home.startRound"].tap()
         XCTAssertTrue(anyElement(app, "play.root").waitForExistence(timeout: 10))
+        revealPlayControls(app)
         let toggle = app.buttons["competition.toggle"]
         scrollBackIntoView(app, toggle)
         toggle.tap()

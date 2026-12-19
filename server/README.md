@@ -178,3 +178,44 @@ change it. What it does and does not protect:
 - A score can be cleared through the API (the tombstone keeps it out of the leaderboard and the tab) but never hard-deleted:
   the row and its audit events always remain; the app role has no DELETE on outing tables.
 - Shared Wolf stays `needsSetup`: partner picks are not modeled in a shared outing yet.
+
+## Course surveys (optional, paid provider)
+
+The server can proxy a third-party course-survey provider so every
+golfer shares one budget-capped, license-compliant cache. Off by
+default; the app works fully without it (baked yardage sketches).
+
+Env vars:
+
+| Var | Default | Purpose |
+| --- | --- | --- |
+| `SPOKANE_SURVEYS_ENABLED` | unset | Set to `1` to enable. Requires the two vars below. |
+| `SPOKANE_SURVEYS_API_KEY` | — | Provider credential. **Server env only — never shipped in the app or committed.** |
+| `SPOKANE_SURVEYS_BASE_URL` | — | Provider API base URL (https; http allowed only for localhost dev). |
+| `SPOKANE_SURVEYS_BUDGET_MICROS` | `25000000` ($25) | Monthly hard cap. At 100% the proxy stops calling the provider and serves cache only; clients get `surveys_budget_exhausted` and fall back to baked data. Warns in logs at 80%. |
+| `SPOKANE_SURVEYS_CACHE_TTL_SECONDS` | `72000` (20 h) | Cache TTL, kept under the provider's 24 h session-cache limit. Expired rows are purged hourly (no long-term storage, per license). |
+| `SPOKANE_SURVEYS_CALL_SPACING_MS` | `1050` | Min spacing between provider calls (serialized queue) — stays under the provider's per-minute rate limit with margin. |
+
+Endpoints (all authenticated, Spokane-course slugs only):
+
+- `GET /api/v1/courses/:course/surveys/holes` — per-hole survey availability.
+- `GET /api/v1/courses/:course/surveys/holes/:hole/map` — bundled hole
+  geometry (tee/green/centerline, green surface, fairway, bunkers,
+  water). Sections the provider lacks come back `null`.
+- `GET /api/v1/courses/:course/surveys/holes/:hole/green` — 3D green
+  grid (heights in cm, green mask, corner coordinates).
+- `POST /api/v1/courses/:course/surveys/prefetch` — walk all 18 holes
+  to warm the cache (36 calls, respects budget and pacing).
+- `GET /api/v1/courses/:course/surveys/prefetch` — prefetch status.
+
+Responses include provider attribution and cache metadata. Attribution
+text must be shown in the UI wherever survey data is rendered
+(provider terms; map data © OpenStreetMap contributors, ODbL).
+
+Errors: `surveys_disabled` (404, feature off), `not_a_spokane_course`
+(400), `bad_hole` (400), `surveys_misconfigured` (503, bad
+credentials), `surveys_budget_exhausted` (503, monthly cap reached),
+`surveys_unavailable` (502, provider down/rate-limited after retry).
+
+Cache and spend ledger live in migration 0007
+(`course_survey_cache`, `course_survey_spend`), tenant-scoped by RLS.

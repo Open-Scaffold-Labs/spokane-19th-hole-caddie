@@ -20,6 +20,16 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Spokane 19th Hole &amp; Caddie connects to the clubhouse server on your local network to sign in, share scores, and load surveyed hole maps and greens.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- Dev/demo only: lets the app reach the team server over plain http on the local network (loopback, .local,
+		     RFC-1918 addresses). Arbitrary cleartext stays blocked; anything off the LAN still needs https. Paired
+		     with the private-LAN rule in SpokaneAPIConfiguration. -->
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Spokane 19th Hole &amp; Caddie uses your location during a round to measure yards to the green. It stays on your phone and is never sent anywhere.</string>
 	<key>NSMicrophoneUsageDescription</key>

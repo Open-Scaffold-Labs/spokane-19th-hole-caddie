@@ -76,10 +76,37 @@ final class SpokaneSyncTests: XCTestCase {
         }
     }
 
+    /// Phase 10: the dev server on the same desk or LAN may be plain http; anything routable must be https.
+    func testPrivateLANAddressesMayUsePlainHTTP() {
+        XCTAssertEqual(SpokaneAPIConfiguration(baseURLString: "http://192.168.1.192:8787")?.baseURL.absoluteString, "http://192.168.1.192:8787")
+        XCTAssertEqual(SpokaneAPIConfiguration(baseURLString: "http://10.0.0.5:8787")?.baseURL.absoluteString, "http://10.0.0.5:8787")
+        XCTAssertEqual(SpokaneAPIConfiguration(baseURLString: "http://172.16.5.4:8787")?.baseURL.absoluteString, "http://172.16.5.4:8787")
+        XCTAssertEqual(SpokaneAPIConfiguration(baseURLString: "http://172.31.255.255")?.baseURL.absoluteString, "http://172.31.255.255")
+        XCTAssertEqual(SpokaneAPIConfiguration(baseURLString: "http://127.0.0.2:8787")?.baseURL.absoluteString, "http://127.0.0.2:8787")
+        // Near-misses that must stay rejected: just outside 172.16/12, routable lookalikes, malformed quads.
+        for bad in ["http://172.15.0.1", "http://172.32.0.1", "http://193.168.1.1", "http://192.168.1", "http://192.168.1.300", "http://192.168.001.1", "http://192.168.1.x"] {
+            XCTAssertNil(SpokaneAPIConfiguration(baseURLString: bad), bad)
+        }
+        // The same LAN addresses over https are of course fine.
+        XCTAssertNotNil(SpokaneAPIConfiguration(baseURLString: "https://192.168.1.192:8787"))
+    }
+
+    /// Phase 11: a Bonjour name survives DHCP renumbering, so it is the preferred dev-server address.
+    func testBonjourLocalNamesMayUsePlainHTTP() {
+        XCTAssertEqual(SpokaneAPIConfiguration(baseURLString: "http://dales-macbook-pro-2.local:8787")?.baseURL.absoluteString,
+                       "http://dales-macbook-pro-2.local:8787")
+        XCTAssertEqual(SpokaneAPIConfiguration(baseURLString: "http://SERVER.local")?.baseURL.absoluteString, "http://server.local")
+        // Multi-label .local names are not a machine's advertised name; anything else ending differently is public.
+        for bad in ["http://a.b.local", "http://.local", "http://example.localdomain", "http://example.locally.com"] {
+            XCTAssertNil(SpokaneAPIConfiguration(baseURLString: bad), bad)
+        }
+        XCTAssertNotNil(SpokaneAPIConfiguration(baseURLString: "https://dales-macbook-pro-2.local:8787"))
+    }
+
     func testShippedInfoPlistIsLocalOnly() {
         // Only meaningful inside the app's test bundle; the Linux harness has no Info.plist and skips it.
-        guard Bundle.main.object(forInfoDictionaryKey: "CFBundleIdentifier") != nil else { return }
-        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: SpokaneAPIConfiguration.infoPlistKey) as? String, "")
+        guard let value = Bundle.main.object(forInfoDictionaryKey: SpokaneAPIConfiguration.infoPlistKey) as? String else { return }
+        XCTAssertEqual(value, "")
         XCTAssertNil(SpokaneAPIConfiguration.fromBundle())
     }
 
@@ -1174,5 +1201,67 @@ final class SpokaneSyncTests: XCTestCase {
         await model.mirror([7: 4], course: .downriver)
         XCTAssertEqual(Set(store.load().pending.map(\.hole)), [3, 7],
                        "the mirror only takes back holes it saw leave the Play card")
+    }
+
+    // MARK: Putts on the shared score
+
+    private func putBody(_ transport: ScriptedTransport, index: Int) throws -> NSDictionary {
+        let puts = transport.requests.filter { $0.method == "PUT" }
+        let request = try XCTUnwrap(puts.indices.contains(index) ? puts[index] : nil)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.body)) as? NSDictionary)
+    }
+
+    @MainActor
+    func testMirroredPuttsAreSentWithTheStrokes() async throws {
+        let (model, transport, _, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON()),
+            .reply(status: 200, body: sharedViewJSON()),
+            .reply(status: 200, body: sharedViewJSON()),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        await model.mirror([3: 5], course: .downriver, putts: [3: 2])
+        XCTAssertEqual(try putBody(transport, index: 0), ["hole": 3, "strokes": 5, "putts": 2])
+    }
+
+    @MainActor
+    func testPuttsRecordedAfterTheStrokesAreMirroredAndAScoreWithoutPuttsSendsNone() async throws {
+        let score = #"{"golferId":"golfer-a","hole":3,"strokes":5,"enteredByGolferId":"golfer-a","enteredAt":"2026-12-13T18:05:00Z"}"#
+        let withPutts = #"{"golferId":"golfer-a","hole":3,"strokes":5,"putts":2,"enteredByGolferId":"golfer-a","enteredAt":"2026-12-13T18:06:00Z"}"#
+        let (model, transport, _, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON()),
+            .reply(status: 200, body: sharedViewJSON(scores: "[\(score)]")),
+            .reply(status: 200, body: sharedViewJSON(scores: "[\(score)]")),
+            .reply(status: 200, body: sharedViewJSON(scores: "[\(withPutts)]")),
+            .reply(status: 200, body: sharedViewJSON(scores: "[\(withPutts)]")),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        await model.mirror([3: 5], course: .downriver)
+        XCTAssertEqual(try putBody(transport, index: 0), ["hole": 3, "strokes": 5], "no putts recorded: the field is left out")
+        // The group has 5 strokes and no putts. Recording 2 putts on the phone sends them even though strokes match.
+        let change = try XCTUnwrap(model.mirroredChanges([3: 5], course: .downriver, putts: [3: 2]))
+        XCTAssertEqual(change.holes, [3: 5])
+        await model.mirror([3: 5], course: .downriver, putts: [3: 2])
+        XCTAssertEqual(try putBody(transport, index: 1), ["hole": 3, "strokes": 5, "putts": 2])
+        XCTAssertEqual(model.view?.scores.first?.putts, 2)
+        XCTAssertNil(model.mirroredChanges([3: 5], course: .downriver, putts: [3: 2]), "the group already has these putts")
+    }
+
+    @MainActor
+    func testMirroredPuttsWaitOfflineInTheQueueAndGoUpWithTheScore() async throws {
+        let (model, transport, store, _, _) = makeSharedModel([
+            .reply(status: 200, body: sharedViewJSON()),
+            .fail,
+            .reply(status: 200, body: sharedViewJSON()),
+            .reply(status: 200, body: sharedViewJSON()),
+        ])
+        await model.join(codeText: "K7M2PQ")
+        await model.mirror([4: 4], course: .downriver, putts: [4: 1])
+        XCTAssertEqual(store.load().pending.map(\.putts), [1], "offline: putts wait in the queue with the strokes")
+        await model.refresh()
+        XCTAssertTrue(store.load().isEmpty)
+        let puts = transport.requests.filter { $0.method == "PUT" }
+        let last = try XCTUnwrap(puts.last)
+        XCTAssertEqual(try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(last.body)) as? NSDictionary),
+                       ["hole": 4, "strokes": 4, "putts": 1])
     }
 }

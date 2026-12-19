@@ -35,6 +35,14 @@ public enum DuoLayoutRules {
     public static let foldExclusionBand: ClosedRange<Double> = 435...515
     public static let rightRailSafeInsetPt: Double = 84
     public static let minTouchTargetPt: Double = 44
+    /// Single-pane windows wide relative to their height (e.g. a short, wide outer display) move controls
+    /// into a vertical side column to preserve vertical space for content.
+    public static let sideRailAspectThreshold: Double = 0.62
+    /// Width of the far-right vertical control column on Duo open and closed layouts. 100 pt keeps every cell of the
+    /// paired (icon-only) column at least 44 pt wide: (100 - 2 x 3 pt padding - 2 pt gap) / 2 = 46 pt.
+    public static let controlColumnWidthPt: Double = 100
+    /// Narrowest control column that still gives paired cells 44 pt: 2 x 44 + 2 pt gap + 2 x 3 pt padding = 96 pt.
+    public static let minPairedColumnWidthPt: Double = 96
 
     /// The physical fold sits at the window center, snapped down to a whole point. The band is the 40 pt gutter plus
     /// a 20 pt margin each side: center-40...center+40.
@@ -70,5 +78,13 @@ public enum DuoLayoutRules {
 
     public static func meetsMinTouchTarget(width: Double, height: Double) -> Bool {
         width >= minTouchTargetPt && height >= minTouchTargetPt
+    }
+
+    /// True when the window should place controls in a vertical side column rather than a bottom tab bar
+    /// and floating overlays (two-pane windows, or short/wide single-pane windows such as the closed Duo display).
+    public static func usesSideControlRail(windowWidth: Double, windowHeight: Double) -> Bool {
+        guard windowHeight > 0 else { return false }
+        if windowWidth >= splitThresholdPt { return true }
+        return (windowWidth / windowHeight) >= sideRailAspectThreshold
     }
 }

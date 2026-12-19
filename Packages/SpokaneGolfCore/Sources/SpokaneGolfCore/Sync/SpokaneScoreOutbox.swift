@@ -11,8 +11,10 @@ public struct PendingScorePost: Codable, Equatable, Sendable {
     public let authorGolferId: String
     public let tenantId: String
     public let queuedAt: Date
+    /// Putts on the hole, when recorded. Sent with the strokes; nil leaves the shared scorecard's putts as they are.
+    public let putts: Int?
 
-    public init(outingCode: String, hole: Int, strokes: Int, golferId: String? = nil, authorGolferId: String, tenantId: String, queuedAt: Date) {
+    public init(outingCode: String, hole: Int, strokes: Int, golferId: String? = nil, authorGolferId: String, tenantId: String, queuedAt: Date, putts: Int? = nil) {
         self.outingCode = outingCode
         self.hole = hole
         self.strokes = strokes
@@ -20,6 +22,7 @@ public struct PendingScorePost: Codable, Equatable, Sendable {
         self.authorGolferId = authorGolferId
         self.tenantId = tenantId
         self.queuedAt = queuedAt
+        self.putts = putts
     }
 
     public func isAuthored(by golferId: String, tenantId: String) -> Bool {
@@ -33,6 +36,7 @@ public enum ScoreOutboxError: Error, Equatable, Sendable {
     case invalidStrokes(Int)
     case missingAuthor
     case full
+    case invalidPutts(Int)
 }
 
 /// Scores entered while offline, kept in order until the server has them. Pure data, so it tests on Linux.
@@ -54,13 +58,17 @@ public struct SpokaneScoreOutbox: Codable, Equatable, Sendable {
     /// Adds a score. The code is cleaned like `OutingCode` and must be a full 6-character code; hole and strokes are
     /// checked against the same ranges the server enforces, never clamped.
     @discardableResult
-    public mutating func enqueue(outingCode raw: String, hole: Int, strokes: Int, golferId: String? = nil, authorGolferId: String, tenantId: String, at date: Date = Date()) throws -> PendingScorePost {
+    public mutating func enqueue(outingCode raw: String, hole: Int, strokes: Int, golferId: String? = nil, authorGolferId: String, tenantId: String, at date: Date = Date(), putts: Int? = nil) throws -> PendingScorePost {
         guard !authorGolferId.isEmpty, !tenantId.isEmpty else { throw ScoreOutboxError.missingAuthor }
         guard let code = OutingCode(raw), code.value.count == OutingCode.length else { throw ScoreOutboxError.invalidOutingCode }
         guard SpokaneSync.holeRange.contains(hole) else { throw ScoreOutboxError.invalidHole(hole) }
         guard SpokaneSync.strokeRange.contains(strokes) else { throw ScoreOutboxError.invalidStrokes(strokes) }
-        let post = PendingScorePost(outingCode: code.value, hole: hole, strokes: strokes, golferId: golferId, authorGolferId: authorGolferId, tenantId: tenantId, queuedAt: date)
-        pending.removeAll { $0.outingCode == post.outingCode && $0.hole == hole && $0.golferId == golferId && $0.isAuthored(by: authorGolferId, tenantId: tenantId) }
+        if let putts, !(0...10).contains(putts) { throw ScoreOutboxError.invalidPutts(putts) }
+        let sameHole: (PendingScorePost) -> Bool = { $0.outingCode == code.value && $0.hole == hole && $0.golferId == golferId && $0.isAuthored(by: authorGolferId, tenantId: tenantId) }
+        // A strokes-only correction keeps putts that were already waiting with the older copy of this hole.
+        let waitingPutts = pending.last(where: sameHole)?.putts
+        let post = PendingScorePost(outingCode: code.value, hole: hole, strokes: strokes, golferId: golferId, authorGolferId: authorGolferId, tenantId: tenantId, queuedAt: date, putts: putts ?? waitingPutts)
+        pending.removeAll(where: sameHole)
         guard pending.count < Self.capacity else { throw ScoreOutboxError.full }
         pending.append(post)
         return post

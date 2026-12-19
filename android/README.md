@@ -45,6 +45,21 @@ screens (Voice Caddie, Swing Coach with the sample pose and feedback, Swing Coac
 badge) are rendered inside the real app root, with the bottom tab bar and system bar insets, and come from `--tests '*ScreenshotV02Test*'` and go to `docs/screenshots/android-v0.2/`. Without `-Pscreenshots=true`
 those tests skip themselves.
 
+## Satellite hole view: map key (local only)
+
+The realistic satellite hole view on the Play tab uses the map SDK for Android. Its key is never committed. Add one line
+to `android/local.properties` (that file is git-ignored):
+
+```properties
+MAPS_API_KEY=your-key-here
+```
+
+Gradle also accepts `-PMAPS_API_KEY=...` or a `MAPS_API_KEY` environment variable. With no key the build still compiles
+and every test passes, and the Play tab draws the paper sketch of the surveyed hole instead of the satellite map, with a
+one-line note saying a map key is needed. The map never shows the golfer's location: the location layer and its button
+stay off. `scripts/guardrail-check.sh` allows the map SDK only in `app/src/main/kotlin/.../ui/survey/`, the version catalog
+and `app/build.gradle.kts`, and fails if the location layer or its button is ever turned on there.
+
 ## Pointing the app at a local API
 
 The address is empty by default, which means offline: the app makes no network call at all.
