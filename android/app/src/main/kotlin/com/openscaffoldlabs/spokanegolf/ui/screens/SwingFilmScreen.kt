@@ -134,7 +134,7 @@ fun SwingFilmScreen(viewModel: AppViewModel, onExit: () -> Unit) {
         BoxWithConstraints(Modifier.fillMaxSize().background(blackboard).testTag("film.root")) {
             val deck = book != null && (book.alignedToHinge || maxHeight >= 540.dp)
             val wide = maxWidth > maxHeight
-            val notice = p.problem ?: c.errorMessage
+            val notice = if (p.example) c.errorMessage else p.problem ?: c.errorMessage
             if (deck) {
                 Row(Modifier.fillMaxSize()) {
                     filmView(Modifier.width(book.leftWidthDp.dp).fillMaxHeight())
@@ -352,7 +352,7 @@ fun SwingFilmScreen(viewModel: AppViewModel, onExit: () -> Unit) {
         r.trunkDegrees?.let { Copy("Torso at address   ${it.roundToInt()}° in this view") }
         r.elbowDegrees?.let { Copy("Lead elbow at top   ${it.roundToInt()}° in this view") }
         if(!r.canCompare) Copy("Movement or perspective limits the measurements. Compare timing first.",14,ash)
-        if(p.film.marks.size==4) Action("Inspect the top",highlight=true){p.seek(p.film.marks[1]);p.ink=Ink.BODY;p.show(null)}
+        if (p.film.marks.size==4) Action("Inspect the top",highlight=true){p.seek(p.film.marks[1]);p.ink=Ink.BODY;p.show(null)}
         Copy(r.focus.drill,16)
         if(r.complete) FlowLine {
             Action(if(c.practiceCount==3)"Reset reps" else "Log rep ${c.practiceCount+1} / 3","film.rep"){c.practiceCount=(c.practiceCount+1)%4}

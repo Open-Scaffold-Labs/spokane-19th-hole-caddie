@@ -37,6 +37,8 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
     /// Opens a tab: the bottom tab bar below 760 pt, the sidebar buttons at 760 pt and up.
     private func openTab(_ app: XCUIApplication, _ id: String) {
+        let exit = app.buttons["film.exit"]
+        if exit.exists && exit.isHittable { exit.tap() }
         // Profile is not a tab and, on iPhone, replaces the tab bar. Leave it first.
         let profileBack = app.buttons["profile.back"]
         if profileBack.exists && profileBack.isHittable { profileBack.tap() }
@@ -278,49 +280,37 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
     // MARK: Swing Coach
 
-    func testSwingStudioStartsAtCaptureAndKeepsReviewAcrossRotation() {
+    func testSwingOpensDirectlyInFilmAndKeepsTheFrameDuringReview() {
         let app = launch()
-        openTab(app, "swing")
-        XCTAssertTrue(anyElement(app, "studio.record").waitForExistence(timeout: 10))
-        XCTAssertTrue(anyElement(app, "swing-import").exists)
-        XCTAssertTrue(anyElement(app, "studio.files").exists)
-        XCTAssertTrue(anyElement(app, "swing-privacy-badge").exists)
-        XCTAssertFalse(anyElement(app, "swing-sample-label").exists)
-        attachScreenshot("swing-studio-start")
-        let demo = app.buttons["studio.demo"]
-        scrollIntoView(app, demo)
-        demo.tap()
-        XCTAssertTrue(anyElement(app, "swing-sample-label").waitForExistence(timeout: 5))
-        XCTAssertTrue(anyElement(app, "swingCoach.cameraBadge").exists)
-        for phase in ["address", "top", "impact", "finish"] {
-            XCTAssertTrue(app.buttons["studio.phase.\(phase)"].exists)
+        openTab(app,"swing")
+        let picture = anyElement(app,"film.picture")
+        XCTAssertTrue(picture.waitForExistence(timeout:10))
+        XCTAssertTrue(anyElement(app,"studio.import").exists)
+        XCTAssertTrue(anyElement(app,"studio.record").exists)
+        let original = picture.frame
+        let window = windowFrame(app)
+        if window.width < twoPaneMinimumWidth {
+            XCTAssertGreaterThan(original.width,window.width*0.88)
+            XCTAssertGreaterThan(original.height,window.height*0.63)
         }
-        let focus = app.buttons["studio.evidence"]
-        scrollIntoView(app, focus)
-        focus.tap()
-        XCTAssertTrue(app.buttons["studio.phase.top"].isSelected)
-        for section in ["Details", "Compare"] {
-            let button = app.buttons[section].firstMatch
-            scrollIntoView(app, button)
-            button.tap()
-            if section == "Details" {
-                XCTAssertTrue(anyElement(app, "swing-estimate-label").waitForExistence(timeout: 5))
-                for choice in ["Auto", "Down the line", "Face on"] { XCTAssertTrue(app.buttons[choice].exists) }
-            } else {
-                XCTAssertTrue(anyElement(app, "swing-history-footer").waitForExistence(timeout: 5))
-            }
-        }
-        attachScreenshot("swing-studio-portrait")
-        // Landscape: two panes, frame on the left and the coach on the right. Kept for the UI and QA review.
-        rotate(app, to: .landscapeLeft)
-        XCTAssertTrue(anyElement(app, "swing-privacy-badge").waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["studio.phase.top"].isSelected)
-        XCTAssertTrue(app.buttons["Compare"].firstMatch.isSelected)
-        attachScreenshot("swing-studio-landscape")
-        rotate(app, to: .portrait)
-        XCTAssertTrue(anyElement(app, "swing.root").exists, "the Swing tab must survive rotation")
-        XCTAssertTrue(anyElement(app, "swing-privacy-badge").exists)
-
+        attachScreenshot("film-portrait")
+        app.buttons["film.phase.1"].tap()
+        app.buttons["film.tools"].tap()
+        XCTAssertTrue(anyElement(app,"film.panel").waitForExistence(timeout:5))
+        XCTAssertEqual(picture.frame.width,original.width,accuracy:1)
+        XCTAssertEqual(picture.frame.height,original.height,accuracy:1)
+        app.buttons["film.ink.Body"].tap()
+        attachScreenshot("film-body")
+        app.buttons["film.coach"].tap()
+        app.buttons["film.done"].tap()
+        app.buttons["film.saved"].tap()
+        XCTAssertTrue(anyElement(app,"studio.files").exists)
+        app.buttons["film.done"].tap()
+        rotate(app,to:.landscapeLeft)
+        XCTAssertTrue(anyElement(app,"film.picture").waitForExistence(timeout:10))
+        attachScreenshot("film-landscape")
+        rotate(app,to:.portrait)
+        XCTAssertTrue(app.buttons["film.phase.1"].isSelected)
         // Play is the on-course caddie only: no Swing Coach switch on it.
         openTab(app, "play")
         XCTAssertTrue(waitForCurrentHole(app, timeout: 5))
@@ -423,7 +413,7 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         XCTAssertTrue(message.exists)
         XCTAssertTrue(message.label.contains("4.3a"), "locked card should cite USGA Rule 4.3a, got: \(message.label)")
         XCTAssertFalse(anyElement(app, "studio.record").exists, "no recording while locked")
-        XCTAssertFalse(anyElement(app, "swing-import").exists, "no import while locked")
+        XCTAssertFalse(anyElement(app, "studio.import").exists, "no import while locked")
         XCTAssertFalse(app.buttons["Address"].exists, "no keyframes while locked")
         attachScreenshot("swing-coach-locked")
 

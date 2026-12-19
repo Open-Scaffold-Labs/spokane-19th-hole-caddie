@@ -12,6 +12,7 @@ import SwiftUI
 @MainActor
 @Observable
 final class SwingCoachModel {
+    var filmPosition: Double?
     var reviewing = false
     var panel = StudioPanel.coach
     var leftHanded = false
@@ -494,6 +495,7 @@ final class SwingCoachModel {
         } catch {
             guard !Task.isCancelled, generation == importGeneration else { return }
             // Keep the video for manual review. Never draw a previous swing on this clip.
+            filmPosition = nil
             reviewOnly = true
             reviewing = true
             report = nil
@@ -509,6 +511,7 @@ final class SwingCoachModel {
         panel = .coach
         showOriginal = false
         practiceCount = 0
+        filmPosition = nil
         self.capture = capture
         self.report = report ?? (try? SwingBiomechanicsAnalyzer.analyze(capture))
         self.stills = stills

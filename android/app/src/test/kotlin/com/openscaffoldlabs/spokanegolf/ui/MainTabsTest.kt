@@ -12,9 +12,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.graphics.asAndroidBitmap
 import java.io.File
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
@@ -224,7 +221,12 @@ class MainTabsTest {
         compose.waitForIdle()
         val file = File("build/reports/swing-film/$name.png")
         file.parentFile.mkdirs()
-        val screen = compose.onRoot().captureToImage().asAndroidBitmap()
+        // Robolectric has no hardware-backed window for PixelCopy. Render the actual Compose hierarchy.
+        val screen = compose.runOnIdle {
+            val root = compose.activity.window.decorView
+            android.graphics.Bitmap.createBitmap(root.width,root.height,android.graphics.Bitmap.Config.ARGB_8888)
+                .also { root.draw(android.graphics.Canvas(it)) }
+        }
         file.outputStream().use { assertTrue(screen.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) }
     }
 
@@ -266,6 +268,7 @@ class MainTabsTest {
         use("film.phase.2")
         compose.waitForIdle()
         assertEquals("IMPACT",viewModel.swingCoach.session.selectedPhase.name)
+        use("film.phase.1")
         use("film.tools")
         compose.onNodeWithTag("studio.files").assertExists()
         assertEquals(first,picture())

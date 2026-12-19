@@ -237,16 +237,17 @@ internal fun FilmStage(p: Projector, roll: Double, prior: SwingComparisonPath?, 
                             }
                         }
                     } })
-                if (poster != null && !p.decoded && !p.noMovie)
+                val still = p.example && !p.playing && abs(p.at - 67.0/60) < 0.003
+                if (poster != null && (still || (!p.decoded && !p.noMovie)))
                     Image(poster,null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit)
-                FilmInk(p,prior)
+                FilmInk(p,prior,still)
             }
         }
     }
 }
 
 @Composable
-private fun FilmInk(p: Projector, prior: SwingComparisonPath?) {
+private fun FilmInk(p: Projector, prior: SwingComparisonPath?, poster: Boolean) {
     Canvas(Modifier.fillMaxSize().pointerInput(p,p.drawing) {
         if (p.drawing) {
             fun point(x: Offset) = Offset((x.x/size.width).coerceIn(0f,1f),(x.y/size.height).coerceIn(0f,1f))
@@ -271,7 +272,7 @@ private fun FilmInk(p: Projector, prior: SwingComparisonPath?) {
             for (q in f.joints.values) drawCircle(c,width*1.5f,q.loc())
             f.head?.let { drawCircle(c,width*4,it.loc(),style=androidx.compose.ui.graphics.drawscope.Stroke(width)) }
         }
-        if (p.noMovie || p.ink == Ink.BODY) body(p.film.pose(p.at),citron)
+        if ((p.noMovie && !poster) || p.ink == Ink.BODY) body(p.film.pose(p.at),citron)
         if (p.ink == Ink.SETUP) p.film.marks.firstOrNull()?.let { body(p.film.pose(it),ice) }
         if (p.ink == Ink.TRACE || prior != null) {
             if (prior != null) for (line in listOf(prior.backswing,prior.downswing))
