@@ -13,16 +13,15 @@ import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -37,8 +36,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.material3.Text
-import com.openscaffoldlabs.spokanegolf.ui.components.YbButton
-import com.openscaffoldlabs.spokanegolf.ui.components.YbOutlineButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
+import com.openscaffoldlabs.spokanegolf.ui.components.LocalFoldLayout
+import com.openscaffoldlabs.spokanegolf.ui.layout.FoldLayoutRules
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -129,24 +131,58 @@ fun SwingCameraPanel(onRecorded: (Uri, File) -> Unit, onClose: () -> Unit, modif
         }
     }
 
-    Box(modifier.background(Color.Black)) {
-        AndroidView({ previewView }, Modifier.fillMaxSize())
-        if (countdown>0) Text(countdown.toString(),color=Color.White,
-            style=androidx.compose.material3.MaterialTheme.typography.displayLarge,
-            modifier=Modifier.align(Alignment.Center))
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha=.78f)).padding(16.dp),
-            verticalArrangement=Arrangement.spacedBy(10.dp)) {
-            Text(message ?: "Keep the whole club in frame  ·  15 s  ·  Silent",color=Color.White)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (recording == null) {
-                YbButton(if (countdown > 0) "Cancel · $countdown" else "Record in 3 s", enabled = videoCapture != null,
-                    onClick = { countdown = if (countdown > 0) 0 else 3 })
-            } else {
-                YbButton("Stop and analyze", onClick = { recording?.stop() })
+    val book = LocalFoldLayout.current as? FoldLayoutRules.Layout.TwoPane
+    BoxWithConstraints(modifier.background(Color.Black)) {
+        val split = book != null && (book.alignedToHinge || maxHeight >= 540.dp)
+        val preview = if (split && book != null) Modifier.width(book.leftWidthDp.dp).fillMaxHeight()
+            else Modifier.fillMaxSize()
+        Box(preview, contentAlignment = Alignment.Center) {
+            AndroidView({ previewView }, Modifier.fillMaxSize())
+            if (countdown > 0) Text(countdown.toString(),color=Color.White,fontSize=88.sp,fontWeight=FontWeight.Bold)
+            if (message != null) Text(message.orEmpty(),color=Color.White, modifier=Modifier.background(blackboard).padding(14.dp))
+        }
+        val deck = if (split && book != null) Modifier.padding(start=(book.leftWidthDp+book.gutterWidthDp).dp)
+            .fillMaxSize().background(blackboard) else Modifier.fillMaxSize()
+        Column(deck,horizontalAlignment=Alignment.CenterHorizontally) {
+            Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(.72f),Color.Transparent)))
+                .padding(horizontal=12.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
+                TextButton(onClick={closing=true; recording?.stop(); onClose()}) { Text("Cancel",color=Color.White) }
+                Spacer(Modifier.weight(1f))
+                if (recording != null) Box(Modifier.size(10.dp).background(Color.Red, CircleShape))
+                Text(when {
+                    recording != null -> "Recording"
+                    countdown > 0 -> "Get ready"
+                    videoCapture != null -> "Ready"
+                    else -> "Camera"
+                },color=Color.White,fontWeight=FontWeight.Bold,modifier=Modifier.padding(horizontal=8.dp))
             }
-            androidx.compose.material3.TextButton(onClick = { closing = true; recording?.stop(); onClose() }) {
-                Text("Cancel",color=Color.White)
+            Spacer(Modifier.weight(1f))
+            if (split) {
+                Text("Leave room for the club",fontSize=22.sp,fontWeight=FontWeight.Bold,color=Color.White,
+                     modifier=Modifier.padding(horizontal=18.dp))
+                Text("Check your feet and the top of the swing. Step back into position during the countdown.",
+                     color=ice,modifier=Modifier.padding(18.dp))
+                Spacer(Modifier.weight(1f))
             }
+            Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(.86f))))
+                .padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                Text("Keep the whole club in frame  ·  15 s  ·  Silent",fontSize=13.sp,color=Color.White)
+                Button(
+                    onClick = {
+                        if (recording != null) recording?.stop()
+                        else countdown = if (countdown > 0) 0 else 3
+                    },
+                    enabled=videoCapture!=null,
+                    modifier=Modifier.fillMaxWidth().heightIn(min=56.dp).testTag("studio.capture"),
+                    colors=ButtonDefaults.buttonColors(containerColor=if(recording!=null) Color(0xFFC4312E) else citron,
+                        contentColor=if(recording!=null) Color.White else blackboard)
+                ) {
+                    Text(when {
+                        recording != null -> "Stop and analyze"
+                        countdown > 0 -> "Cancel countdown"
+                        else -> "Record after 3 seconds"
+                    },fontWeight=FontWeight.Bold)
+                }
             }
         }
     }

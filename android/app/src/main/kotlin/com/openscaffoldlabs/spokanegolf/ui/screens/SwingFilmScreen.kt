@@ -67,7 +67,7 @@ fun SwingFilmScreen(viewModel: AppViewModel, onExit: () -> Unit) {
                 camera=false
                 if (viewModel.state.value.settings.competitionMode) file.delete()
                 else c.startImport(viewModel.scope,ctx,uri,temporary=file)
-            },onClose={camera=false}, modifier=area)
+            },onClose={camera=false}, modifier=Modifier.fillMaxSize())
             else Column(area.padding(24.dp),verticalArrangement=Arrangement.Center) {
                 Copy("Allow the camera for silent recording. You can import a video without camera access.")
                 Action(if(permission.denied) "Open settings" else "Allow camera",highlight=true) {

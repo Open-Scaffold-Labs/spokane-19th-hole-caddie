@@ -102,7 +102,7 @@ class FilmFraming(viewport: Double, movie: Double, rotation: Double, subject: Fi
         } else {
             val bw = w * fit * (abs(c)*subject.width + abs(s)*subject.height/ar)
             val bh = h * fit * (abs(c)*subject.height + abs(s)*subject.width*ar)
-            zoom = min(.90/bw,.82/bh).coerceIn(1.1,5.0)
+            zoom = min(.86/bw,.82/bh).coerceIn(1.1,5.0)
             val dx = .5-subject.x
             val dy = .5-subject.y
             shiftX = zoom * fit * w * (dx*c - dy*s/ar)

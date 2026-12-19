@@ -102,7 +102,7 @@ public struct FilmFraming: Equatable, Sendable {
         }
         let bw = w * fit * (abs(c)*subject.width + abs(s)*subject.height/ar)
         let bh = h * fit * (abs(c)*subject.height + abs(s)*subject.width*ar)
-        let z = min(5, max(1.1, min(0.90/bw, 0.82/bh)))
+        let z = min(5, max(1.1, min(0.86/bw, 0.82/bh)))
         let dx = 0.5 - subject.x, dy = 0.5 - subject.y
         zoom = z
         shiftX = z * fit * w * (dx*c - dy*s/ar)
