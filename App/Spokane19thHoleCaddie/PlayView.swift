@@ -35,6 +35,8 @@ struct PlayView: View {
     @State private var targetHoleKey = ""
     /// False until the golfer drags the crosshair; until then it sits at the planned layup on the real tee-green line.
     @State private var targetMoved = false
+    /// Bumped when the magnifier recenters the target, so the live satellite planner returns to its planned target.
+    @State private var targetResetToken = 0
     /// Pin on the green as grid fractions, set with Edit Pin Location. Nil means the middle of the green.
     @State private var greenPin: CGPoint?
     @State private var greenStartsInHeatmap = false
@@ -160,7 +162,15 @@ struct PlayView: View {
 
     /// Target overlay that follows the live satellite map: tee, green and the crosshair are placed where the
     /// surveyed tee and green actually appear, and dragging updates both distances live.
+    @ViewBuilder
     private var targetOverlay: some View {
+        // On the live satellite map the shot planner is drawn inside the map itself, anchored to ground coordinates.
+        if !(showsSatelliteMap && liveSatelliteLayer != nil) {
+            sketchTargetOverlay
+        }
+    }
+
+    private var sketchTargetOverlay: some View {
         GeometryReader { proxy in
             let anchors = satelliteAnchors(size: proxy.size)
             let tee = anchors?.tee ?? .defaultTee
@@ -231,6 +241,7 @@ struct PlayView: View {
         guard force || targetHoleKey != currentHoleKey else { return }
         targetHoleKey = currentHoleKey
         targetMoved = false
+        targetResetToken += 1
         targetPoint = HoleShotPlanner.defaultTarget(holeLengthYards: holeLengthYards, driverCarryYards: driverCarryYards)
     }
 
@@ -429,16 +440,29 @@ struct PlayView: View {
     private func holeMapContent(obstacles: [SurveyLabelLayout.Rect]) -> some View {
         if let source = satelliteHoleMap, !useSketchMap {
             let elevation = source.elevation
-            SurveySatelliteHoleView(
+            PlayLiveSatelliteMap(
                 map: source.map,
                 elevation: elevation,
-                framing: .wholeHole,
-                title: "\(course.displayName) · Hole \(hole.number)",
-                fullBleed: true,
+                holeKey: currentHoleKey,
                 floatingChrome: hasMapFloatingChrome,
                 bottomBand: satelliteBottomBand,
                 showArcs: showDistanceArcs,
-                hudObstacles: obstacles
+                hasFloatingRightRail: hasMapFloatingChrome,
+                holeLengthYards: holeLengthYards,
+                elevationDeltaFeet: hole.elevationDeltaFeet,
+                wind: wind,
+                tendencies: session.tendencies,
+                driverCarryYards: driverCarryYards,
+                resetTarget: targetMoved ? targetPoint : nil,
+                resetToken: targetResetToken,
+                onTargetChanged: { moved in
+                    if let moved {
+                        targetMoved = true
+                        targetPoint = moved
+                    } else {
+                        targetMoved = false
+                    }
+                }
             )
         } else {
             StylizedHoleCanvasView(

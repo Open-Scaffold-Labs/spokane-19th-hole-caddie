@@ -641,3 +641,473 @@ private struct FullBleedFrameModifier: ViewModifier {
         }
     }
 }
+
+// MARK: Live interactive Play-screen satellite map
+
+// The Play-screen satellite map, live like Apple Maps: pinch to zoom and drag to pan (no rotation, so the hole keeps
+// playing up the screen). The shot planner is anchored to ground coordinates, not screen fractions: the tee dot, green
+// pin, white shot line, target reticle and yardage callouts are placed through the map's own projection every time the
+// camera moves, so they stay on the same ground while the golfer pans and zooms. Only the reticle's handle takes drags;
+// everywhere else the map pans and zooms natively. No user location anywhere.
+
+/// Screen projection of the current camera, reported by MapKit itself, so overlays land exactly where the map draws.
+struct PlayMapProjection: Equatable {
+    let center: SyncSurveyPoint
+    /// Points per metre of ground on screen.
+    let pointsPerMeter: Double
+    let size: CGSize
+
+    func screenPoint(of point: SyncSurveyPoint, layer: SatelliteHoleLayer) -> CGPoint {
+        let proj = layer.hole.projection
+        let c = proj.project(center)
+        let q = proj.project(point)
+        return CGPoint(x: size.width / 2 + CGFloat((q.x - c.x) * pointsPerMeter),
+                       y: size.height / 2 - CGFloat((q.y - c.y) * pointsPerMeter))
+    }
+
+    func groundPoint(at screen: CGPoint, layer: SatelliteHoleLayer) -> SyncSurveyPoint {
+        let proj = layer.hole.projection
+        let c = proj.project(center)
+        return proj.unproject(SurveyXY(x: c.x + Double(screen.x - size.width / 2) / pointsPerMeter,
+                                             y: c.y - Double(screen.y - size.height / 2) / pointsPerMeter))
+    }
+
+    func normalized(_ p: CGPoint) -> NormalizedHolePoint {
+        NormalizedHolePoint(x: Double(p.x / max(size.width, 1)), y: Double(p.y / max(size.height, 1)))
+    }
+}
+
+/// Whether the camera has moved away from the hole's home framing enough to offer Recenter.
+enum PlayMapRecenterRule {
+    static func isAway(home: PlayMapProjection, current: PlayMapProjection, layer: SatelliteHoleLayer) -> Bool {
+        guard home.pointsPerMeter > 0, current.pointsPerMeter > 0 else { return false }
+        let scaleChange = abs(home.pointsPerMeter / current.pointsPerMeter - 1)
+        let proj = layer.hole.projection
+        let moved = proj.project(home.center).distance(to: proj.project(current.center))
+        return scaleChange > 0.08 || moved > 15
+    }
+}
+
+struct PlayLiveSatelliteMap: View {
+    let map: SyncSurveyHoleMap
+    let elevation: SyncSurveyElevation?
+    /// Changes with course, hole and tee: the camera and labels reset.
+    let holeKey: String
+    let floatingChrome: Bool
+    let bottomBand: Double
+    let showArcs: Bool
+    let hasFloatingRightRail: Bool
+    let holeLengthYards: Int
+    let elevationDeltaFeet: Double?
+    let wind: WindCondition
+    let tendencies: ClubTendencies
+    let driverCarryYards: Int?
+    /// Where the right-rail magnifier put the target, as a fraction of the home framing. Nil keeps the planned target.
+    let resetTarget: NormalizedHolePoint?
+    let resetToken: Int
+    /// Reports the target as a fraction of the home framing, so the Wind sheet and other planners follow it.
+    let onTargetChanged: (NormalizedHolePoint?) -> Void
+
+    @State private var position: MapCameraPosition = .automatic
+    @State private var projection: PlayMapProjection?
+    @State private var home: PlayMapProjection?
+    @State private var labelCenter: SyncSurveyPoint?
+    @State private var labelDistance: Double?
+    @State private var mapSize: CGSize = .zero
+    /// The target on the ground once the golfer has dragged it. Nil means the planned default on the centreline.
+    @State private var targetGround: SyncSurveyPoint?
+    @State private var dragStart: CGPoint?
+    /// True until the camera reports its first resting position for this hole and size; that position is the home framing.
+    @State private var awaitingHome = true
+    private let space = "playLiveMap"
+
+    var body: some View {
+        if let built = SatelliteHoleLayer(map: map, elevation: elevation) {
+            let layer = framed(built)
+            GeometryReader { proxy in
+                let size = proxy.size
+                ZStack(alignment: .bottomLeading) {
+                    mapBody(layer: layer, size: size)
+                    if let projection {
+                        plannerOverlay(layer: layer, projection: projection)
+                    }
+                    if let projection, let home, PlayMapRecenterRule.isAway(home: home, current: projection, layer: layer) {
+                        recenterButton(layer: layer, size: size)
+                    }
+                }
+                .coordinateSpace(name: space)
+                .onAppear { mapSize = size }
+                .onChange(of: size) { oldSize, newSize in
+                    mapSize = newSize
+                    // A meaningfully new size (rotation, Duo layout) gets the hole's home framing again.
+                    let changed = abs(oldSize.width - newSize.width) > 1 || abs(oldSize.height - newSize.height) > 1
+                    if changed, oldSize.width > 1, oldSize.height > 1 {
+                        resetCamera(layer: layer, size: newSize)
+                    } else {
+                        home = nil
+                        awaitingHome = true
+                    }
+                }
+                .onChange(of: holeKey) { _, _ in
+                    targetGround = nil
+                    onTargetChanged(nil)
+                    resetCamera(layer: layer, size: size)
+                }
+                .onChange(of: resetToken) { _, _ in
+                    applyReset(layer: layer)
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("survey.satellite")
+        }
+    }
+
+    private func framed(_ built: SatelliteHoleLayer) -> SatelliteHoleLayer {
+        var copy = built
+        if floatingChrome { copy.playHUDBottomBand = bottomBand }
+        if !floatingChrome { copy.teeLabelSideOffset = 14 }
+        return copy
+    }
+
+    // MARK: Map
+
+    private func mapBody(layer: SatelliteHoleLayer, size: CGSize) -> some View {
+        let homeCamera = layer.camera(.wholeHole, size: size)
+        let labelAt = labelCenter ?? SyncSurveyPoint(latitude: homeCamera.centerCoordinate.latitude,
+                                                     longitude: homeCamera.centerCoordinate.longitude)
+        let placed = layer.placements(center: labelAt, distance: labelDistance ?? homeCamera.distance, size: size,
+                                      reserved: SurveySatelliteHoleView.reservedAreas(size: size, expandButton: false,
+                                                                                      fullBleed: true,
+                                                                                      floatingChrome: floatingChrome,
+                                                                                      bottomBand: bottomBand) + obstacles(layer: layer, size: size),
+                                      framing: .wholeHole)
+        return MapReader { reader in
+            Map(position: $position, interactionModes: [.pan, .zoom]) {
+                ForEach(layer.rings) { ring in
+                    switch ring.kind {
+                    case .fairway:
+                        MapPolygon(coordinates: ring.points).foregroundStyle(SatelliteHoleMap.fairwayLine.opacity(0.14))
+                            .stroke(SatelliteHoleMap.fairwayLine.opacity(0.85), lineWidth: 1.2)
+                    case .water:
+                        MapPolygon(coordinates: ring.points).foregroundStyle(SatelliteHoleMap.waterLine.opacity(0.22))
+                            .stroke(SatelliteHoleMap.waterLine, lineWidth: 1.5)
+                    case .bunker:
+                        MapPolygon(coordinates: ring.points).foregroundStyle(Color.white.opacity(0.28))
+                            .stroke(Color.white.opacity(0.95), lineWidth: 1.4)
+                    case .green:
+                        MapPolygon(coordinates: ring.points).foregroundStyle(SatelliteHoleMap.greenLine.opacity(0.26))
+                            .stroke(SatelliteHoleMap.greenLine, lineWidth: 2)
+                    }
+                }
+                MapPolyline(coordinates: layer.line)
+                    .stroke(Color.white.opacity(0.75), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [4, 5]))
+                ForEach(Array(showArcs ? layer.arcs.enumerated() : [].enumerated()), id: \.offset) { _, arc in
+                    MapPolyline(coordinates: arc.points)
+                        .stroke(Color.white.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
+                }
+                // The shot line is drawn in ground coordinates, so it follows the tee, target and green exactly.
+                if let target = currentTarget(layer: layer) {
+                    MapPolyline(coordinates: [coordinate(layer.teePoint), coordinate(target), coordinate(layer.greenPoint)])
+                        .stroke(Color.white.opacity(0.92), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                }
+                ForEach(placed, id: \.placement.id) { item in
+                    if item.placement.hasLeader {
+                        MapPolyline(coordinates: [
+                            CLLocationCoordinate2D(latitude: item.label.anchor.latitude, longitude: item.label.anchor.longitude),
+                            leaderEnd(item.placement, layer: layer, center: labelAt, distance: labelDistance ?? homeCamera.distance, size: size),
+                        ])
+                        .stroke(Color.white.opacity(0.9), lineWidth: 1)
+                    }
+                    Annotation("", coordinate: layer.coordinate(x: item.placement.rect.midX, y: item.placement.rect.midY,
+                                                                center: labelAt, distance: labelDistance ?? homeCamera.distance, size: size),
+                               anchor: .center) {
+                        SatelliteLabelChip(label: item.label)
+                    }
+                }
+            }
+            .mapStyle(.imagery(elevation: .flat))
+            .mapControlVisibility(.hidden)
+            .onMapCameraChange(frequency: .continuous) { context in
+                updateProjection(reader: reader, camera: context.camera, size: size, layer: layer)
+            }
+            .onMapCameraChange(frequency: .onEnd) { context in
+                updateProjection(reader: reader, camera: context.camera, size: size, layer: layer)
+                captureHomeIfNeeded()
+                labelCenter = SyncSurveyPoint(latitude: context.camera.centerCoordinate.latitude,
+                                              longitude: context.camera.centerCoordinate.longitude)
+                labelDistance = context.camera.distance
+            }
+            .onAppear {
+                position = .camera(homeCamera)
+            }
+        }
+    }
+
+    private func coordinate(_ p: SyncSurveyPoint) -> CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: p.latitude, longitude: p.longitude)
+    }
+
+    private func leaderEnd(_ p: SurveyLabelLayout.Placement, layer: SatelliteHoleLayer, center: SyncSurveyPoint,
+                           distance: Double, size: CGSize) -> CLLocationCoordinate2D {
+        let x = min(max(p.anchorX, p.rect.x), p.rect.maxX)
+        let y = min(max(p.anchorY, p.rect.y), p.rect.maxY)
+        return layer.coordinate(x: x, y: y, center: center, distance: distance, size: size)
+    }
+
+    /// Reads the live scale from MapKit: the screen distance between two ground points a known distance apart.
+    private func updateProjection(reader: MapProxy, camera: MapCamera, size: CGSize, layer: SatelliteHoleLayer) {
+        guard size.width > 1, size.height > 1 else { return }
+        let proj = layer.hole.projection
+        let center = SyncSurveyPoint(latitude: camera.centerCoordinate.latitude, longitude: camera.centerCoordinate.longitude)
+        let c = proj.project(center)
+        let a = proj.unproject(SurveyXY(x: c.x, y: c.y - 50))
+        let b = proj.unproject(SurveyXY(x: c.x, y: c.y + 50))
+        var pointsPerMeter: Double
+        if let pa = reader.convert(coordinate(a), to: .local), let pb = reader.convert(coordinate(b), to: .local),
+           abs(pb.y - pa.y) > 0.5 {
+            pointsPerMeter = Double(abs(pb.y - pa.y)) / 100
+        } else {
+            pointsPerMeter = 1 / (camera.distance * SatelliteHoleLayer.groundPerDistance / Double(size.height))
+        }
+        let next = PlayMapProjection(center: center, pointsPerMeter: pointsPerMeter, size: size)
+        projection = next
+    }
+
+    /// Records the resting camera as home once per hole and size, measured the same way as every later camera.
+    private func captureHomeIfNeeded() {
+        guard awaitingHome, let projection else { return }
+        home = projection
+        awaitingHome = false
+    }
+
+    private func resetCamera(layer: SatelliteHoleLayer, size: CGSize) {
+        guard size.width > 1, size.height > 1 else { return }
+        let camera = layer.camera(.wholeHole, size: size)
+        withAnimation(.easeInOut(duration: 0.35)) { position = .camera(camera) }
+        labelCenter = nil
+        labelDistance = nil
+        home = nil
+        awaitingHome = true
+    }
+
+    private func recenterButton(layer: SatelliteHoleLayer, size: CGSize) -> some View {
+        Button {
+            resetCamera(layer: layer, size: size)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "scope").font(.system(size: 14, weight: .semibold)).accessibilityHidden(true)
+                Text("Recenter").font(YardageBook.text(.footnote, weight: .semibold))
+            }
+            .foregroundStyle(YardageBook.ink)
+            .padding(.horizontal, 12)
+            .frame(minWidth: 44, minHeight: 44)
+            .background(YardageBook.paper, in: Capsule())
+            .overlay(Capsule().stroke(YardageBook.hairline, lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, 12)
+        // Above the hole switcher on compact portrait; just above the bottom edge on the Duo layouts.
+        .padding(.bottom, floatingChrome ? CGFloat(bottomBand) + 8 : 16)
+        .accessibilityLabel("Recenter the map on the hole")
+        .accessibilityIdentifier("play.hud.recenterMap")
+    }
+
+    // MARK: Shot planner
+
+    /// Default target on the centreline at the planned tee-shot fraction.
+    private func defaultTarget(layer: SatelliteHoleLayer) -> SyncSurveyPoint {
+        let fraction = HoleShotPlanner.defaultTargetFraction(holeLengthYards: holeLengthYards, driverCarryYards: driverCarryYards)
+        return layer.centerlinePoint(fraction: fraction) ?? layer.greenPoint
+    }
+
+    private func currentTarget(layer: SatelliteHoleLayer) -> SyncSurveyPoint? {
+        targetGround ?? defaultTarget(layer: layer)
+    }
+
+    private func applyReset(layer: SatelliteHoleLayer) {
+        onTargetChanged(nil)
+        guard let resetTarget, let home else {
+            targetGround = nil
+            return
+        }
+        let screen = CGPoint(x: CGFloat(resetTarget.x) * home.size.width, y: CGFloat(resetTarget.y) * home.size.height)
+        targetGround = home.groundPoint(at: screen, layer: layer)
+    }
+
+    private func plan(layer: SatelliteHoleLayer, projection: PlayMapProjection) -> (plan: HoleShotPlan, tee: CGPoint, target: CGPoint, green: CGPoint)? {
+        guard let target = currentTarget(layer: layer) else { return nil }
+        let teePt = projection.screenPoint(of: layer.teePoint, layer: layer)
+        let targetPt = projection.screenPoint(of: target, layer: layer)
+        let greenPt = projection.screenPoint(of: layer.greenPoint, layer: layer)
+        let size = projection.size
+        let plan = HoleShotPlanner.plan(
+            holeLengthYards: holeLengthYards,
+            elevationDeltaFeet: elevationDeltaFeet,
+            wind: wind,
+            target: projection.normalized(targetPt),
+            tee: projection.normalized(teePt),
+            green: projection.normalized(greenPt),
+            competitionMode: false,
+            tendencies: tendencies,
+            horizontalScale: Double(size.width / max(size.height, 1)),
+            clampTarget: false
+        )
+        return (plan, teePt, targetPt, greenPt)
+    }
+
+    private func obstacles(layer: SatelliteHoleLayer, size: CGSize) -> [SurveyLabelLayout.Rect] {
+        guard let projection, let built = plan(layer: layer, projection: projection) else { return [] }
+        return PlayHUDCalloutLayout.obstacles(plan: built.plan, size: size, hasFloatingRightRail: hasFloatingRightRail)
+    }
+
+    @ViewBuilder
+    private func plannerOverlay(layer: SatelliteHoleLayer, projection: PlayMapProjection) -> some View {
+        if let built = plan(layer: layer, projection: projection) {
+            ZStack {
+                PlayShotMarks(tee: built.tee, target: built.target, green: built.green)
+                    .allowsHitTesting(false)
+
+                // Generous 64 pt handle centred on the reticle: dragging it moves the target to the ground under the finger.
+                Color.clear
+                    .frame(width: 64, height: 64)
+                    .contentShape(Circle())
+                    .position(built.target)
+                    .highPriorityGesture(
+                        DragGesture(minimumDistance: 0, coordinateSpace: .named(space))
+                            .onChanged { value in
+                                if dragStart == nil { dragStart = built.target }
+                                guard let start = dragStart else { return }
+                                let moved = CGPoint(x: start.x + value.translation.width, y: start.y + value.translation.height)
+                                let ground = projection.groundPoint(at: moved, layer: layer)
+                                targetGround = ground
+                                if let home { onTargetChanged(home.normalized(home.screenPoint(of: ground, layer: layer))) }
+                            }
+                            .onEnded { _ in dragStart = nil }
+                    )
+                    .accessibilityLabel("Target crosshair, drag to move")
+                    .accessibilityIdentifier("play.hud.targetDragLayer")
+
+                PlayApproachCallout(plan: built.plan)
+                    .position(PlayHUDCalloutLayout.approachCenter(plan: built.plan, size: projection.size))
+                    .allowsHitTesting(false)
+                PlayTeeShotCallout(plan: built.plan)
+                    .position(PlayHUDCalloutLayout.teeShotCenter(plan: built.plan, size: projection.size,
+                                                                 hasFloatingRightRail: hasFloatingRightRail))
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+/// Tee dot, green pin dot and the target reticle, drawn at screen points projected from ground coordinates.
+struct PlayShotMarks: View {
+    let tee: CGPoint
+    let target: CGPoint
+    let green: CGPoint
+
+    var body: some View {
+        Canvas { ctx, _ in
+            let teeDot = CGRect(x: tee.x - 5, y: tee.y - 5, width: 10, height: 10)
+            ctx.fill(Path(ellipseIn: teeDot), with: .color(.white))
+            ctx.stroke(Path(ellipseIn: teeDot), with: .color(PlayHUDPalette.carbon), lineWidth: 1.5)
+
+            let pinDot = CGRect(x: green.x - 4.5, y: green.y - 4.5, width: 9, height: 9)
+            ctx.fill(Path(ellipseIn: pinDot), with: .color(.white))
+            ctx.stroke(Path(ellipseIn: pinDot), with: .color(PlayHUDPalette.carbon), lineWidth: 1.5)
+
+            let r: CGFloat = 24
+            let reticleRect = CGRect(x: target.x - r, y: target.y - r, width: r * 2, height: r * 2)
+            ctx.stroke(Path(ellipseIn: reticleRect), with: .color(.white), lineWidth: 1.8)
+
+            var ticks = Path()
+            let tickLen: CGFloat = 7
+            ticks.move(to: CGPoint(x: target.x, y: target.y - r))
+            ticks.addLine(to: CGPoint(x: target.x, y: target.y - r + tickLen))
+            ticks.move(to: CGPoint(x: target.x, y: target.y + r))
+            ticks.addLine(to: CGPoint(x: target.x, y: target.y + r - tickLen))
+            ticks.move(to: CGPoint(x: target.x - r, y: target.y))
+            ticks.addLine(to: CGPoint(x: target.x - r + tickLen, y: target.y))
+            ticks.move(to: CGPoint(x: target.x + r, y: target.y))
+            ticks.addLine(to: CGPoint(x: target.x + r - tickLen, y: target.y))
+            ctx.stroke(ticks, with: .color(.white), lineWidth: 1.6)
+
+            let centerDot = CGRect(x: target.x - 3.5, y: target.y - 3.5, width: 7, height: 7)
+            ctx.fill(Path(ellipseIn: centerDot), with: .color(.white))
+        }
+    }
+}
+
+/// Target → Green callout, the same look as the sketch overlay's.
+struct PlayApproachCallout: View {
+    let plan: HoleShotPlan
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            if plan.showsPlaysLike {
+                Text("Plays Like")
+                    .font(YardageBook.text(.caption2, weight: .medium))
+                    .foregroundStyle(YardageBook.quietInk)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                let displayYards = plan.showsPlaysLike
+                    ? (plan.targetToGreenPlaysLikeYards ?? plan.targetToGreenRawYards)
+                    : plan.targetToGreenRawYards
+                Text("\(displayYards)y")
+                    .font(YardageBook.text(.title3, weight: .bold).monospacedDigit())
+                    .foregroundStyle(YardageBook.ink)
+                if plan.showsPlaysLike, let club = plan.recommendedClubShortCode {
+                    Text(club)
+                        .font(YardageBook.text(.headline, weight: .bold))
+                        .foregroundStyle(YardageBook.ink)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(YardageBook.quietInk)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(PlayHUDPalette.cardWhite, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(YardageBook.hairline, lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("play.hud.approachCallout")
+    }
+}
+
+/// Tee → Target callout, the same look as the sketch overlay's.
+struct PlayTeeShotCallout: View {
+    let plan: HoleShotPlan
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Text("\(plan.teeToTargetRawYards)y")
+                .font(YardageBook.text(.subheadline, weight: .bold).monospacedDigit())
+                .foregroundStyle(.white)
+                .frame(width: 48, height: 48)
+                .background(PlayHUDPalette.carbon, in: Circle())
+                .overlay(Circle().stroke(PlayHUDPalette.carbonBorder, lineWidth: 1))
+                .zIndex(1)
+
+            if plan.showsPlaysLike, let playsLike = plan.teeToTargetPlaysLikeYards {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Plays Like")
+                        .font(YardageBook.text(.caption2, weight: .medium))
+                        .foregroundStyle(YardageBook.quietInk)
+                    Text("\(playsLike)y")
+                        .font(YardageBook.text(.headline, weight: .bold).monospacedDigit())
+                        .foregroundStyle(YardageBook.ink)
+                }
+                .padding(.leading, 14)
+                .padding(.trailing, 12)
+                .padding(.vertical, 7)
+                .background(PlayHUDPalette.cardWhite, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(YardageBook.hairline, lineWidth: 1))
+                .offset(x: -10)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("play.hud.teeShotCallout")
+    }
+}
