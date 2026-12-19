@@ -497,8 +497,11 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-uiTestReset", "-uiTestSkipOnboarding"]
         // Load the DEBUG survey fixture for hole 2, the same way the screenshot captures do, so the surveyed green
-        // (and its magnification buttons) is actually on screen.
-        app.launchEnvironment = ["SPOKANE_SURVEY_FIXTURE_DIR": ProcessInfo.processInfo.environment["SPOKANE_SURVEY_FIXTURE_DIR"] ?? "",
+        // (and its magnification buttons) is actually on screen. Without the fixture there is no surveyed 3D green,
+        // so the magnification row does not exist: skip, like the other survey-fixture tests.
+        let fixtureDir = ProcessInfo.processInfo.environment["SPOKANE_SURVEY_FIXTURE_DIR"] ?? ""
+        try XCTSkipIf(fixtureDir.isEmpty, "Needs the DEBUG survey fixture folder (TEST_RUNNER_SPOKANE_SURVEY_FIXTURE_DIR)")
+        app.launchEnvironment = ["SPOKANE_SURVEY_FIXTURE_DIR": fixtureDir,
                                  "SPOKANE_LAUNCH_HOLE": "downriver:2", "SPOKANE_LAUNCH_SCROLL": "hole"]
         app.launch()
         showCaddie(app)

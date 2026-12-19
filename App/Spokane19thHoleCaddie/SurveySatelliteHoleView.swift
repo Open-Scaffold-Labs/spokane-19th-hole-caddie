@@ -90,6 +90,11 @@ struct SatelliteHoleLayer {
         if let first = greens.first {
             let top = first.max { projection.project($0).y < projection.project($1).y } ?? center
             labels.append(Label(id: "green", text: "GREEN", anchor: top, priority: 0, style: .feature))
+        } else {
+            // Coordinate-backed map (no surveyed green outline): the GREEN label sits just past the mapped green centre.
+            let c = projection.project(center)
+            labels.append(Label(id: "green", text: "GREEN", anchor: projection.unproject(SurveyXY(x: c.x, y: c.y + 14)),
+                                priority: 0, style: .feature))
         }
         for tag in elevation?.callouts() ?? [] {
             let at = tag.kind == .green ? center

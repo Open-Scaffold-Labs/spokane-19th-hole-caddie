@@ -95,14 +95,33 @@ struct PlayView: View {
         return nil
     }
 
+    /// The hole map drawn as Apple Maps satellite under the Play HUD, with its elevation tags when surveyed.
+    /// The surveyed map whenever one is loaded (server survey or DEBUG fixture), with all its shapes and elevation.
+    /// Otherwise, when no survey is loaded (no survey server configured in the release build, offline or signed out),
+    /// a coordinate-backed map from the mapped tee and green points, with no shapes and no elevation.
+    /// Nil in Competition Mode (flat GPS only, USGA Rule 4.3a) and on holes with no mapped tee and green.
+    private var satelliteHoleMap: (map: SyncSurveyHoleMap, elevation: SyncSurveyElevation?)? {
+        guard !session.competitionMode else { return nil }
+        if let loaded = loadedSurvey {
+            return (loaded.map, surveys.elevation(course: course, hole: hole.number))
+        }
+        guard let fallback = SpokaneSatelliteHoleMap.map(course: course, hole: hole.number) else { return nil }
+        return (fallback, nil)
+    }
+
+    /// True when the satellite map (surveyed or coordinate-backed) is the one drawn, i.e. Sketch is not selected.
+    private var showsSatelliteMap: Bool {
+        satelliteHoleMap != nil && !useSketchMap
+    }
+
     private var shotPlan: HoleShotPlan {
         shotPlan(tee: .defaultTee, green: .defaultGreen, size: .zero)
     }
 
-    /// The surveyed satellite layer currently drawn under the HUD, if any.
+    /// The satellite layer currently drawn under the HUD (surveyed or coordinate-backed), if any.
     private var liveSatelliteLayer: SatelliteHoleLayer? {
-        guard let loaded = loadedSurvey, !useSketchMap, !session.competitionMode else { return nil }
-        guard var layer = SatelliteHoleLayer(map: loaded.map, elevation: surveys.elevation(course: course, hole: hole.number)) else { return nil }
+        guard let source = satelliteHoleMap, !useSketchMap else { return nil }
+        guard var layer = SatelliteHoleLayer(map: source.map, elevation: source.elevation) else { return nil }
         // Same full-bleed framing as the map underneath, so tee, green and target land where they are drawn.
         layer.playHUDBottomBand = hasMapFloatingChrome ? satelliteBottomBand : nil
         return layer
@@ -307,10 +326,10 @@ struct PlayView: View {
         .overlay(alignment: .trailing) {
             // Full-screen satellite Expand, pinned to the trailing edge of the stats strip so the stats can never
             // squeeze it out. Shown only when the surveyed satellite is drawn, as on the regular iPhone HUD.
-            if let loaded = loadedSurvey, !useSketchMap, !session.competitionMode {
+            if let source = satelliteHoleMap, !useSketchMap {
                 Button {
-                    let elev = surveys.elevation(course: course, hole: hole.number)
-                    fullScreen.open(map: loaded.map, elevation: elev, title: "\(course.displayName) · Hole \(hole.number)")
+                    let elev = source.elevation
+                    fullScreen.open(map: source.map, elevation: elev, title: "\(course.displayName) · Hole \(hole.number)")
                 } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.system(size: 15, weight: .semibold))
@@ -408,10 +427,10 @@ struct PlayView: View {
 
     @ViewBuilder
     private func holeMapContent(obstacles: [SurveyLabelLayout.Rect]) -> some View {
-        if let loaded = loadedSurvey, !useSketchMap, !session.competitionMode {
-            let elevation = surveys.elevation(course: course, hole: hole.number)
+        if let source = satelliteHoleMap, !useSketchMap {
+            let elevation = source.elevation
             SurveySatelliteHoleView(
-                map: loaded.map,
+                map: source.map,
                 elevation: elevation,
                 framing: .wholeHole,
                 title: "\(course.displayName) · Hole \(hole.number)",
@@ -597,9 +616,9 @@ struct PlayView: View {
             // Quick-action vertical pill: Zoom / Score & Note / Tools
             VStack(spacing: 0) {
                 Button {
-                    if let loaded = loadedSurvey, !useSketchMap, !session.competitionMode {
-                        let elev = surveys.elevation(course: course, hole: hole.number)
-                        fullScreen.open(map: loaded.map, elevation: elev, title: "\(course.displayName) · Hole \(hole.number)")
+                    if let source = satelliteHoleMap, !useSketchMap {
+                        let elev = source.elevation
+                        fullScreen.open(map: source.map, elevation: elev, title: "\(course.displayName) · Hole \(hole.number)")
                     } else {
                         resetTargetIfNeeded(force: true)
                     }
@@ -611,8 +630,8 @@ struct PlayView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(loadedSurvey != nil ? "Expand the satellite map to full screen" : "Recenter target crosshair")
-                .accessibilityIdentifier(loadedSurvey != nil && !useSketchMap && !session.competitionMode ? "survey.expand" : "play.hud.zoom")
+                .accessibilityLabel(satelliteHoleMap != nil ? "Expand the satellite map to full screen" : "Recenter target crosshair")
+                .accessibilityIdentifier(showsSatelliteMap ? "survey.expand" : "play.hud.zoom")
 
                 Rectangle().fill(PlayHUDPalette.carbonBorder).frame(width: 44, height: 1)
 
@@ -1387,11 +1406,11 @@ struct PlayView: View {
                 factPair("Stroke index", hole.strokeIndex.map(String.init) ?? "—", id: "play.tools.strokeIndex")
             }
 
-            if let loaded = loadedSurvey, !session.competitionMode {
-                let elev = surveys.elevation(course: course, hole: hole.number)
+            if let source = satelliteHoleMap {
+                let elev = source.elevation
                 Button("Full-screen satellite zoom") {
                     showToolsSheet = false
-                    fullScreen.open(map: loaded.map, elevation: elev, title: "\(course.displayName) · Hole \(hole.number)")
+                    fullScreen.open(map: source.map, elevation: elev, title: "\(course.displayName) · Hole \(hole.number)")
                 }
                 .buttonStyle(.yardage(.secondary, fillsWidth: true))
                 .accessibilityIdentifier("play.tools.fullscreen")
@@ -1513,6 +1532,11 @@ struct PlayView: View {
                     } else {
                         PlayGreenDetailView(holeNumber: hole.number, green: nil,
                                             competitionMode: session.competitionMode, pin: $greenPin) { showGreenMap = false }
+                        if loadedSurvey == nil, !session.competitionMode,
+                           let fallback = SpokaneSatelliteHoleMap.map(course: course, hole: hole.number) {
+                            // No survey loaded: the satellite overhead view of the real green, without 3D slopes.
+                            SurveySatelliteHoleView(map: fallback, elevation: nil, framing: .green)
+                        }
                         if let d = session.displayedDistances {
                             Text("Front \(d.front) yd · Mid \(d.center) yd · Back \(d.back) yd")
                                 .font(YardageBook.body.monospacedDigit())
