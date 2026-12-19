@@ -1521,6 +1521,8 @@ struct PlayView: View {
                     }
                 }
                 .padding(16)
+                // Extra room under the content so the survey-cache timestamp is never sliced by the bottom edge.
+                .padding(.bottom, 28)
             }
             .background(YardageBook.paper)
             .navigationTitle("Green Maps · Hole \(hole.number)")

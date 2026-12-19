@@ -491,6 +491,39 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         rotate(app, to: .portrait)
     }
 
+    /// iPhone landscape Green Maps: the compact Low / Med / High magnification buttons must each be at least
+    /// 44 pt wide and 44 pt tall. On that pane the buttons must exist: a missing button fails.
+    func testGreenMapsLandscapeMagnificationButtonsMeetMinimumTouchTarget() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiTestReset", "-uiTestSkipOnboarding"]
+        // Load the DEBUG survey fixture for hole 2, the same way the screenshot captures do, so the surveyed green
+        // (and its magnification buttons) is actually on screen.
+        app.launchEnvironment = ["SPOKANE_SURVEY_FIXTURE_DIR": ProcessInfo.processInfo.environment["SPOKANE_SURVEY_FIXTURE_DIR"] ?? "",
+                                 "SPOKANE_LAUNCH_HOLE": "downriver:2", "SPOKANE_LAUNCH_SCROLL": "hole"]
+        app.launch()
+        showCaddie(app)
+        rotate(app, to: .landscapeLeft)
+        let window = windowFrame(app)
+        // iPhone 16 landscape is 852 x 393 pt, so gate on the short side: only short landscape panes use the compact Low | Med | High row.
+        try XCTSkipUnless(window.width > window.height && window.height < 460, "Checks the iPhone landscape Green Maps pane")
+        let greenMaps = app.buttons["play.hud.greenMaps"]
+        XCTAssertTrue(greenMaps.waitForExistence(timeout: 10), "Green Maps control missing")
+        if !greenMaps.isHittable {
+            app.descendants(matching: .any)["play.duo.controlColumn"].swipeUp()
+            Thread.sleep(forTimeInterval: 1)
+        }
+        greenMaps.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["play.green.detail"].waitForExistence(timeout: 10), "Green Maps detail missing")
+        Thread.sleep(forTimeInterval: 2)
+        for name in ["Low", "Medium", "High"] {
+            let b = app.buttons["Magnification \(name)"]
+            XCTAssertTrue(b.waitForExistence(timeout: 5), "Magnification \(name) button missing")
+            XCTAssertGreaterThanOrEqual(b.frame.width + tolerance, minTarget, "Magnification \(name) is \(b.frame.width) wide")
+            XCTAssertGreaterThanOrEqual(b.frame.height + tolerance, minTarget, "Magnification \(name) is \(b.frame.height) tall")
+        }
+        rotate(app, to: .portrait)
+    }
+
     // MARK: Fold band
 
     func testNoControlOrTextIntersectsFoldBandOnEveryTabAndWithSelectorOpen() throws {

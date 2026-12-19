@@ -65,27 +65,36 @@ struct PlayGreenDetailView: View {
     private func shortScroll(_ green: SyncSurveyGreen) -> some View {
         GeometryReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 0) {
+                    // Exactly the pane height, so the attribution below starts past the bottom edge and is never
+                    // sliced mid-line; it is reached by scrolling, and the visible scroll indicator shows that.
                     shortLayout(green)
-                        .frame(height: max(200, proxy.size.height - 8))
+                        .frame(height: proxy.size.height)
                     SurveyAttributionFooter(attribution: green.attribution, cached: green.cached, fetchedAt: green.fetchedAt)
+                        .padding(.top, 10)
                 }
             }
             .scrollIndicators(.visible)
+            // Pinned to the bottom of the pane, outside the ScrollView, so the row gets the pane's real width
+            // (a vertical ScrollView proposes no width, which shrank the buttons to their labels).
+            .overlay(alignment: .bottomLeading) {
+                compactMagnification
+                    .padding(.trailing, 18)
+                    .padding(.bottom, 4)
+                    .frame(maxWidth: .infinity)
+                    .background(YardageBook.paper)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("play.green.detail")
     }
 
-    /// Compact Low / Medium / High magnification for short panes.
+    /// Compact Low / Medium / High magnification for short panes: a full-width row, so each button is about
+    /// 70 pt wide and 44 pt tall (well over the 44 pt minimum).
     private var compactMagnification: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text("Magnification")
-                .font(YardageBook.caption)
-                .foregroundStyle(YardageBook.quietInk)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            HStack(spacing: 2) {
+        // No visible "Magnification" label beside the buttons: in this ~200 pt pane it left each button about 38 pt
+        // wide. Each button's accessibility label still says "Magnification Low / Medium / High".
+        HStack(spacing: 2) {
                 ForEach(Array(["Low", "Med", "High"].enumerated()), id: \.offset) { index, title in
                     Button(title) { magnification = Double(index) }
                         .font(YardageBook.text(.caption, weight: .semibold))
@@ -94,15 +103,16 @@ struct PlayGreenDetailView: View {
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .background(Int(magnification) == index ? YardageBook.ink : Color.clear, in: RoundedRectangle(cornerRadius: 6))
                         .buttonStyle(.plain)
+                        .contentShape(Rectangle())
                         .accessibilityLabel("Magnification \(["Low", "Medium", "High"][index])")
                         .accessibilityAddTraits(Int(magnification) == index ? .isSelected : [])
                 }
             }
             .padding(2)
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("play.green.magnification")
-        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Magnification")
+        .accessibilityIdentifier("play.green.magnification")
     }
 
     /// Short panes (iPhone landscape): controls on the left, the whole green on the right, no empty gap and no scrolling.
@@ -123,14 +133,18 @@ struct PlayGreenDetailView: View {
                         .fixedSize()
                         .accessibilityLabel(editingPin ? "Done Editing Pin" : "Edit Pin Location")
                         .accessibilityIdentifier("play.green.editPin")
-                    compactMagnification
                 }
                 .frame(width: 96, alignment: .leading)
-                greenCanvas(green, fillsPane: true)
+                greenCanvas(green, fillsPane: true).padding(.trailing, 8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Room for the magnification row pinned to the bottom of the pane.
+            Color.clear.frame(height: 52)
         }
+        // Keeps the Heatmap pill outline and the 3D green clear of the control-column border.
+        .padding(.trailing, 18)
 
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -284,7 +298,7 @@ struct PlayGreenDetailView: View {
     private func greenCanvas(_ green: SyncSurveyGreen, fillsPane: Bool = false) -> some View {
         let model = GreenGridModel(grid: green.grid, outline: green.outline)
         // Short side-by-side panes draw the 3D green larger so it fills its slot.
-        let scale = [0.8, 1.0, 1.35][Int(magnification)] * (fillsPane && mode == .threeD ? 1.55 : 1.0)
+        let scale = [0.8, 1.0, 1.35][Int(magnification)] * (fillsPane && mode == .threeD ? 1.3 : 1.0)
         return GeometryReader { proxy in
             let size = proxy.size
             Canvas { context, _ in
@@ -327,7 +341,7 @@ struct PlayGreenDetailView: View {
             .accessibilityLabel(mode == .threeD ? "3D Green from the surveyed elevation grid" : "Green Heatmap from the surveyed elevation grid")
             .accessibilityIdentifier(mode == .threeD ? "play.green.3d" : "play.green.heatmap")
         }
-        .modifier(GreenCanvasAspect(ratio: fillsPane ? nil : (mode == .threeD ? 1.25 : 1.0)))
+        .modifier(GreenCanvasAspect(ratio: fillsPane ? nil : (mode == .threeD ? 1.38 : 1.0)))
     }
 }
 
