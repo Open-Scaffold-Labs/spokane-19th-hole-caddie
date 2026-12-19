@@ -80,3 +80,32 @@ public struct SwingFilm: Sendable {
 public struct FilmCrop: Sendable {
     public let x, y, width, height: Double
 }
+
+/// Geometry shared by the movie and every overlay. Dimensions are fractions of
+/// the visible stage. A landscape source on a tall screen can use the spare height.
+public struct FilmFraming: Equatable, Sendable {
+    public let fit, zoom, shiftX, shiftY: Double
+
+    public init(viewport: Double, movie: Double, rotation: Double, subject: FilmCrop?) {
+        let ar = min(10, max(0.1, movie))
+        let screen = max(0.01, viewport)
+        let w = min(1, ar/screen), h = min(1, screen/ar)
+        let a = rotation * .pi/180
+        let c = cos(a), s = sin(a)
+        let fit = 1 / max(1, w * (abs(c) + abs(s)/ar), h * (abs(c) + abs(s)*ar))
+        self.fit = fit
+        guard let subject else {
+            zoom = 2
+            shiftX = 0
+            shiftY = 0
+            return
+        }
+        let bw = w * fit * (abs(c)*subject.width + abs(s)*subject.height/ar)
+        let bh = h * fit * (abs(c)*subject.height + abs(s)*subject.width*ar)
+        let z = min(5, max(1.1, min(0.90/bw, 0.82/bh)))
+        let dx = 0.5 - subject.x, dy = 0.5 - subject.y
+        zoom = z
+        shiftX = z * fit * w * (dx*c - dy*s/ar)
+        shiftY = z * fit * h * (dy*c + dx*s*ar)
+    }
+}

@@ -10,7 +10,7 @@ Review a swing on the range with one hand. The player should stay in sight while
 
 ## Goal
 
-Open directly on a complete frame. One tap hides the controls. Pinch for detail, double tap for a close view and drag to pan. When fitted, drag across the picture to scrub. Let the golfer watch the original even if tracking fails.
+Open directly on a complete frame. One tap hides the controls. Tap the frame icon for a steady close-up based on the whole swing. Tap it again to fit the full movie. Pinch for detail, double tap for a close view and drag to pan. When fitted, drag across the picture to scrub. Let the golfer watch the original even if tracking fails.
 
 ## Context
 

@@ -167,6 +167,8 @@ private struct FilmReview: View {
                     .font(.system(size: 10,weight: .bold)).tracking(1.1).foregroundStyle(Color.filmGreen)
             }.lineLimit(1).minimumScaleFactor(0.74)
             Spacer(minLength: 0)
+            symbol(p.scale > 1 ? "arrow.down.right.and.arrow.up.left" : "viewfinder",
+                   label: p.scale > 1 ? "Fit full frame" : "Frame golfer",id: "film.frame") { p.closeUp() }
             Button {
                 p.stop()
                 coach.showCamera = true
@@ -180,6 +182,7 @@ private struct FilmReview: View {
                 Text("Import").font(.subheadline.bold()).foregroundStyle(Color.filmBlack)
                     .padding(.horizontal,15).frame(minHeight: 44).background(Color.filmGreen,in: Capsule())
             }.buttonStyle(.plain).padding(.leading,4).accessibilityIdentifier("studio.import")
+                .simultaneousGesture(TapGesture().onEnded { p.stop() })
         }.padding(.horizontal,12).padding(.vertical,6)
     }
 
@@ -340,7 +343,7 @@ private struct FilmReview: View {
     }
 
     @ViewBuilder private var tools: some View {
-        Text("Pinch to zoom, drag to pan. At full view, swipe to scrub. Tap the film to hide controls.")
+        Text("Tap the frame icon or double-tap the film for a close-up. Pinch to zoom and drag to pan. At full view, swipe to scrub. Tap once to hide controls.")
             .font(.subheadline).foregroundStyle(Color.filmGrey)
         row {
             control(p.scale>1 ? "Fit frame" : "Zoom in",id:"film.zoom",on:true) { p.closeUp(); p.show(nil) }

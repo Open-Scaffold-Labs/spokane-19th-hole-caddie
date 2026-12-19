@@ -25,6 +25,16 @@ class SwingFilmTest {
         assertEquals(45.0,late.window(45.0,true).endInclusive,1e-5)
         assertEquals(8.25,requireNotNull(f.referenceTime(1.4,late)),1e-5)
     }
+    @Test fun wideFilmUsesSpareHeightAndCentersTheGolfer() {
+        val box = FilmCrop(.65,.45,.22,.66)
+        val tall = FilmFraming(.5,16.0/9,0.0,box)
+        val wide = FilmFraming(2.0,16.0/9,0.0,box)
+        assertTrue(tall.zoom > 3.9 && wide.zoom < 1.3)
+        assertEquals(-.15*tall.zoom,tall.shiftX,.001)
+        assertEquals(.05*tall.zoom*.5*9/16,tall.shiftY,.001)
+        val tilted = FilmFraming(.5,16.0/9,8.0,box)
+        assertTrue(tilted.fit > .9 && tilted.fit < 1.0)
+    }
     @Test fun noTrackAndLongGapsNeverInventPoses() {
         val none=SwingFilm.tracked(SwingCapture(emptyList(),1.0,false),null)
         assertTrue(none.marks.isEmpty())

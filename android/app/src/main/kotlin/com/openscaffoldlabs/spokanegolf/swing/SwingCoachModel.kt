@@ -292,7 +292,7 @@ class SwingCoachModel(
             try {
                 val result = withContext(Dispatchers.Default) { SwingVideoAnalyzer(appContext).analyze(uri, selection) }
                 if (mine == generation) {
-                    apply(result.capture, result.report, result.stills, uri = uri.toString())
+                    apply(result.capture, result.report, emptyMap(), uri = uri.toString())
                     reviewing = true
                     val entry = SwingHistoryEntry(
                         savedAtEpochMs = System.currentTimeMillis(),

@@ -78,3 +78,35 @@ class SwingFilm(val capture: SwingCapture, val marks: List<Double>) {
 }
 
 data class FilmCrop(val x: Double, val y: Double, val width: Double, val height: Double)
+
+/** Rotate and fit the entire source. Use the actual viewport to frame the
+ * golfer, including space above and below a landscape film on a tall phone. */
+class FilmFraming(viewport: Double, movie: Double, rotation: Double, subject: FilmCrop?) {
+    val fit: Double
+    val zoom: Double
+    val shiftX: Double
+    val shiftY: Double
+    init {
+        val ar = movie.coerceIn(.1,10.0)
+        val screen = max(.01,viewport)
+        val w = min(1.0,ar/screen)
+        val h = min(1.0,screen/ar)
+        val a = rotation * PI/180
+        val c = cos(a)
+        val s = sin(a)
+        fit = 1 / maxOf(1.0, w * (abs(c) + abs(s)/ar), h * (abs(c) + abs(s)*ar))
+        if (subject == null) {
+            zoom = 2.0
+            shiftX = 0.0
+            shiftY = 0.0
+        } else {
+            val bw = w * fit * (abs(c)*subject.width + abs(s)*subject.height/ar)
+            val bh = h * fit * (abs(c)*subject.height + abs(s)*subject.width*ar)
+            zoom = min(.90/bw,.82/bh).coerceIn(1.1,5.0)
+            val dx = .5-subject.x
+            val dy = .5-subject.y
+            shiftX = zoom * fit * w * (dx*c - dy*s/ar)
+            shiftY = zoom * fit * h * (dy*c + dx*s*ar)
+        }
+    }
+}

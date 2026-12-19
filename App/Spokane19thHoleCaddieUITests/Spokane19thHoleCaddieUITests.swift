@@ -294,6 +294,11 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
             XCTAssertGreaterThan(original.height,window.height*0.63)
         }
         attachScreenshot("film-portrait")
+        let frame = app.buttons["film.frame"]
+        XCTAssertTrue(frame.isHittable)
+        frame.tap()
+        attachScreenshot("film-closeup")
+        frame.tap()
         app.buttons["film.phase.1"].tap()
         app.buttons["film.tools"].tap()
         XCTAssertTrue(anyElement(app,"film.panel").waitForExistence(timeout:5))

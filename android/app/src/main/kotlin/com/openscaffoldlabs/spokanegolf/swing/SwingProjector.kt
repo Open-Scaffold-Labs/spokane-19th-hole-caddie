@@ -62,6 +62,7 @@ internal class Projector(val film: SwingFilm, val example: Boolean, val uri: Str
     var leveled by mutableStateOf(true)
     var drawing by mutableStateOf(false)
     var guide by mutableStateOf<Guide?>(null)
+    var framing: FilmFraming? = null
     var zoom by mutableFloatStateOf(1f)
     var pan by mutableStateOf(Offset.Zero)
     var retired = false
@@ -108,10 +109,8 @@ internal class Projector(val film: SwingFilm, val example: Boolean, val uri: Str
     }
     fun closeUp() {
         if (zoom > 1.01f) { reset(); return }
-        val box = film.subject
-        if (box == null) { transform(2f,Offset.Zero); return }
-        val z = min(0.92/box.width,0.88/box.height).toFloat().coerceIn(1.2f,4f)
-        transform(z,Offset((0.5-box.x).toFloat()*z, (0.5-box.y).toFloat()*z))
+        val f = framing ?: return
+        transform(f.zoom.toFloat(),Offset(f.shiftX.toFloat(),f.shiftY.toFloat()))
     }
     fun failure() {
         if (retired) return
@@ -212,8 +211,11 @@ internal fun FilmStage(p: Projector, roll: Double, prior: SwingComparisonPath?, 
         }, contentAlignment = Alignment.Center) {
         val aspect = p.aspect.coerceIn(0.1,10.0)
         val angle = if (p.leveled) -roll else 0.0
-        val rad = abs(angle)*PI/180
-        val shrink = (1 / (cos(rad)+max(aspect,1/aspect)*sin(rad))).toFloat().coerceAtMost(1f)
+        val projection = remember(p,aspect,angle,maxWidth,maxHeight) {
+            FilmFraming(maxWidth.value.toDouble()/max(1f,maxHeight.value),aspect,angle,p.film.subject)
+        }
+        SideEffect { p.framing = projection }
+        val shrink = projection.fit.toFloat()
         val viewport = this
         Box(Modifier.fillMaxSize().graphicsLayer {
             translationX = p.pan.x*size.width

@@ -25,6 +25,19 @@ final class SwingFilmTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(f.referenceTime(1.37, other: f)), 1.37, accuracy: 0.001)
     }
 
+    func testWideVideoUsesTheSpareHeightOnAPhoneAndKeepsTheGolferCentered() {
+        let box = FilmCrop(x: 0.65, y: 0.45, width: 0.22, height: 0.66)
+        let tall = FilmFraming(viewport: 0.5, movie: 16.0/9, rotation: 0, subject: box)
+        let wide = FilmFraming(viewport: 2, movie: 16.0/9, rotation: 0, subject: box)
+        XCTAssertGreaterThan(tall.zoom, 3.9)
+        XCTAssertLessThan(wide.zoom, 1.3)
+        XCTAssertEqual(tall.shiftX, -0.15*tall.zoom, accuracy: 0.001)
+        XCTAssertEqual(tall.shiftY, 0.05*tall.zoom*0.5*9/16, accuracy: 0.001)
+        let angle = FilmFraming(viewport: 0.5, movie: 16.0/9, rotation: 8, subject: box)
+        XCTAssertLessThan(angle.fit, 1)
+        XCTAssertGreaterThan(angle.fit, 0.9)
+    }
+
     func testMissingTrackingKeepsMoviePlayableWithoutInventedPoses() throws {
         let f = try example()
         let empty = SwingFilm(SwingCapture(frames: [], aspectRatio: 1, isSampleData: false), report: nil)

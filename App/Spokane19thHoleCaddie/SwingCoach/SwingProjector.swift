@@ -42,6 +42,7 @@ final class SwingProjector {
     var drawing = false
     var trimStart = 0.0
     var trimEnd: Double?
+    @ObservationIgnored var framing: FilmFraming?
     var scale: CGFloat = 1
     var pan: CGSize = .zero
     private var started: Bool
@@ -186,9 +187,8 @@ final class SwingProjector {
 
     func closeUp() {
         if scale > 1.01 { transform(1,.zero); return }
-        guard let b = film.subject else { transform(2,.zero); return }
-        let z = min(4,max(1.2,min(0.92/b.width,0.88/b.height)))
-        transform(CGFloat(z),CGSize(width: (0.5-b.x)*z, height: (0.5-b.y)*z))
+        guard let framing else { transform(2,.zero); return }
+        transform(CGFloat(framing.zoom),CGSize(width: framing.shiftX, height: framing.shiftY))
     }
 
     func reveal() {
@@ -230,8 +230,9 @@ struct FilmStage: View {
             let size = proxy.size
             let ar = min(10, max(0.1,p.aspect))
             let width = min(size.width,size.height*CGFloat(ar))
-            let radians = abs(angle) * .pi/180
-            let fit = 1/max(1,cos(radians)+max(ar,1/ar)*sin(radians))
+            let framing = FilmFraming(viewport: Double(size.width / max(1,size.height)),movie: ar,
+                                      rotation: angle,subject: p.film.subject)
+            let fit = framing.fit
             ZStack {
                 Color.black
                 ZStack {
@@ -254,6 +255,7 @@ struct FilmStage: View {
             .frame(width: size.width,height: size.height)
             .clipped()
             .contentShape(Rectangle())
+            .onChange(of: framing, initial: true) { _, value in p.framing = value }
             .onTapGesture(count: 2) { p.closeUp() }
             .onTapGesture { p.reveal() }
             .simultaneousGesture(MagnifyGesture()

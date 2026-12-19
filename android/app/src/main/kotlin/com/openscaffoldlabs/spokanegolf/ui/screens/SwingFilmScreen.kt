@@ -134,7 +134,7 @@ fun SwingFilmScreen(viewModel: AppViewModel, onExit: () -> Unit) {
         BoxWithConstraints(Modifier.fillMaxSize().background(blackboard).testTag("film.root")) {
             val deck = book != null && (book.alignedToHinge || maxHeight >= 540.dp)
             val wide = maxWidth > maxHeight
-            val notice = if (p.example) c.errorMessage else p.problem ?: c.errorMessage
+            val notice = p.problem ?: c.errorMessage
             if (deck) {
                 Row(Modifier.fillMaxSize()) {
                     filmView(Modifier.width(book.leftWidthDp.dp).fillMaxHeight())
@@ -169,7 +169,7 @@ fun SwingFilmScreen(viewModel: AppViewModel, onExit: () -> Unit) {
                         val place = if (wide) Modifier.align(Alignment.CenterEnd).fillMaxHeight().widthIn(max=360.dp).fillMaxWidth(.48f)
                                     else Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(.54f)
                         Box(place.clip(RoundedCornerShape(topStart=20.dp,topEnd=if(wide) 0.dp else 20.dp))
-                            .background(blackboard).clickable(enabled=false) {}) { tray(screen) }
+                            .background(blackboard).pointerInput(Unit) { detectTapGestures { } }) { tray(screen) }
                     }
                 }
             }
@@ -184,6 +184,22 @@ fun SwingFilmScreen(viewModel: AppViewModel, onExit: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Copy("Swing",20,Color.White,true)
             Copy(if(p.example) "EXAMPLE" else if(p.noMovie) "POSE REPLAY" else "REPLAY",10,citron,true)
+        }
+        val tight = p.zoom > 1.01f
+        Box(Modifier.size(48.dp).clip(CircleShape).testTag("film.frame")
+            .clickable(role=Role.Button) { p.closeUp() }
+            .semantics { contentDescription = if (tight) "Fit full frame" else "Frame golfer" },
+            contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(21.dp)) {
+                val color = if (tight) citron else Color.White
+                val stroke = 1.8.dp.toPx()
+                for (x in listOf(0f,1f)) for (y in listOf(0f,1f)) {
+                    val pt = Offset(x*size.width,y*size.height)
+                    drawLine(color,pt,pt+Offset((1-2*x)*size.width*.29f,0f),stroke,StrokeCap.Round)
+                    drawLine(color,pt,pt+Offset(0f,(1-2*y)*size.height*.29f),stroke,StrokeCap.Round)
+                }
+                if (!tight) drawCircle(color,2.2.dp.toPx(),center)
+            }
         }
         Action("Record","studio.record",dot=true,run=record)
         Action("Import","studio.import",highlight=true,run=pick)
@@ -287,7 +303,7 @@ fun SwingFilmScreen(viewModel: AppViewModel, onExit: () -> Unit) {
                 verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 when(panel) {
                     FilmPage.TOOLS -> {
-                        Copy("Pinch to zoom, drag to pan. At full view, swipe to scrub. Tap the film to hide controls.",14,ash)
+                        Copy("Tap the frame icon or double-tap the film for a close-up. Pinch to zoom and drag to pan. At full view, swipe to scrub. Tap once to hide controls.",14,ash)
                         FlowLine {
                             Action(if(p.zoom>1f) "Fit frame" else "Zoom in","film.zoom",highlight=true){p.closeUp();p.show(null)}
                             Action(if(p.loop) "Loop on" else "Loop off",selected=p.loop){p.loop=!p.loop}
