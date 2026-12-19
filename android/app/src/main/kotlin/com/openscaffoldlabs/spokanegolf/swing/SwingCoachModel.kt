@@ -57,7 +57,7 @@ class SwingCoachModel(
     val referenceStudy: SwingStudy? get() = comparedEntry?.let { SwingStudy(it.capture, it.report, leftHanded = leftHanded) }
     val permittedPath: SwingComparisonPath? get() {
         val ref = referenceStudy ?: return null
-        return if (study?.allowsOverlay(ref) == true) comparisonPath else null
+        return study?.register(comparisonPath ?: return null, ref)
     }
     val rotation: Float get() = if (showOriginal) 0f else -(study?.roll ?: 0.0).toFloat()
     val visibleMarks: Set<SwingOverlayKind> get() {

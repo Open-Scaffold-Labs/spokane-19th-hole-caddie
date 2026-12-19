@@ -33,12 +33,35 @@ final class SwingStudioTests: XCTestCase {
         }
     }
 
+    func testRegisterResizesTraceAndRejectsUnmatchedCameraEvidence() throws {
+        let current = SampleSwingSequence.capture(.clean)
+        let report = try SwingBiomechanicsAnalyzer.analyze(current)
+        let study = SwingStudy(current, report: report)
+        let frames = current.frames.map { frame in
+            SwingPoseFrame(timestamp: frame.timestamp, joints: frame.joints.mapValues { point in
+                NormalizedPoint(x: 0.5 + (point.x - 0.5) * 0.75, y: 0.5 + (point.y - 0.5) * 0.75)
+            })
+        }
+        var previous = SwingCapture(frames: frames, aspectRatio: current.aspectRatio, isSampleData: true)
+        let a = NormalizedPoint(x: 0.2, y: 0.3), b = NormalizedPoint(x: 0.35, y: 0.45)
+        let trace = SwingComparisonPath(label: "Earlier", backswing: [a, b], downswing: [b, a],
+            markers: [SwingPathMarker(phase: .top, point: b)], alignmentOffset: .init(x: 0, y: 0))
+        let aligned = try XCTUnwrap(study.register(trace, from: SwingStudy(previous, report: report)))
+        XCTAssertEqual(aligned.backswing.first, a)
+        XCTAssertEqual(aligned.backswing[1].x, 0.4, accuracy: 1e-7)
+        XCTAssertEqual(aligned.backswing[1].y, 0.5, accuracy: 1e-7)
+        XCTAssertEqual(aligned.markers[0].point, aligned.downswing[0])
+        previous.studioScene = StudioScene(votes: [6, 6, 6])
+        XCTAssertNil(study.register(trace, from: SwingStudy(previous, report: report)))
+    }
+
     func testChangingCameraDoesNotEraseTimingOrGenerateComparison() throws {
         var capture = SampleSwingSequence.capture(.clean)
         let report = try SwingBiomechanicsAnalyzer.analyze(capture)
         let initial = SwingStudy(capture, report: report)
         XCTAssertTrue(initial.complete)
         XCTAssertNotNil(initial.backswing)
+        XCTAssertNotNil(initial.rhythm)
         capture.studioScene = StudioScene(votes: [-6, 0, 8])
         let moving = SwingStudy(capture, report: report)
         XCTAssertFalse(moving.stable)
@@ -61,6 +84,7 @@ final class SwingStudioTests: XCTestCase {
             XCTAssertEqual(auto.frames, capture.frames.count)
             XCTAssertEqual(auto.backswing, forced.backswing)
             XCTAssertFalse(auto.allowsOverlay(with: forced))
+            XCTAssertFalse(forced.canCompare)
             XCTAssertNil(forced.elbowDegrees)
             XCTAssertNil(forced.trunkDegrees)
         }

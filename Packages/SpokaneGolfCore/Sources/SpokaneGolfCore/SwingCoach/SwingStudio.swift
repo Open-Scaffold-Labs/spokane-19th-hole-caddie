@@ -66,8 +66,15 @@ public struct SwingStudy: Sendable {
     public let downswing: Double?
     public let handRise: Double?
     public let frames: Int
+    private let aspect: Double
+    private let torso: Double?
     public let projectedReference: Double?
-    public var canCompare: Bool { stable && complete && view != nil }
+    public let canCompare: Bool
+    /// A playback timing ratio. Return is a hand landmark, not detected ball contact.
+    public var rhythm: Double? {
+        guard let backswing, let downswing, backswing > 0, downswing > 0 else { return nil }
+        return backswing / downswing
+    }
     public var viewLabel: String { view?.title ?? "Angled or uncertain" }
 
     /// Signed rotation in isotropic image coordinates. Never mutate the stored observations.
@@ -79,6 +86,7 @@ public struct SwingStudy: Sendable {
 
     public init(_ capture: SwingCapture, report: SwingAnalysisReport, manual: SwingCameraView? = nil, leftHanded: Bool = false) {
         let k = report.keyframes, f = capture.frames
+        aspect = capture.aspectRatio
         let correction = capture.studioScene?.roll.flatMap { $0.isFinite && abs($0) <= 14 ? $0 : nil }
         roll = correction
         frames = f.count
@@ -130,6 +138,7 @@ public struct SwingStudy: Sendable {
         backswing = enough ? times[k.top - k.address] - times[0] : nil
         downswing = enough ? times[times.count-1] - times[k.top - k.address] : nil
         let c = point(start?.shoulderCenter), h = point(start?.hipCenter)
+        if let c, let h { torso = hypot(c.x-h.x, c.y-h.y) } else { torso = nil }
         if enough, quiet, let c, let h, let a = point(start?.hands), let t = point(top?.hands),
            hypot(c.x-h.x, c.y-h.y) > 0.04 {
             handRise = (a.y-t.y) / hypot(c.x-h.x, c.y-h.y)
@@ -137,6 +146,7 @@ public struct SwingStudy: Sendable {
 
         // Plane-specific projections. A manual view label cannot manufacture calibration.
         let usable = quiet && enough && selected != nil && inferred == selected
+        canCompare = usable
         func elbow(_ stretch: Double) -> Double? {
             guard let p = point(leftHanded ? top?.rightShoulder : top?.leftShoulder),
                   let q = point(leftHanded ? top?.rightElbow : top?.leftElbow),
@@ -167,9 +177,9 @@ public struct SwingStudy: Sendable {
             return ("Check the transition", "A gap in the tracking makes the motion hard to measure.",
                     "Step through the clip. Select a tighter range around one swing and check that the hands stay visible.", .top)
         }
-        if !stable || view == nil {
+        if !canCompare {
             return ("Rehearse the change of direction", "The angle or movement of the camera makes sideways motion difficult to judge.",
-                    "Play the top and return slowly. Make three easy swings with the same change of direction. Compare the rhythm by ear or on video.", .top)
+                    "Play the top and return slowly. Make three easy swings with the same change of direction. Compare the timing of the two parts on video.", .top)
         }
         if let elbow = elbowDegrees, elbow < 145 {
             return ("Check your lead arm at the top", "The lead elbow appears bent in this view. A bend can be intentional.",
@@ -183,9 +193,32 @@ public struct SwingStudy: Sendable {
                 "Rehearse once in slow motion. Hit three shots with the same club. Compare your hand path at the top on the two best strikes.", .top)
     }
 
+    /// Register the earlier trace in the current image, anchored at the hands. Scale both
+    /// axes for framing, then use the address span to reduce small perspective differences
+    /// in the horizontal trace. Never use this planar approximation for a fault or a 3D value.
+    public func register(_ path: SwingComparisonPath, from other: Self) -> SwingComparisonPath? {
+        guard allowsOverlay(with: other), let origin = path.backswing.first,
+              let size = torso, let priorSize = other.torso, min(size, priorSize) > 0.04,
+              let a = viewRatio, let b = other.viewRatio else { return nil }
+        let zoom = size / priorSize
+        let factor = view == .faceOn ? a / b : sqrt((1 - a*a) / (1 - b*b))
+        guard (0.5...2).contains(zoom), (0.92...1.08).contains(factor) else { return nil }
+        let tilt = (other.roll ?? 0) * .pi / 180, current = (roll ?? 0) * .pi / 180
+        func map(_ p: NormalizedPoint) -> NormalizedPoint {
+            let x = (p.x-origin.x) * other.aspect, y = p.y-origin.y
+            let u = (x*cos(tilt) + y*sin(tilt)) * factor * zoom
+            let v = (y*cos(tilt) - x*sin(tilt)) * zoom
+            return NormalizedPoint(x: origin.x + (u*cos(current) - v*sin(current))/aspect,
+                                   y: origin.y + u*sin(current) + v*cos(current))
+        }
+        return SwingComparisonPath(label: path.label, backswing: path.backswing.map(map),
+            downswing: path.downswing.map(map), markers: path.markers.map { SwingPathMarker(phase: $0.phase, point: map($0.point)) },
+            alignmentOffset: path.alignmentOffset)
+    }
+
     public func allowsOverlay(with other: Self) -> Bool {
         guard canCompare, other.canCompare, other.view == view, let a = viewRatio, let b = other.viewRatio,
-              abs(a-b) <= 0.10, abs((roll ?? 0) - (other.roll ?? 0)) <= 2 else { return false }
+              abs(a-b) <= 0.10, (roll == nil) == (other.roll == nil) else { return false }
         return (a <= 0.38 && b <= 0.38 && view == .downTheLine) || (a >= 0.8 && b >= 0.8 && view == .faceOn)
     }
 }

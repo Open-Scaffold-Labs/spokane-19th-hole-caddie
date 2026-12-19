@@ -42,8 +42,8 @@ final class SwingCoachModel {
                           manual: ref.report.cameraViewSource == .manual ? ref.report.cameraView : nil, leftHanded: leftHanded)
     }
     var permittedPath: SwingComparisonPath? {
-        guard let study, let ref = referenceStudy, study.allowsOverlay(with: ref) else { return nil }
-        return comparisonPath
+        guard let study, let ref = referenceStudy, let path = comparisonPath else { return nil }
+        return study.register(path, from: ref)
     }
 
     private(set) var capture: SwingCapture

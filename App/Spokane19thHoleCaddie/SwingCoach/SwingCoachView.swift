@@ -304,6 +304,17 @@ struct SwingCoachView: View {
             Text("FOCUS FOR THIS SWING").font(.caption.bold()).tracking(1.4).foregroundStyle(YardageBook.arrived)
             Text(focus.title).font(YardageBook.heading(.title2))
             Text(focus.evidence)
+            if let up = study.backswing, let down = study.downswing, let ratio = study.rhythm {
+                Text(String(format: "Your rhythm   %.1f to 1", ratio)).font(.headline.monospacedDigit())
+                GeometryReader { box in
+                    HStack(spacing: 0) {
+                        YardageBook.booked.frame(width: box.size.width * CGFloat(up / (up + down)))
+                        YardageBook.arrived
+                    }
+                }.frame(height: 8).clipShape(Capsule()).accessibilityHidden(true)
+                Text(String(format: "Back %.2f s  ·  Return %.2f s in this clip", up, down))
+                    .font(.footnote.monospacedDigit()).foregroundStyle(YardageBook.quietInk)
+            }
             Button("See the top of the swing") {
                 coach.showOriginal = false
                 coach.select(focus.phase)
@@ -337,8 +348,8 @@ struct SwingCoachView: View {
             ], selection: Binding(get: { coach.cameraViewChoice }, set: { coach.setCameraView($0) }))
             Toggle("Left-handed swing", isOn: Binding(get: { coach.leftHanded }, set: { coach.leftHanded = $0 }))
                 .frame(minHeight: 44)
-            if !study.stable || study.view == nil {
-                Text("Camera position or movement could explain apparent sway. Sideways movement and turn advice are hidden.")
+            if !study.canCompare {
+                Text("Tracking or camera angle limits this view. The app has hidden the swing plane and angle comparisons.")
             }
             Text(study.roll == nil ? "No reliable vertical reference. Using the original image axes." :
                 "Background lines set the level. The image and marks rotate together.")
@@ -376,9 +387,13 @@ struct SwingCoachView: View {
                                    visible: [.skeleton, .handPath], hipShiftLabel: nil)
                     .frame(maxHeight: 270)
             }
+            if let now = coach.study?.rhythm, let then = coach.referenceStudy?.rhythm {
+                Text(String(format: "Back to return ratio   %.1f now  ·  %.1f earlier", now, then))
+                    .font(.footnote.monospacedDigit())
+            }
             Text(coach.permittedPath == nil
                  ? "These views may differ. Compare the same phase separately. No movement change can be confirmed."
-                 : "The earlier hand path is aligned at address. Both views follow the selected phase.")
+                 : "The earlier hand path is adjusted for framing and camera angle, then aligned at address. Use the overlay as a visual guide.")
                 .font(.footnote)
             Button("Clear comparison", action: coach.clearComparison).buttonStyle(.yardage(.secondary))
         } else {

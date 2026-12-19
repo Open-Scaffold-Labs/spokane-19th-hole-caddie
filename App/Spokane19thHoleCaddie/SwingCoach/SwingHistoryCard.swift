@@ -128,7 +128,7 @@ struct SwingHistoryCard: View {
 }
 
 /// Full-screen player for the original clip with synchronized pose, hand-path and swing-plane overlays.
-/// Plays directly from the Photos reference; the video itself is never copied into history.
+/// Uses the temporary working video or a saved Photos reference. History never stores video bytes.
 struct SwingVideoSheet: View {
     let playback: SwingPlayback
     let coach: SwingCoachModel
@@ -234,7 +234,8 @@ struct SwingVideoSheet: View {
                 }
 
                 if let report = coach.report {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 4) {
+                        poseStep(forward: false)
                         ForEach(SwingKeyframePhase.allCases, id: \.self) { phase in
                             let idx = report.keyframes.index(for: phase)
                             let targetTime = coach.capture.frames.indices.contains(idx) ? coach.capture.frames[idx].timestamp : 0
@@ -252,6 +253,7 @@ struct SwingVideoSheet: View {
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("swing-video-jump-\(phase.rawValue)")
                         }
+                        poseStep(forward: true)
                     }
                 }
 
@@ -343,6 +345,22 @@ struct SwingVideoSheet: View {
             playback.player.playImmediately(atRate: rate)
             isPlaying = true
         }
+    }
+
+    // Step through observations, including clips with non-uniform frame spacing.
+    private func poseStep(forward: Bool) -> some View {
+        let frames = coach.capture.frames
+        let target = forward
+            ? frames.first(where: { $0.timestamp > currentTime + 0.002 })
+            : frames.last(where: { $0.timestamp < currentTime - 0.002 })
+        return Button {
+            if let target { pauseAndSeek(to: target.timestamp) }
+        } label: {
+            Image(systemName: forward ? "forward.frame" : "backward.frame")
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .accessibilityLabel(forward ? "Next tracked pose" : "Previous tracked pose")
+        .disabled(target == nil)
     }
 
     private func cycleRate() {

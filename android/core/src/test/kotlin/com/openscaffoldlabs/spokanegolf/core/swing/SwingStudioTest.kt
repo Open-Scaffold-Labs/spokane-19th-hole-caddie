@@ -34,12 +34,36 @@ class SwingStudioTest {
         }
     }
 
+    @Test fun registerResizesTraceAndRejectsUnmatchedCameraEvidence() {
+        val current = SampleSwingSequence.capture(SampleSwingSequence.Style.CLEAN)
+        val report = SwingAnalysis.analyze(current)
+        val study = SwingStudy(current, report)
+        val frames = current.frames.map { frame ->
+            SwingPoseFrame(frame.timestamp, frame.joints.mapValues { (_, p) ->
+                NormalizedPoint(0.5 + (p.x - 0.5) * 0.75, 0.5 + (p.y - 0.5) * 0.75)
+            })
+        }
+        val previous = SwingCapture(frames, current.aspectRatio, true)
+        val a = NormalizedPoint(0.2, 0.3)
+        val b = NormalizedPoint(0.35, 0.45)
+        val trace = SwingComparisonPath("Earlier", listOf(a, b), listOf(b, a),
+            listOf(SwingPathMarker(SwingKeyframePhase.TOP, b)), NormalizedPoint(0.0, 0.0))
+        val aligned = requireNotNull(study.register(trace, SwingStudy(previous, report)))
+        assertEquals(a, aligned.backswing.first())
+        assertEquals(0.4, aligned.backswing[1].x, 1e-7)
+        assertEquals(0.5, aligned.backswing[1].y, 1e-7)
+        assertEquals(aligned.markers.first().point, aligned.downswing.first())
+        val tilted = SwingCapture(frames, current.aspectRatio, true, StudioScene.from(List(3) { 6.0 }))
+        assertNull(study.register(trace, SwingStudy(tilted, report)))
+    }
+
     @Test fun movingCameraKeepsVideoTimesAndSuppressesSpatialClaims() {
         val base = SampleSwingSequence.capture(SampleSwingSequence.Style.CLEAN)
         val report = SwingAnalysis.analyze(base)
         val info = SwingStudy(base, report)
         assertTrue(info.complete)
         assertNotNull(info.backswing)
+        assertNotNull(info.rhythm)
         val capture = SwingCapture(base.frames, base.aspectRatio, false, StudioScene.from(listOf(-6.0, 0.0, 8.0)))
         val moving = SwingStudy(capture, report)
         assertFalse(moving.stable)
@@ -55,6 +79,7 @@ class SwingStudioTest {
         val info = SwingStudy(clip, report)
         val opposite = SwingStudy(clip, report, SwingCameraView.FACE_ON)
         assertEquals(SwingCameraView.DOWN_THE_LINE, info.view)
+        assertFalse(opposite.canCompare)
         assertNull(opposite.elbowDegrees)
         assertFalse(info.allowsOverlay(opposite))
     }

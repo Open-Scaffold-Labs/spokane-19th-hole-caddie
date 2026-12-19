@@ -20,6 +20,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +54,7 @@ import com.openscaffoldlabs.spokanegolf.swing.SwingOverlayLegend
 import com.openscaffoldlabs.spokanegolf.ui.components.*
 import com.openscaffoldlabs.spokanegolf.ui.theme.YardageColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
@@ -103,11 +106,13 @@ fun SwingCoachScreen(viewModel: AppViewModel) {
     }
 
     val info = coach.study
+    val reviewTitle = remember { BringIntoViewRequester() }
+    val uiScope = rememberCoroutineScope()
     key(coach.reviewing, coach.currentEntry?.id, cameraOpen, coach.isAnalyzing) {
         TwoPane(
             left = {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Swing Analysis", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+                    Text("Swing Analysis", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f).bringIntoViewRequester(reviewTitle))
                     if (coach.reviewing && !coach.isAnalyzing && !cameraOpen) {
                         YbOutlineButton("New", { coach.showSample(); videoError = null }, Modifier.testTag("studio.new"))
                     }
@@ -174,7 +179,9 @@ fun SwingCoachScreen(viewModel: AppViewModel) {
                             }
                         }
                         when (coach.panel) {
-                            StudioPanel.COACH -> Lesson(coach, info) { record() }
+                            StudioPanel.COACH -> Lesson(coach, info, record = { record() }) {
+                                uiScope.launch { reviewTitle.bringIntoView() }
+                            }
                             StudioPanel.DETAILS -> Readings(coach, info)
                             StudioPanel.COMPARE -> {
                                 Reference(coach)
@@ -290,15 +297,27 @@ private fun StudioReview(coach: SwingCoachModel, info: SwingStudy, replay: () ->
 }
 
 @Composable
-private fun Lesson(coach: SwingCoachModel, info: SwingStudy, record: () -> Unit) {
+private fun Lesson(coach: SwingCoachModel, info: SwingStudy, record: () -> Unit, showEvidence: () -> Unit) {
     val focus = info.focus
     YbCard(Modifier.testTag("studio.focus")) {
         Text("FOCUS FOR THIS SWING", style = MaterialTheme.typography.labelLarge, color = YardageColors.Arrived)
         Heading(focus.title)
         Body(focus.evidence)
+        val up = info.backswing
+        val down = info.downswing
+        val ratio = info.rhythm
+        if (up != null && down != null && ratio != null) {
+            Label("Your rhythm   ${ratio.fmt("%.1f")} to 1")
+            Row(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))) {
+                Box(Modifier.weight(up.toFloat()).fillMaxHeight().background(YardageColors.Booked))
+                Box(Modifier.weight(down.toFloat()).fillMaxHeight().background(YardageColors.Arrived))
+            }
+            Quiet("Back ${up.fmt()} s  ·  Return ${down.fmt()} s in this clip")
+        }
         YbOutlineButton("See the top of the swing", {
             coach.showOriginal = false
             coach.select(SwingKeyframePhase.TOP)
+            showEvidence()
         }, Modifier.testTag("studio.evidence"))
         Rule()
         Label("Try it on the range")
@@ -329,7 +348,7 @@ private fun Readings(coach: SwingCoachModel, info: SwingStudy) {
             Body("Left-handed swing", Modifier.weight(1f))
             Switch(checked = coach.leftHanded, onCheckedChange = { coach.leftHanded = it })
         }
-        if (!info.stable || info.view == null) Quiet("Camera position or movement could explain apparent sway. Sideways movement and turn advice are hidden.")
+        if (!info.canCompare) Quiet("Tracking or camera angle limits this view. The app has hidden the swing plane and angle comparisons.")
         Quiet(if (info.roll == null) "No reliable vertical reference. Using the original image axes." else
             "Background lines set the level. The image and marks rotate together.")
         Rule()
@@ -364,8 +383,13 @@ private fun Reference(coach: SwingCoachModel) {
     SwingOverlayCanvas(ref.capture.frames.getOrNull(ref.report.keyframes.index(phase)), null, ref.capture.aspectRatio,
         ref.report.overlay, phase, setOf(SwingOverlayKind.SKELETON, SwingOverlayKind.HAND_PATH), null,
         modifier = Modifier.heightIn(max = 270.dp), keyframes = ref.report.keyframes)
+    val now = coach.study?.rhythm
+    val then = coach.referenceStudy?.rhythm
+    if (now != null && then != null) {
+        Quiet("Back to return ratio   ${now.fmt("%.1f")} now  ·  ${then.fmt("%.1f")} earlier")
+    }
     Quiet(if (coach.permittedPath == null) "These views may differ. Compare the same phase separately. No movement change can be confirmed."
-    else "The earlier hand path is aligned at address. Both views follow the selected phase.")
+    else "The earlier hand path is adjusted for framing and camera angle, then aligned at address. Use the overlay as a visual guide.")
     YbOutlineButton("Clear comparison", coach::clearComparison)
 }
 
@@ -436,6 +460,7 @@ private fun SwingVideoOverlayDialog(
                 if (report == null && it.videoHeight > 0) videoAspect = it.videoWidth.toDouble() / it.videoHeight
                 it.setVolume(0f, 0f)
                 prepared = true
+                if (rate != 1f) runCatching { it.playbackParams = it.playbackParams.setSpeed(rate) }.onFailure { rate = 1f }
                 it.seekTo((position * 1000).roundToLong(), MediaPlayer.SEEK_CLOSEST)
                 it.start()
                 playing = true
@@ -533,6 +558,10 @@ private fun SwingVideoOverlayDialog(
             }
             if (report != null) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val prior = coach.capture.frames.lastOrNull { it.timestamp < position - 0.002 }
+                    val next = coach.capture.frames.firstOrNull { it.timestamp > position + 0.002 }
+                    TextButton({ prior?.let { seek(it.timestamp) } }, enabled = prepared && prior != null) { Text("‹ Pose") }
+                    TextButton({ next?.let { seek(it.timestamp) } }, enabled = prepared && next != null) { Text("Pose ›") }
                     SwingKeyframePhase.entries.forEach { phase ->
                         YbChip(phase.label(), false, { coach.frameFor(phase)?.let { seek(it.timestamp) } })
                     }

@@ -66,8 +66,15 @@ class SwingStudy(
     val handRise: Double?
     val backswing: Double?
     val downswing: Double?
+    private val aspect = capture.aspectRatio
+    private val torso: Double?
     val projectedReference: Double?
-    val canCompare get() = stable && complete && view != null
+    val canCompare: Boolean
+    val rhythm: Double? get() {
+        val up = backswing ?: return null
+        val down = downswing ?: return null
+        return if (up > 0 && down > 0) up / down else null
+    }
     val viewLabel get() = view?.title ?: "Angled or uncertain"
 
     companion object {
@@ -125,12 +132,14 @@ class SwingStudy(
         downswing = if (complete) times.last() - times[k.top - k.address] else null
         val c = point(start?.shoulderCenter)
         val h = point(start?.hipCenter)
+        torso = if (c != null && h != null) hypot(c.x-h.x, c.y-h.y) else null
         val a = point(start?.hands)
         val t = point(top?.hands)
         handRise = if (complete && stable && c != null && h != null && a != null && t != null &&
             hypot(c.x-h.x, c.y-h.y) > 0.04) (a.y-t.y) / hypot(c.x-h.x, c.y-h.y) else null
 
         val usable = complete && stable && view != null && inferred == view
+        canCompare = usable
         fun elbow(stretch: Double): Double? {
             val p = point(if (leftHanded) top?.rightShoulder else top?.leftShoulder) ?: return null
             val q = point(if (leftHanded) top?.rightElbow else top?.leftElbow) ?: return null
@@ -161,9 +170,9 @@ class SwingStudy(
     val focus: Focus get() = when {
         !complete -> Focus("Check the transition", "A gap in the tracking makes the motion hard to measure.",
             "Step through the clip. Select a tighter range around one swing and check that the hands stay visible.")
-        !stable || view == null -> Focus("Rehearse the change of direction",
+        !canCompare -> Focus("Rehearse the change of direction",
             "The angle or movement of the camera makes sideways motion difficult to judge.",
-            "Play the top and return slowly. Make three easy swings with the same change of direction. Compare the rhythm by ear or on video.")
+            "Play the top and return slowly. Make three easy swings with the same change of direction. Compare the timing of the two parts on video.")
         elbowDegrees != null && elbowDegrees < 145 -> Focus("Check your lead arm at the top",
             "The lead elbow appears bent in this view. A bend can be intentional.",
             "Pause at the top of three easy rehearsals. Keep the grip comfortable. Compare the shape on your best contact with this frame.")
@@ -174,11 +183,38 @@ class SwingStudy(
             "Rehearse once in slow motion. Hit three shots with the same club. Compare your hand path at the top on the two best strikes.")
     }
 
+    /** Adjust a visual comparison for framing, roll and small changes of projected address width.
+     *  The trace is anchored at the hands. No fault or physical estimate uses this approximation. */
+    fun register(path: SwingComparisonPath, other: SwingStudy): SwingComparisonPath? {
+        if (!allowsOverlay(other)) return null
+        val origin = path.backswing.firstOrNull() ?: return null
+        val size = torso ?: return null
+        val priorSize = other.torso ?: return null
+        if (min(size, priorSize) <= 0.04) return null
+        val a = viewRatio ?: return null
+        val b = other.viewRatio ?: return null
+        val zoom = size / priorSize
+        val factor = if (view == SwingCameraView.FACE_ON) a/b else sqrt((1 - a*a)/(1 - b*b))
+        if (zoom !in 0.5..2.0 || factor !in 0.92..1.08) return null
+        val tilt = (other.roll ?: 0.0) * PI/180
+        val current = (roll ?: 0.0) * PI/180
+        fun map(p: NormalizedPoint): NormalizedPoint {
+            val x = (p.x-origin.x) * other.aspect
+            val y = p.y-origin.y
+            val u = (x*cos(tilt) + y*sin(tilt)) * factor * zoom
+            val v = (y*cos(tilt) - x*sin(tilt)) * zoom
+            return NormalizedPoint(origin.x + (u*cos(current) - v*sin(current))/aspect,
+                origin.y + u*sin(current) + v*cos(current))
+        }
+        return path.copy(backswing = path.backswing.map(::map), downswing = path.downswing.map(::map),
+            markers = path.markers.map { SwingPathMarker(it.phase, map(it.point)) })
+    }
+
     fun allowsOverlay(other: SwingStudy): Boolean {
         val a = viewRatio ?: return false
         val b = other.viewRatio ?: return false
         if (!canCompare || !other.canCompare || view != other.view || abs(a-b) > 0.10 ||
-            abs((roll ?: 0.0) - (other.roll ?: 0.0)) > 2) return false
+            (roll == null) != (other.roll == null)) return false
         return (a <= 0.38 && b <= 0.38 && view == SwingCameraView.DOWN_THE_LINE) ||
             (a >= 0.8 && b >= 0.8 && view == SwingCameraView.FACE_ON)
     }

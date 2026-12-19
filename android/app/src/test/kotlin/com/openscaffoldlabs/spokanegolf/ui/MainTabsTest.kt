@@ -106,7 +106,7 @@ class MainTabsTest {
         compose.waitForIdle()
         compose.onNodeWithTag("profile.back").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Import swing video").assertExists()
+        compose.onNodeWithTag("studio.import").assertExists()
         compose.onNodeWithTag("home.profile").assertDoesNotExist()
     }
 
@@ -165,11 +165,11 @@ class MainTabsTest {
         show()
         compose.onNodeWithText("Swing").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Swing Coach").assertExists()
-        compose.onNodeWithText("Import swing video").assertExists()
+        compose.onNodeWithText("Swing Analysis").assertExists()
+        compose.onNodeWithTag("studio.import").assertExists()
         compose.onNodeWithText("Play").performClick()
         compose.waitForIdle()
-        compose.onAllNodesWithText("Swing Coach").assertCountEquals(0)
+        compose.onAllNodesWithText("Swing Analysis").assertCountEquals(0)
         compose.onAllNodesWithText("Hole card").assertCountEquals(0)
     }
 
@@ -191,8 +191,9 @@ class MainTabsTest {
         compose.waitForIdle()
         compose.onNodeWithTag("swing.locked").assertExists()
         compose.onAllNodesWithContentDescription(CompetitionGate.BADGE_DESCRIPTION).assertCountEquals(1)
-        compose.onAllNodesWithText("Import swing video").assertCountEquals(0)
-        compose.onAllNodesWithText("Record a swing").assertCountEquals(0)
+        for (tag in listOf("studio.record", "studio.import", "studio.files", "studio.demo", "studio.focus")) {
+            compose.onAllNodesWithTag(tag).assertCountEquals(0)
+        }
         compose.onNodeWithTag("swing.locked.back").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
         // The lock sits on the tab; the tab itself stays in the bar.
         compose.onNodeWithTag("swing.locked.back").performClick()
@@ -207,7 +208,7 @@ class MainTabsTest {
         viewModel.controller.setCompetitionMode(false)
         compose.waitForIdle()
         compose.onAllNodesWithTag("swing.locked").assertCountEquals(0)
-        compose.onNodeWithText("Import swing video").assertExists()
+        compose.onNodeWithTag("studio.import").assertExists()
     }
 
     @Test fun twoPaneTabsStayClearOfTheFoldAndSwingFillsBothPanes() {
@@ -215,10 +216,41 @@ class MainTabsTest {
         // 840 dp wide: the gutter is 400..440 dp.
         for (t in Tab.bar.take(3)) assertTrue("${t.title} right edge", compose.onNodeWithText(t.title).getBoundsInRoot().right.value <= 400f)
         for (t in Tab.bar.drop(3)) assertTrue("${t.title} left edge", compose.onNodeWithText(t.title).getBoundsInRoot().left.value >= 440f)
-        // Frame and keyframes on the left, the coach's numbers on the right.
-        compose.onNodeWithText("Import swing video").assertExists()
-        compose.onNodeWithText("Swing score").assertExists()
-        assertTrue(compose.onNodeWithText("Import swing video").getBoundsInRoot().right.value <= 400f)
-        assertTrue(compose.onNodeWithText("Swing score").getBoundsInRoot().left.value >= 440f)
+        // Capture and import on the left, history on the right. Then review the sample in both panes.
+        compose.onNodeWithTag("studio.import").assertExists()
+        compose.onNodeWithText("Your swings").assertExists()
+        assertTrue(compose.onNodeWithTag("studio.import").getBoundsInRoot().right.value <= 400f)
+        assertTrue(compose.onNodeWithText("Your swings").getBoundsInRoot().left.value >= 440f)
+        compose.onNodeWithTag("studio.demo").performClick()
+        compose.waitForIdle()
+        assertTrue(compose.onNodeWithTag("studio.phase.TOP").getBoundsInRoot().right.value <= 400f)
+        assertTrue(compose.onNodeWithTag("studio.focus").getBoundsInRoot().left.value >= 440f)
+    }
+
+    @Test fun sampleIsOptionalAndNewReturnsToCapture() {
+        show(tab = Tab.Swing)
+        for (tag in listOf("studio.record", "studio.import", "studio.files")) {
+            compose.onNodeWithTag(tag).assertExists()
+        }
+        compose.onNodeWithTag("studio.focus").assertDoesNotExist()
+        compose.onNodeWithTag("studio.demo").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("studio.focus").assertExists()
+        compose.onNodeWithTag("studio.phase.TOP").performClick()
+        compose.onNodeWithTag("studio.rep").performClick()
+        compose.waitForIdle()
+        assertEquals(1, viewModel.swingCoach.practiceCount)
+        assertEquals("TOP", viewModel.swingCoach.session.selectedPhase.name)
+        compose.onNodeWithText("Details").performClick()
+        compose.waitForIdle()
+        assertEquals("DETAILS", viewModel.swingCoach.panel.name)
+        compose.onNodeWithText("Compare").performClick()
+        compose.waitForIdle()
+        assertEquals("COMPARE", viewModel.swingCoach.panel.name)
+        compose.onNodeWithTag("studio.new").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("studio.record").assertExists()
+        compose.onNodeWithTag("studio.focus").assertDoesNotExist()
+        assertTrue(viewModel.swingCoach.history.isEmpty())
     }
 }
