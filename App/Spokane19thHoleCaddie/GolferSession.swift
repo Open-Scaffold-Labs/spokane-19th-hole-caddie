@@ -481,6 +481,83 @@ final class GolferSession {
         if let round = liveRound { sharedScoreSink?(derived, round.course, recordedPutts(holes: derived.keys)) }
     }
 
+    // MARK: Strokes Gained & Putting (quick hole stats)
+
+    /// My Bag is showing the full Strokes Gained & Putting screen. Kept here so fold and unfold never reset it.
+    var showsStrokesGainedDetail = false
+    /// "Preview sample rounds" on the Strokes Gained screen, used only while no real rounds have data.
+    var previewSampleStrokesGainedRounds = false
+
+    /// Newest active hole result on the golfer's hole in the live round that states a first-putt distance.
+    func firstPuttFeet(hole: Int) -> Int? {
+        for draft in journal.holeResults(roundID: roundID).reversed() where draft.hole == hole {
+            if let feet = draft.firstPuttFeet { return feet }
+        }
+        return nil
+    }
+
+    /// Newest active hole result on the golfer's hole in the live round that states a fairway result.
+    func fairwayResult(hole: Int) -> FairwayResult? {
+        for draft in journal.holeResults(roundID: roundID).reversed() where draft.hole == hole {
+            if let fairway = draft.fairwayResult { return fairway }
+        }
+        return nil
+    }
+
+    /// Records putts from the quick chips (0...5, where 5 means "5 or more"). Tapping the selected value again is a no-op.
+    func setPuttsQuick(hole: Int, putts: Int) {
+        guard self.putts(hole: hole) != putts else { return }
+        setPutts(hole: hole, putts: putts)
+    }
+
+    /// Records the first-putt distance in feet, keeping the strokes and putts already on the card.
+    func setFirstPuttFeet(hole: Int, feet: Int) {
+        guard liveRound != nil, ScoreRules.holeRange.contains(hole), (0...150).contains(feet) else { return }
+        guard firstPuttFeet(hole: hole) != feet else { return }
+        let strokes = score(player: LiveRound.golferID, hole: hole)
+        journal.appendHoleResult(HoleDraft(hole: hole, strokes: strokes, putts: putts(hole: hole), firstPuttFeet: feet), roundID: roundID)
+        persistJournal()
+    }
+
+    /// Records where the tee shot finished, keeping the strokes already on the card.
+    func setFairwayResult(hole: Int, result: FairwayResult) {
+        guard liveRound != nil, ScoreRules.holeRange.contains(hole) else { return }
+        guard fairwayResult(hole: hole) != result else { return }
+        let strokes = score(player: LiveRound.golferID, hole: hole)
+        journal.appendHoleResult(HoleDraft(hole: hole, strokes: strokes, fairwayResult: result), roundID: roundID)
+        persistJournal()
+    }
+
+    /// Finished rounds plus the live round, built from the local journal, newest first.
+    var recordedPerformances: [RoundPerformance] {
+        var rounds: [RoundPerformance] = []
+        if let live = liveRound {
+            rounds.append(RoundPerformanceBuilder.performance(
+                id: live.id, course: live.course, date: live.startedAt, journal: journal, roundID: live.id,
+                scores: live.scores[LiveRound.golferID], isLive: true
+            ))
+        }
+        for done in completedRounds {
+            rounds.append(RoundPerformanceBuilder.performance(
+                id: done.id, course: done.course, date: done.startedAt, journal: journal, roundID: done.id,
+                scores: done.scores[LiveRound.golferID]
+            ))
+        }
+        return rounds
+    }
+
+    /// True when at least one real hole has a score and a published par, so strokes gained can be computed.
+    var hasRealStrokesGainedData: Bool {
+        recordedPerformances.contains { round in
+            round.holes.contains { StrokesGainedEngine.holeStrokesGained($0, benchmark: .scratch) != nil }
+        }
+    }
+
+    /// The benchmark that matches the golfer's handicap range.
+    var defaultStrokesGainedBenchmark: StrokesGainedBenchmark {
+        StrokesGainedBenchmark(handicapRange: profile.handicapRange)
+    }
+
     // MARK: Journal
 
     func persistJournal() {

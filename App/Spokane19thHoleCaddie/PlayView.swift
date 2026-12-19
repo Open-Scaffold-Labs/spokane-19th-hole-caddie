@@ -1337,6 +1337,8 @@ struct PlayView: View {
                         .accessibilityLabel("More putts")
                         .accessibilityIdentifier("play.putts.plus")
                     }
+
+                    quickHoleStats(hole: hole.number, par: hole.par)
                 }
 
                 if session.isConfirmingEndRound {
@@ -1364,6 +1366,81 @@ struct PlayView: View {
             }
         }
         .sheetCard()
+    }
+
+    // MARK: Quick Strokes Gained stats (putts, first putt, fairway)
+
+    /// Fast optional chips under the score stepper: putts 0–5+, first-putt distance, and fairway on par 4 and 5.
+    private func quickHoleStats(hole: Int, par: Int?) -> some View {
+        let putts = session.putts(hole: hole)
+        let firstPutt = session.firstPuttFeet(hole: hole)
+        let fairway = session.fairwayResult(hole: hole)
+        return VStack(alignment: .leading, spacing: 10) {
+            statChipLabel("Putts")
+            HStack(spacing: 6) {
+                ForEach(0...5, id: \.self) { value in
+                    let selected = putts.map { value == 5 ? $0 >= 5 : $0 == value } ?? false
+                    statChip(value == 5 ? "5+" : "\(value)", selected: selected, id: "play.putts.chip.\(value)") {
+                        session.setPuttsQuick(hole: hole, putts: value)
+                    }
+                    .accessibilityLabel(value == 5 ? "5 or more putts" : "\(value) putts")
+                }
+            }
+            statChipLabel("First putt")
+            HStack(spacing: 6) {
+                ForEach([5, 10, 15, 25, 40], id: \.self) { feet in
+                    statChip("\(feet) ft", selected: firstPutt == feet, id: "play.firstPutt.chip.\(feet)") {
+                        session.setFirstPuttFeet(hole: hole, feet: feet)
+                    }
+                    .accessibilityLabel("First putt \(feet) feet")
+                }
+            }
+            if let firstPutt, ![5, 10, 15, 25, 40].contains(firstPutt) {
+                Text("First putt recorded at \(firstPutt) ft")
+                    .font(YardageBook.caption.monospacedDigit())
+                    .foregroundStyle(YardageBook.quietInk)
+            }
+            if (par ?? 4) >= 4 {
+                statChipLabel("Fairway")
+                HStack(spacing: 6) {
+                    ForEach([FairwayResult.left, .hit, .right]) { result in
+                        statChip(result.shortLabel, selected: fairway == result, id: "play.fairway.chip.\(result.rawValue)") {
+                            session.setFairwayResult(hole: hole, result: result)
+                        }
+                        .accessibilityLabel("Fairway \(result.displayName.lowercased())")
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("play.fairway")
+            }
+        }
+        .padding(.top, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("play.quickStats")
+    }
+
+    private func statChipLabel(_ text: String) -> some View {
+        Text(text)
+            .font(YardageBook.caption)
+            .foregroundStyle(YardageBook.quietInk)
+    }
+
+    private func statChip(_ title: String, selected: Bool, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(YardageBook.text(.subheadline, weight: .semibold).monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .foregroundStyle(selected ? YardageBook.sheet : YardageBook.ink)
+                .padding(.horizontal, 4)
+                .frame(minWidth: DuoLayoutRules.minTouchTargetPt, maxWidth: .infinity, minHeight: 48)
+                .background(selected ? YardageBook.ink : YardageBook.sheet, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? YardageBook.ink : YardageBook.hairline, lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(id)
     }
 
     private var toolsCardContent: some View {

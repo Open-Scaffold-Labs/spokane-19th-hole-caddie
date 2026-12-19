@@ -101,10 +101,15 @@ public struct HoleDraft: Codable, Equatable, Sendable {
     public var greenInRegulation: GIRValue
     public var missDirection: MissDirection?
     public var penaltyStrokes: Int
+    /// Length of the first putt on this hole, in feet. Optional; added for Strokes Gained & Putting.
+    public var firstPuttFeet: Int?
+    /// Where the tee shot finished on a par 4 or 5. Optional; added for Strokes Gained & Putting.
+    public var fairwayResult: FairwayResult?
 
     public init(
         hole: Int, strokes: Int? = nil, relativeToPar: Int? = nil, putts: Int? = nil,
-        greenInRegulation: GIRValue = .unknown, missDirection: MissDirection? = nil, penaltyStrokes: Int = 0
+        greenInRegulation: GIRValue = .unknown, missDirection: MissDirection? = nil, penaltyStrokes: Int = 0,
+        firstPuttFeet: Int? = nil, fairwayResult: FairwayResult? = nil
     ) {
         self.hole = hole
         self.strokes = strokes
@@ -113,6 +118,8 @@ public struct HoleDraft: Codable, Equatable, Sendable {
         self.greenInRegulation = greenInRegulation
         self.missDirection = missDirection
         self.penaltyStrokes = penaltyStrokes
+        self.firstPuttFeet = firstPuttFeet
+        self.fairwayResult = fairwayResult
     }
 
     /// Fills `greenInRegulation` from strokes, putts and par when the golfer did not say it. A stated value always wins.

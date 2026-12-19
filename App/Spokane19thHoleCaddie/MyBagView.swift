@@ -7,9 +7,30 @@ struct MyBagView: View {
     @Environment(GolferSession.self) private var session
 
     var body: some View {
+        if session.showsStrokesGainedDetail {
+            StrokesGainedScreen(
+                previewSamples: Binding(
+                    get: { session.previewSampleStrokesGainedRounds },
+                    set: { session.previewSampleStrokesGainedRounds = $0 }
+                ),
+                close: { session.showsStrokesGainedDetail = false }
+            )
+        } else {
+            bagContent
+        }
+    }
+
+    private var bagContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 YardageHeader(title: "My Bag", subtitle: "\(session.profile.bag.count) clubs · typical miss \(session.profile.typicalMiss.displayName.lowercased())")
+                StrokesGainedSummaryCard(
+                    previewSamples: Binding(
+                        get: { session.previewSampleStrokesGainedRounds },
+                        set: { session.previewSampleStrokesGainedRounds = $0 }
+                    ),
+                    open: { session.showsStrokesGainedDetail = true }
+                )
                 tendencyCard
                 VStack(alignment: .leading, spacing: 8) {
                     CardTitle(text: "Clubs")
