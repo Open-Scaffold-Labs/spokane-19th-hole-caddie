@@ -237,9 +237,21 @@ class MainTabsTest {
         evidence("open")
         val image = compose.onNodeWithTag("film.picture").getBoundsInRoot()
         val controls = compose.onNodeWithTag("film.deck").getBoundsInRoot()
-        assertTrue(image.width.value >= 390f && image.right.value <= 400.1f)
-        assertTrue(image.height.value >= 690f)
+        assertTrue((image.right.value-image.left.value) >= 390f && image.right.value <= 400.1f)
+        assertTrue((image.bottom.value-image.top.value) >= 690f)
         assertTrue(controls.left.value >= 439.9f)
+    }
+
+    @Test fun landscapeOnAnOrdinaryPhoneKeepsTheWholeWidth() {
+        RuntimeEnvironment.setQualifiers("w852dp-h393dp-land-xhdpi")
+        compose.setContent { YardageBookTheme { AppRoot(viewModel,null,initialTab=Tab.Swing) } }
+        compose.waitForIdle()
+        evidence("landscape")
+        compose.onNodeWithTag("film.deck").assertDoesNotExist()
+        val stage = compose.onNodeWithTag("film.stage").getBoundsInRoot()
+        assertTrue(stage.right.value-stage.left.value >= 788f)
+        val image = compose.onNodeWithTag("film.picture").getBoundsInRoot()
+        assertTrue(image.bottom.value-image.top.value >= 300f)
     }
 
     @Test fun portraitShowsTheFilmAtMaximumFitAndToolsNeverResizeIt() {
@@ -248,8 +260,8 @@ class MainTabsTest {
         fun use(id:String) = compose.onNodeWithTag(id).performSemanticsAction(SemanticsActions.OnClick)
         val first = picture()
         evidence("phone")
-        assertTrue("picture occupies available phone width", first.width.value >= 400f)
-        assertTrue("portrait picture exceeds 700 dp", first.height.value >= 700f)
+        assertTrue("picture occupies available phone width", (first.right.value-first.left.value) >= 400f)
+        assertTrue("portrait picture exceeds 700 dp", (first.bottom.value-first.top.value) >= 700f)
         compose.onNodeWithTag("film.panel").assertDoesNotExist()
         use("film.phase.2")
         compose.waitForIdle()

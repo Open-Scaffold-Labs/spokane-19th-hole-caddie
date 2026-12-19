@@ -135,7 +135,7 @@ fun SwingFilmScreen(viewModel: AppViewModel, onExit: () -> Unit) {
             val deck = book != null && (book.alignedToHinge || maxHeight >= 540.dp)
             val wide = maxWidth > maxHeight
             val notice = p.problem ?: c.errorMessage
-            if (deck && book != null) {
+            if (deck) {
                 Row(Modifier.fillMaxSize()) {
                     filmView(Modifier.width(book.leftWidthDp.dp).fillMaxHeight())
                     Spacer(Modifier.width(book.gutterWidthDp.dp))
@@ -345,7 +345,6 @@ fun SwingFilmScreen(viewModel: AppViewModel, onExit: () -> Unit) {
         if (c.canTrim) Action("Select a swing",highlight=true){p.show(FilmPage.TRIM)}
     } else {
         Copy(r.viewLabel.uppercase(),12,citron,true)
-        val phase=p.film.phase(p.at)
         Copy(r.focus.title,21,Color.White,true)
         Copy(r.focus.evidence,15,ash)
         r.rhythm?.let { Copy("${it.number(1)} to 1  ·  back / return",17,citron,true) }
