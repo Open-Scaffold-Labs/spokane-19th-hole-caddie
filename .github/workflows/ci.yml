@@ -150,3 +150,10 @@ jobs:
           path: android/app/build/outputs/apk/debug/*.apk
           retention-days: 7
           if-no-files-found: error
+      - name: Attach swing UI evidence from the bundled example
+        if: always() && hashFiles('android/app/build/reports/swing-film/*.png') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: swing-film-screens
+          path: android/app/build/reports/swing-film/*.png
+          retention-days: 7

@@ -12,7 +12,10 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.asAndroidBitmap
+import java.io.File
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.unit.dp
@@ -168,11 +171,13 @@ class MainTabsTest {
         show()
         compose.onNodeWithText("Swing").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Swing Analysis").assertExists()
+        compose.onNodeWithTag("film.picture").assertExists()
         compose.onNodeWithTag("studio.import").assertExists()
+        compose.onNodeWithText("Play").assertDoesNotExist()
+        compose.onNodeWithTag("film.exit").performClick()
         compose.onNodeWithText("Play").performClick()
         compose.waitForIdle()
-        compose.onAllNodesWithText("Swing Analysis").assertCountEquals(0)
+        compose.onAllNodesWithTag("film.root").assertCountEquals(0)
         compose.onAllNodesWithText("Hole card").assertCountEquals(0)
     }
 
@@ -180,7 +185,7 @@ class MainTabsTest {
         show(tab = Tab.Swing)
         viewModel.swingCoach.ask(SwingCoachPrompt.BIGGEST_FAULT)
         compose.waitForIdle()
-        compose.onNodeWithText("Play").performClick()
+        compose.onNodeWithTag("film.exit").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Swing").performClick()
         compose.waitForIdle()
@@ -194,7 +199,7 @@ class MainTabsTest {
         compose.waitForIdle()
         compose.onNodeWithTag("swing.locked").assertExists()
         compose.onAllNodesWithContentDescription(CompetitionGate.BADGE_DESCRIPTION).assertCountEquals(1)
-        for (tag in listOf("studio.record", "studio.import", "studio.files", "studio.demo", "studio.focus")) {
+        for (tag in listOf("studio.record", "studio.import", "studio.files", "film.root", "film.play")) {
             compose.onAllNodesWithTag(tag).assertCountEquals(0)
         }
         compose.onNodeWithTag("swing.locked.back").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
@@ -214,47 +219,56 @@ class MainTabsTest {
         compose.onNodeWithTag("studio.import").assertExists()
     }
 
-    @Test fun twoPaneTabsStayClearOfTheFoldAndSwingFillsBothPanes() {
-        show(widthDp = 840, tab = Tab.Swing)
-        // 840 dp wide: the gutter is 400..440 dp.
-        for (t in Tab.bar.take(3)) assertTrue("${t.title} right edge", compose.onNodeWithText(t.title).getBoundsInRoot().right.value <= 400f)
-        for (t in Tab.bar.drop(3)) assertTrue("${t.title} left edge", compose.onNodeWithText(t.title).getBoundsInRoot().left.value >= 440f)
-        // Capture and import on the left, history on the right. Then review the sample in both panes.
-        compose.onNodeWithTag("studio.import").assertExists()
-        compose.onNodeWithText("Your swings").assertExists()
-        assertTrue(compose.onNodeWithTag("studio.import").getBoundsInRoot().right.value <= 400f)
-        assertTrue(compose.onNodeWithText("Your swings").getBoundsInRoot().left.value >= 440f)
-        compose.onNodeWithTag("studio.demo").performClick()
+    // Only the built-in example is rendered. This test never opens the device gallery or a camera.
+    private fun evidence(name: String) {
         compose.waitForIdle()
-        assertTrue(compose.onNodeWithTag("studio.phase.TOP").getBoundsInRoot().right.value <= 400f)
-        assertTrue(compose.onNodeWithTag("studio.focus").getBoundsInRoot().left.value >= 440f)
+        val file = File("build/reports/swing-film/$name.png")
+        file.parentFile.mkdirs()
+        val screen = compose.onRoot().captureToImage().asAndroidBitmap()
+        file.outputStream().use { assertTrue(screen.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) }
     }
 
-    @Test fun sampleIsOptionalAndNewReturnsToCapture() {
+    @Test fun twoPaneTabsStayClearAndFilmUsesFullLeadingPane() {
+        show(widthDp = 840)
+        for (t in Tab.bar.take(3)) assertTrue(compose.onNodeWithText(t.title).getBoundsInRoot().right.value <= 400f)
+        for (t in Tab.bar.drop(3)) assertTrue(compose.onNodeWithText(t.title).getBoundsInRoot().left.value >= 440f)
+        compose.onNodeWithText("Swing").performClick()
+        compose.waitForIdle()
+        evidence("open")
+        val image = compose.onNodeWithTag("film.picture").getBoundsInRoot()
+        val controls = compose.onNodeWithTag("film.deck").getBoundsInRoot()
+        assertTrue(image.width.value >= 390f && image.right.value <= 400.1f)
+        assertTrue(image.height.value >= 690f)
+        assertTrue(controls.left.value >= 439.9f)
+    }
+
+    @Test fun portraitShowsTheFilmAtMaximumFitAndToolsNeverResizeIt() {
         show(tab = Tab.Swing)
-        for (tag in listOf("studio.record", "studio.import", "studio.files")) {
-            compose.onNodeWithTag(tag).assertExists()
-        }
-        compose.onNodeWithTag("studio.focus").assertDoesNotExist()
-        val initialHistory = viewModel.swingCoach.history.toList()
-        compose.onNodeWithTag("studio.demo").performClick()
+        fun picture() = compose.onNodeWithTag("film.picture").getBoundsInRoot()
+        fun use(id:String) = compose.onNodeWithTag(id).performSemanticsAction(SemanticsActions.OnClick)
+        val first = picture()
+        evidence("phone")
+        assertTrue("picture occupies available phone width", first.width.value >= 400f)
+        assertTrue("portrait picture exceeds 700 dp", first.height.value >= 700f)
+        compose.onNodeWithTag("film.panel").assertDoesNotExist()
+        use("film.phase.2")
         compose.waitForIdle()
-        compose.onNodeWithTag("studio.focus").assertExists()
-        compose.onNodeWithTag("studio.phase.TOP").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
-        compose.onNodeWithTag("studio.rep").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
-        compose.waitForIdle()
-        assertEquals(1, viewModel.swingCoach.practiceCount)
-        assertEquals("TOP", viewModel.swingCoach.session.selectedPhase.name)
-        compose.onNodeWithText("Details").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
-        compose.waitForIdle()
-        assertEquals("DETAILS", viewModel.swingCoach.panel.name)
-        compose.onNodeWithText("Compare").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
-        compose.waitForIdle()
-        assertEquals("COMPARE", viewModel.swingCoach.panel.name)
-        compose.onNodeWithTag("studio.new").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
-        compose.waitForIdle()
-        compose.onNodeWithTag("studio.record").assertExists()
-        compose.onNodeWithTag("studio.focus").assertDoesNotExist()
-        assertEquals(initialHistory, viewModel.swingCoach.history)
+        assertEquals("IMPACT",viewModel.swingCoach.session.selectedPhase.name)
+        use("film.tools")
+        compose.onNodeWithTag("studio.files").assertExists()
+        assertEquals(first,picture())
+        use("film.ink.BODY")
+        evidence("body")
+        use("film.stage")
+        compose.onNodeWithTag("film.transport").assertDoesNotExist()
+        assertEquals(first,picture())
+        evidence("unobstructed")
+        use("film.stage")
+        use("film.coach")
+        compose.onNodeWithTag("film.panel").assertExists()
+        use("film.done")
+        use("film.saved")
+        compose.onNodeWithTag("film.panel").assertExists()
+        assertTrue(viewModel.swingCoach.history.isEmpty())
     }
 }

@@ -15,9 +15,13 @@ import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -32,7 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.openscaffoldlabs.spokanegolf.ui.components.Quiet
+import androidx.compose.material3.Text
 import com.openscaffoldlabs.spokanegolf.ui.components.YbButton
 import com.openscaffoldlabs.spokanegolf.ui.components.YbOutlineButton
 import kotlinx.coroutines.delay
@@ -125,18 +129,25 @@ fun SwingCameraPanel(onRecorded: (Uri, File) -> Unit, onClose: () -> Unit, modif
         }
     }
 
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        AndroidView({ previewView }, Modifier.fillMaxWidth().heightIn(max = 420.dp).aspectRatio(3f / 4f))
-        message?.let { Quiet(it) }
-        Quiet("Frame your feet and club. Recording stops after 15 seconds. No sound is recorded.")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Box(modifier.background(Color.Black)) {
+        AndroidView({ previewView }, Modifier.fillMaxSize())
+        if (countdown>0) Text(countdown.toString(),color=Color.White,
+            style=androidx.compose.material3.MaterialTheme.typography.displayLarge,
+            modifier=Modifier.align(Alignment.Center))
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha=.78f)).padding(16.dp),
+            verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            Text(message ?: "Keep the whole club in frame  ·  15 s  ·  Silent",color=Color.White)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (recording == null) {
                 YbButton(if (countdown > 0) "Cancel · $countdown" else "Record in 3 s", enabled = videoCapture != null,
                     onClick = { countdown = if (countdown > 0) 0 else 3 })
             } else {
                 YbButton("Stop and analyze", onClick = { recording?.stop() })
             }
-            YbOutlineButton("Close camera", onClick = { closing = true; recording?.stop(); onClose() })
+            androidx.compose.material3.TextButton(onClick = { closing = true; recording?.stop(); onClose() }) {
+                Text("Cancel",color=Color.White)
+            }
+            }
         }
     }
 }
