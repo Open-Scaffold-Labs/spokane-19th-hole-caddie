@@ -144,96 +144,100 @@ struct SwingVideoSheet: View {
     @State private var end: Double?
     private let rates: [Float] = [1.0, 0.5, 0.25]
 
-    var body: some View {
-        VStack(spacing: 12) {
-            HStack {
-                Text("Swing playback")
-                    .font(YardageBook.heading())
-                    .foregroundStyle(YardageBook.ink)
-                Spacer()
-                Button("Done", action: onClose)
-                    .buttonStyle(.yardage(.secondary))
-                    .accessibilityIdentifier("swing-video-done")
+    private var heading: some View {
+        HStack {
+            Text("Swing playback")
+                .font(YardageBook.heading())
+                .foregroundStyle(YardageBook.ink)
+            Spacer()
+            Button("Done", action: onClose)
+                .buttonStyle(.yardage(.secondary))
+                .accessibilityIdentifier("swing-video-done")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+    }
+
+    private var movie: some View {
+        ZStack {
+            SwingPlayerLayerView(player: playback.player)
+            if let report = coach.report,
+               let first = coach.capture.frames.first, let last = coach.capture.frames.last,
+               currentTime >= first.timestamp && currentTime <= last.timestamp {
+                let liveFrame = SwingOverlayMath.poseFrame(in: coach.capture, at: currentTime)
+                let livePath = SwingOverlayMath.handPath(
+                    handPath: report.overlay.handPath,
+                    keyframes: report.keyframes,
+                    frames: coach.capture.frames,
+                    upTo: currentTime
+                )
+                SwingOverlayCanvas(
+                    frame: liveFrame,
+                    still: nil,
+                    aspectRatio: coach.capture.aspectRatio,
+                    overlay: report.overlay,
+                    keyframes: report.keyframes,
+                    phase: activePhase(for: currentTime, report: report),
+                    visible: coach.visibleMarks,
+                    hipShiftLabel: nil,
+                    splitHandPathOverride: livePath,
+                    swingPlaneOverride: coach.resolvedSwingPlane,
+                    comparison: coach.permittedPath,
+                    isOverVideo: true
+                )
+                .allowsHitTesting(false)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
+        }
+        .aspectRatio(coach.reviewOnly ? nil : CGFloat(coach.capture.aspectRatio), contentMode: .fit)
+        .modifier(StudioLevel(angle: coach.rotation, aspect: coach.capture.aspectRatio))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
+        .padding(.horizontal, 16)
+        .frame(maxHeight: .infinity)
+    }
 
-            ZStack {
-                SwingPlayerLayerView(player: playback.player)
-                if let report = coach.report,
-                   let first = coach.capture.frames.first, let last = coach.capture.frames.last,
-                   currentTime >= first.timestamp && currentTime <= last.timestamp {
-                    let liveFrame = SwingOverlayMath.poseFrame(in: coach.capture, at: currentTime)
-                    let livePath = SwingOverlayMath.handPath(
-                        handPath: report.overlay.handPath,
-                        keyframes: report.keyframes,
-                        frames: coach.capture.frames,
-                        upTo: currentTime
-                    )
-                    SwingOverlayCanvas(
-                        frame: liveFrame,
-                        still: nil,
-                        aspectRatio: coach.capture.aspectRatio,
-                        overlay: report.overlay,
-                        keyframes: report.keyframes,
-                        phase: activePhase(for: currentTime, report: report),
-                        visible: coach.visibleMarks,
-                        hipShiftLabel: nil,
-                        splitHandPathOverride: livePath,
-                        swingPlaneOverride: coach.resolvedSwingPlane,
-                        comparison: coach.permittedPath,
-                        isOverVideo: true
-                    )
-                    .allowsHitTesting(false)
+    private var playbackControls: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Button { togglePlayPause() } label: {
+                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                        .foregroundStyle(YardageBook.sheet)
+                        .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
+                        .background(YardageBook.booked, in: RoundedRectangle(cornerRadius: 8))
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isPlaying ? "Pause video" : "Play video")
+                .accessibilityIdentifier("swing-video-play-pause")
+
+                Slider(
+                    value: Binding(
+                        get: { min(currentTime, max(duration, 0.01)) },
+                        set: { seek(to: $0) }
+                    ),
+                    in: 0...max(duration, 0.01)
+                )
+                .tint(YardageBook.booked)
+                .accessibilityLabel("Playback position")
+
+                Button { cycleRate() } label: {
+                    Text(rateLabel)
+                        .font(.system(.caption, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(YardageBook.ink)
+                        .padding(.horizontal, 10)
+                        .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
+                        .background(YardageBook.sheet, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Playback speed \(rateLabel)")
+                .accessibilityIdentifier("swing-video-rate")
             }
-            .aspectRatio(coach.reviewOnly ? nil : CGFloat(coach.capture.aspectRatio), contentMode: .fit)
-            .modifier(StudioLevel(angle: coach.rotation, aspect: coach.capture.aspectRatio))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
-            .padding(.horizontal, 16)
-            .frame(maxHeight: .infinity)
 
-            VStack(spacing: 10) {
-                HStack(spacing: 10) {
-                    Button { togglePlayPause() } label: {
-                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                            .foregroundStyle(YardageBook.sheet)
-                            .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
-                            .background(YardageBook.booked, in: RoundedRectangle(cornerRadius: 8))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(isPlaying ? "Pause video" : "Play video")
-                    .accessibilityIdentifier("swing-video-play-pause")
-
-                    Slider(
-                        value: Binding(
-                            get: { min(currentTime, max(duration, 0.01)) },
-                            set: { seek(to: $0) }
-                        ),
-                        in: 0...max(duration, 0.01)
-                    )
-                    .tint(YardageBook.booked)
-                    .accessibilityLabel("Playback position")
-
-                    Button { cycleRate() } label: {
-                        Text(rateLabel)
-                            .font(.system(.caption, weight: .semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(YardageBook.ink)
-                            .padding(.horizontal, 10)
-                            .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
-                            .background(YardageBook.sheet, in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Playback speed \(rateLabel)")
-                    .accessibilityIdentifier("swing-video-rate")
-                }
-
-                if let report = coach.report {
+            if let report = coach.report {
+                ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
                         poseStep(forward: false)
                         ForEach(SwingKeyframePhase.allCases, id: \.self) { phase in
@@ -245,7 +249,8 @@ struct SwingVideoSheet: View {
                                 Text(phase == .impact ? "Return" : phase.title)
                                     .font(.system(.caption, weight: .semibold))
                                     .foregroundStyle(YardageBook.ink)
-                                    .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
+                                    .padding(.horizontal, 5)
+                                    .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
                                     .background(YardageBook.sheet, in: RoundedRectangle(cornerRadius: 8))
                                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
                                     .contentShape(Rectangle())
@@ -256,28 +261,32 @@ struct SwingVideoSheet: View {
                         poseStep(forward: true)
                     }
                 }
-
-                if coach.workingURL != nil {
-                    let limit = end ?? duration
-                    HStack {
-                        Button("Set start") { start = currentTime }
-                        Spacer()
-                        Text(String(format: "%.2f – %.2f s", start, limit)).font(.footnote.monospacedDigit())
-                        Spacer()
-                        Button("Set end") { end = currentTime }
-                    }.frame(minHeight: 44)
-                    HStack {
-                        Button("Reset") { start = 0; end = nil }
-                        Spacer()
-                        Button("Analyze selection") { coach.analyzeSelection(from: start, to: limit) }
-                            .disabled(limit - start < 0.4)
-                            .accessibilityIdentifier("studio.analyzeRange")
-                    }.frame(minHeight: 44)
-                }
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
+
+            if coach.workingURL != nil {
+                let limit = end ?? duration
+                HStack {
+                    Button("Set start") { start = currentTime }
+                    Spacer()
+                    Text(String(format: "%.2f – %.2f s", start, limit)).font(.footnote.monospacedDigit())
+                    Spacer()
+                    Button("Set end") { end = currentTime }
+                }.frame(minHeight: 44)
+                HStack {
+                    Button("Reset") { start = 0; end = nil }
+                    Spacer()
+                    Button("Analyze selection") { coach.analyzeSelection(from: start, to: limit) }
+                        .disabled(limit - start < 0.4)
+                        .accessibilityIdentifier("studio.analyzeRange")
+                }.frame(minHeight: 44)
+            }
         }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 16)
+    }
+
+    var body: some View {
+        StudioMediaLayout(header: heading, media: movie, controls: playbackControls)
         .background(YardageBook.sheet)
         .onAppear { startObserving() }
         .onDisappear { stopObserving() }

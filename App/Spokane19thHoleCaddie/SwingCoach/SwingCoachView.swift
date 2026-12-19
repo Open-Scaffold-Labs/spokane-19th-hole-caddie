@@ -84,9 +84,6 @@ struct SwingCoachView: View {
             pickerItem = nil
             coach.startImport(item)
         }
-        .sheet(item: Binding(get: { coach.playback }, set: { if $0 == nil { coach.closePlayback() } })) { playback in
-            SwingVideoSheet(playback: playback, coach: coach) { coach.closePlayback() }
-        }
     }
 
     private var navigation: some View {
@@ -102,7 +99,7 @@ struct SwingCoachView: View {
                 .accessibilityIdentifier(tab.identifier).accessibilityLabel(tab.title)
                 .accessibilityAddTraits(tab == .swing ? .isSelected : [])
             }
-        }.accessibilityIdentifier("swing.sections")
+        }.accessibilityElement(children: .contain).accessibilityIdentifier("swing.sections")
     }
 
     private func workspace(height: CGFloat) -> some View {
@@ -335,7 +332,7 @@ struct SwingCoachView: View {
                     Button("Record another swing") { coach.showCamera = true }.buttonStyle(.yardage(.secondary))
                 }
             }
-        }.sheetCard().accessibilityIdentifier("studio.focus")
+        }.sheetCard().accessibilityElement(children: .contain).accessibilityIdentifier("studio.focus")
     }
 
     private func measurements(_ study: SwingStudy) -> some View {

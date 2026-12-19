@@ -68,6 +68,12 @@ struct AppRootView: View {
         )) {
             StudioCamera(coach: model.swingCoach)
         }
+        .fullScreenCover(item: Binding(
+            get: { model.swingCoach.playback },
+            set: { if $0 == nil { model.swingCoach.closePlayback() } }
+        )) { playback in
+            SwingVideoSheet(playback: playback, coach: model.swingCoach) { model.swingCoach.closePlayback() }
+        }
         .fullScreenCover(item: $satelliteFullScreen.request) { request in
             SurveySatelliteFullScreenView(layer: request.layer, title: request.title, attribution: request.attribution)
         }

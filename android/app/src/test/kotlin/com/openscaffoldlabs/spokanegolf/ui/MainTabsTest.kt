@@ -12,6 +12,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.openscaffoldlabs.spokanegolf.core.CompetitionGate
@@ -233,24 +236,25 @@ class MainTabsTest {
             compose.onNodeWithTag(tag).assertExists()
         }
         compose.onNodeWithTag("studio.focus").assertDoesNotExist()
+        val initialHistory = viewModel.swingCoach.history.toList()
         compose.onNodeWithTag("studio.demo").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("studio.focus").assertExists()
-        compose.onNodeWithTag("studio.phase.TOP").performClick()
-        compose.onNodeWithTag("studio.rep").performClick()
+        compose.onNodeWithTag("studio.phase.TOP").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithTag("studio.rep").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         assertEquals(1, viewModel.swingCoach.practiceCount)
         assertEquals("TOP", viewModel.swingCoach.session.selectedPhase.name)
-        compose.onNodeWithText("Details").performClick()
+        compose.onNodeWithText("Details").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         assertEquals("DETAILS", viewModel.swingCoach.panel.name)
-        compose.onNodeWithText("Compare").performClick()
+        compose.onNodeWithText("Compare").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         assertEquals("COMPARE", viewModel.swingCoach.panel.name)
-        compose.onNodeWithTag("studio.new").performClick()
+        compose.onNodeWithTag("studio.new").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         compose.onNodeWithTag("studio.record").assertExists()
         compose.onNodeWithTag("studio.focus").assertDoesNotExist()
-        assertTrue(viewModel.swingCoach.history.isEmpty())
+        assertEquals(initialHistory, viewModel.swingCoach.history)
     }
 }

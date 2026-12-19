@@ -54,14 +54,14 @@ class SwingCoachModel(
     var canTrim by mutableStateOf(false)
         private set
     val study: SwingStudy? get() = if (reviewOnly) null else report?.let { SwingStudy(capture, it, cameraViewChoice, leftHanded) }
-    val referenceStudy: SwingStudy? get() = comparedEntry?.let { SwingStudy(it.capture, it.report, leftHanded = leftHanded) }
+    val referenceStudy: SwingStudy? get() = comparedEntry?.let { SwingStudy(it.capture, it.report, it.manualView, leftHanded) }
     val permittedPath: SwingComparisonPath? get() {
         val ref = referenceStudy ?: return null
         return study?.register(comparisonPath ?: return null, ref)
     }
     val rotation: Float get() = if (showOriginal) 0f else -(study?.roll ?: 0.0).toFloat()
     val visibleMarks: Set<SwingOverlayKind> get() {
-        if (showOriginal && (stills.isNotEmpty() || videoUri != null)) return emptySet()
+        if (showOriginal && stills.isNotEmpty()) return emptySet()
         val allowed = mutableSetOf(SwingOverlayKind.SKELETON, SwingOverlayKind.HAND_PATH, SwingOverlayKind.ADDRESS_LINE)
         val info = study
         if (info?.canCompare == true && info.view == SwingCameraView.DOWN_THE_LINE) allowed.add(SwingOverlayKind.SWING_PLANE)
@@ -189,7 +189,7 @@ class SwingCoachModel(
         session = SwingCoachSessionState(selectedPhase = session.selectedPhase)
         answer = null
         currentEntry?.let { existing ->
-            val updated = existing.copy(report = newReport)
+            val updated = existing.copy(report = newReport, manualView = view)
             currentEntry = updated
             historyStore?.let { store ->
                 runCatching { store.save(updated) }
@@ -215,6 +215,7 @@ class SwingCoachModel(
         }
         releaseClip()
         apply(entry.capture, entry.report, emptyMap(), uri = entry.videoUri)
+        cameraViewChoice = entry.manualView
         reviewing = true
         currentEntry = entry
     }
@@ -246,7 +247,7 @@ class SwingCoachModel(
         if (currentEntry?.id == id) showSample()
     }
 
-    /** Back to the sample swing. Also the way Competition Mode drops an imported clip from memory. */
+    /** Remove the temporary recording, leaving user-selected originals alone. */
     private fun releaseClip() {
         recording?.delete()
         recording = null

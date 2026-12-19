@@ -73,6 +73,25 @@ class SwingStudioTest {
         assertFalse(info.allowsOverlay(moving))
     }
 
+    @Test fun reopeningPreservesCameraChoiceAndBackgroundEvidence() {
+        val original = SampleSwingSequence.capture(SampleSwingSequence.Style.CLEAN)
+        val scene = StudioScene.from(listOf(6.0, 7.0, 7.0))
+        val tracked = SwingCapture(original.frames, original.aspectRatio, false, scene)
+        val view = SwingCameraView.FACE_ON
+        val entry = SwingHistoryEntry(savedAtEpochMs = 123L, report = SwingAnalysis.analyze(tracked, view),
+            capture = tracked, manualView = view)
+        val temp = java.nio.file.Files.createTempDirectory("studio-test").toFile()
+        try {
+            SwingHistoryStore(temp).save(entry)
+            val saved = requireNotNull(SwingHistoryStore(temp).load(entry.id))
+            assertEquals(view, saved.manualView)
+            assertEquals(scene, saved.capture.studioScene)
+            assertFalse(SwingStudy(saved.capture, saved.report, saved.manualView).canCompare)
+        } finally {
+            temp.deleteRecursively()
+        }
+    }
+
     @Test fun manualChoiceCannotCreateAngles() {
         val clip = SampleSwingSequence.capture(SampleSwingSequence.Style.CLEAN)
         val report = SwingAnalysis.analyze(clip)

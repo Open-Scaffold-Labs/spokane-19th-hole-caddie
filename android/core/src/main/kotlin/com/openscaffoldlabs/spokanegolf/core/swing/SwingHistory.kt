@@ -13,6 +13,7 @@ data class SwingHistoryEntry(
     val report: SwingAnalysisReport,
     val capture: SwingCapture,
     val videoUri: String? = null,
+    val manualView: SwingCameraView? = null,
 ) {
     val score: Int get() = report.swingScore
     val summary: SwingHistorySummary
@@ -55,6 +56,7 @@ private data class SavedHistoryEntryDto(
     val report: SwingAnalysisReport,
     val capture: SavedCaptureDto,
     val videoUri: String? = null,
+    val manualView: SwingCameraView? = null,
 ) {
     fun toEntry(): SwingHistoryEntry = SwingHistoryEntry(
         id = id,
@@ -67,6 +69,7 @@ private data class SavedHistoryEntryDto(
             studioScene = capture.studioScene,
         ),
         videoUri = videoUri,
+        manualView = manualView,
     )
 
     companion object {
@@ -81,6 +84,7 @@ private data class SavedHistoryEntryDto(
                 studioScene = entry.capture.studioScene,
             ),
             videoUri = entry.videoUri,
+            manualView = entry.manualView,
         )
     }
 }

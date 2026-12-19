@@ -18,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -53,6 +54,7 @@ import com.openscaffoldlabs.spokanegolf.swing.SwingOverlayCanvas
 import com.openscaffoldlabs.spokanegolf.swing.SwingOverlayLegend
 import com.openscaffoldlabs.spokanegolf.ui.components.*
 import com.openscaffoldlabs.spokanegolf.ui.theme.YardageColors
+import com.openscaffoldlabs.spokanegolf.ui.layout.FoldLayoutRules
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.DateFormat
@@ -487,96 +489,124 @@ private fun SwingVideoOverlayDialog(
         }
     }
     val aspect = videoAspect.coerceIn(0.1, 10.0)
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(YardageColors.Sheet).systemBarsPadding().padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Replay", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                YbOutlineButton("Done", onClose)
-            }
-            Box(Modifier.weight(1f).fillMaxWidth().background(YardageColors.Ink), contentAlignment = Alignment.Center) {
-                Box(Modifier.aspectRatio(aspect.toFloat()).level(coach.rotation, aspect)) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { ctx ->
-                            TextureView(ctx).apply {
-                                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                                    private var opened = false
-                                    override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
-                                        try {
-                                            val target = Surface(texture)
-                                            try { player.setSurface(target) } finally { target.release() }
-                                            if (!opened) {
-                                                opened = true
-                                                player.setDataSource(context, uri)
-                                                player.prepareAsync()
-                                            }
-                                        } catch (_: Exception) { onUnavailable() }
-                                    }
-                                    override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
-                                        runCatching { player.setSurface(null) }
-                                        return true
-                                    }
-                                    override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
-                                    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+    val book = LocalFoldLayout.current as? FoldLayoutRules.Layout.TwoPane
+    var opened by remember(player) { mutableStateOf(false) }
+    val title: @Composable () -> Unit = {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Replay", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            YbOutlineButton("Done", onClose)
+        }
+    }
+    val drawVideo: @Composable (Modifier) -> Unit = { bounds ->
+        Box(bounds.background(YardageColors.Ink), contentAlignment = Alignment.Center) {
+            Box(Modifier.aspectRatio(aspect.toFloat()).level(coach.rotation, aspect)) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        TextureView(ctx).apply {
+                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+                                    try {
+                                        val target = Surface(texture)
+                                        try { player.setSurface(target) } finally { target.release() }
+                                        if (!opened) {
+                                            opened = true
+                                            player.setDataSource(context, uri)
+                                            player.prepareAsync()
+                                        }
+                                    } catch (_: Exception) { onUnavailable() }
                                 }
+                                override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+                                    runCatching { player.setSurface(null) }
+                                    return true
+                                }
+                                override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
+                                override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
                             }
-                        })
-                    val frames = coach.capture.frames
-                    if (report != null && frames.isNotEmpty() && position in frames.first().timestamp..frames.last().timestamp) {
-                        val phase = SwingKeyframePhase.entries.lastOrNull { phase ->
-                            val time = frames.getOrNull(report.keyframes.index(phase))?.timestamp
-                            time != null && time <= position
-                        } ?: SwingKeyframePhase.ADDRESS
-                        SwingOverlayCanvas(
-                            frame = SwingOverlayMath.poseFrame(coach.capture, position), still = null,
-                            aspectRatio = aspect, overlay = report.overlay, phase = phase, visible = coach.visibleMarks,
-                            hipShiftLabel = null, modifier = Modifier.fillMaxSize(), keyframes = report.keyframes,
-                            splitHandPathOverride = SwingOverlayMath.handPathUpTo(report.overlay.handPath, report.keyframes, frames, position),
-                            swingPlaneOverride = coach.resolvedSwingPlane, comparison = coach.permittedPath, isOverVideo = true,
-                        )
-                    }
+                        }
+                    })
+                val frames = coach.capture.frames
+                if (report != null && frames.isNotEmpty() && position in frames.first().timestamp..frames.last().timestamp) {
+                    val phase = SwingKeyframePhase.entries.lastOrNull { phase ->
+                        val time = frames.getOrNull(report.keyframes.index(phase))?.timestamp
+                        time != null && time <= position
+                    } ?: SwingKeyframePhase.ADDRESS
+                    SwingOverlayCanvas(
+                        frame = SwingOverlayMath.poseFrame(coach.capture, position), still = null,
+                        aspectRatio = aspect, overlay = report.overlay, phase = phase, visible = coach.visibleMarks,
+                        hipShiftLabel = null, modifier = Modifier.fillMaxSize(), keyframes = report.keyframes,
+                        splitHandPathOverride = SwingOverlayMath.handPathUpTo(report.overlay.handPath, report.keyframes, frames, position),
+                        swingPlaneOverride = coach.resolvedSwingPlane, comparison = coach.permittedPath, isOverVideo = true,
+                    )
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                YbButton(if (playing) "Pause" else "Play", {
-                    if (playing) player.pause() else {
-                        if (position >= duration - 0.05) seek(0.0)
-                        player.start()
-                    }
-                    playing = !playing
-                }, enabled = prepared)
-                Slider(value = position.coerceIn(0.0, maxOf(duration, 0.01)).toFloat(),
-                    onValueChange = { seek(it.toDouble()) }, valueRange = 0f..maxOf(duration, 0.01).toFloat(),
-                    enabled = prepared, modifier = Modifier.weight(1f))
-                YbOutlineButton("${rate}×", {
-                    val next = if (rate <= 0.25f) 1f else rate / 2
-                    val paused = !playing
-                    runCatching { player.playbackParams = player.playbackParams.setSpeed(next) }.onSuccess { rate = next }
-                    if (paused) player.pause()
-                }, enabled = prepared)
-            }
-            if (report != null) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val prior = coach.capture.frames.lastOrNull { it.timestamp < position - 0.002 }
-                    val next = coach.capture.frames.firstOrNull { it.timestamp > position + 0.002 }
-                    TextButton({ prior?.let { seek(it.timestamp) } }, enabled = prepared && prior != null) { Text("‹ Pose") }
-                    TextButton({ next?.let { seek(it.timestamp) } }, enabled = prepared && next != null) { Text("Pose ›") }
-                    SwingKeyframePhase.entries.forEach { phase ->
-                        YbChip(phase.label(), false, { coach.frameFor(phase)?.let { seek(it.timestamp) } })
-                    }
+        }
+    }
+    // Keep one TextureView and one MediaPlayer while moving the controls around a fold.
+    val currentVideo by rememberUpdatedState(drawVideo)
+    val movie = remember { movableContentOf<Modifier> { bounds -> currentVideo(bounds) } }
+    val controls: @Composable () -> Unit = {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            YbButton(if (playing) "Pause" else "Play", {
+                if (playing) player.pause() else {
+                    if (position >= duration - 0.05) seek(0.0)
+                    player.start()
+                }
+                playing = !playing
+            }, enabled = prepared)
+            Slider(value = position.coerceIn(0.0, maxOf(duration, 0.01)).toFloat(),
+                onValueChange = { seek(it.toDouble()) }, valueRange = 0f..maxOf(duration, 0.01).toFloat(),
+                enabled = prepared, modifier = Modifier.weight(1f))
+            YbOutlineButton("${rate}×", {
+                val next = if (rate <= 0.25f) 1f else rate / 2
+                val paused = !playing
+                runCatching { player.playbackParams = player.playbackParams.setSpeed(next) }.onSuccess { rate = next }
+                if (paused) player.pause()
+            }, enabled = prepared)
+        }
+        if (report != null) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val prior = coach.capture.frames.lastOrNull { it.timestamp < position - 0.002 }
+                val next = coach.capture.frames.firstOrNull { it.timestamp > position + 0.002 }
+                TextButton({ prior?.let { seek(it.timestamp) } }, enabled = prepared && prior != null) { Text("‹ Pose") }
+                TextButton({ next?.let { seek(it.timestamp) } }, enabled = prepared && next != null) { Text("Pose ›") }
+                SwingKeyframePhase.entries.forEach { phase ->
+                    YbChip(phase.label(), false, { coach.frameFor(phase)?.let { seek(it.timestamp) } })
                 }
             }
-            if (coach.canTrim) {
-                val limit = end ?: duration
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    TextButton({ start = position }, enabled = prepared) { Text("Set start") }
-                    Text("${start.fmt()} – ${limit.fmt()} s", style = MaterialTheme.typography.bodySmall)
-                    TextButton({ end = position }, enabled = prepared) { Text("Set end") }
+        }
+        if (coach.canTrim) {
+            val limit = end ?: duration
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                TextButton({ start = position }, enabled = prepared) { Text("Set start") }
+                Text("${start.fmt()} – ${limit.fmt()} s", style = MaterialTheme.typography.bodySmall)
+                TextButton({ end = position }, enabled = prepared) { Text("Set end") }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton({ start = 0.0; end = null }) { Text("Reset") }
+                YbButton("Analyze selection", { onTrim(start, limit) }, enabled = prepared && limit - start >= 0.4)
+            }
+        }
+    }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(YardageColors.Sheet).systemBarsPadding()) {
+            if (book != null || (maxWidth >= 540.dp && maxWidth > maxHeight)) {
+                val gap = book?.gutterWidthDp?.dp ?: 8.dp
+                val left = book?.leftWidthDp?.dp ?: (maxWidth * 0.49f)
+                Row(Modifier.fillMaxSize()) {
+                    movie(Modifier.width(left).fillMaxHeight().padding(8.dp))
+                    Spacer(Modifier.width(gap))
+                    Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        title()
+                        controls()
+                    }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton({ start = 0.0; end = null }) { Text("Reset") }
-                    YbButton("Analyze selection", { onTrim(start, limit) }, enabled = prepared && limit - start >= 0.4)
+            } else {
+                Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    title()
+                    movie(Modifier.weight(1f).fillMaxWidth())
+                    controls()
                 }
             }
         }
