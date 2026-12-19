@@ -829,4 +829,56 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         confirm.tap()
         XCTAssertEqual(toggle.value as? String, "Off")
     }
+
+    // MARK: Driver + 7 iron bag step
+
+    func testOnboardingBagStepUsesDriverAndSevenIronAnchors() {
+        let app = launch(skipOnboarding: false)
+        let next = app.buttons["onboarding.next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        next.tap()
+        XCTAssertTrue(app.textFields["onboarding.name"].waitForExistence(timeout: 5))
+        next.tap()
+        let handicap = app.buttons["onboarding.handicap.elevenToFifteen"]
+        XCTAssertTrue(handicap.waitForExistence(timeout: 5))
+        handicap.tap()
+        next.tap()
+        let course = app.buttons["onboarding.course.downriver"]
+        XCTAssertTrue(course.waitForExistence(timeout: 5))
+        course.tap()
+        next.tap()
+
+        // Two anchors, and the full club list tucked away until asked for.
+        XCTAssertTrue(anyElement(app, "onboarding.driverYards").waitForExistence(timeout: 5))
+        XCTAssertTrue(anyElement(app, "onboarding.sevenIronYards").exists)
+        let toggle = app.buttons["onboarding.bag.toggle"]
+        XCTAssertTrue(toggle.exists)
+        XCTAssertFalse(anyElement(app, "onboarding.bag.editor").exists, "the club list starts collapsed")
+        for id in ["onboarding.driver.less", "onboarding.driver.more", "onboarding.sevenIron.less", "onboarding.sevenIron.more", "onboarding.bag.toggle"] {
+            let button = app.buttons[id]
+            XCTAssertTrue(button.exists, "missing \(id)")
+            XCTAssertGreaterThanOrEqual(button.frame.width + tolerance, minTarget, "\(id) narrower than 44 pt")
+            XCTAssertGreaterThanOrEqual(button.frame.height + tolerance, minTarget, "\(id) shorter than 44 pt")
+        }
+        attachScreenshot("onboarding-driver-7i")
+
+        let sevenBefore = anyElement(app, "onboarding.sevenIronYards").label
+        app.buttons["onboarding.sevenIron.more"].tap()
+        XCTAssertNotEqual(anyElement(app, "onboarding.sevenIronYards").label, sevenBefore, "the 7 iron stepper changes the 7 iron")
+        app.buttons["onboarding.driver.more"].tap()
+
+        toggle.tap()
+        XCTAssertTrue(anyElement(app, "onboarding.bag.editor").waitForExistence(timeout: 5), "Customize shows the club list")
+        XCTAssertEqual(toggle.label, "Hide club list")
+        attachScreenshot("onboarding-driver-7i-customized")
+        toggle.tap()
+        XCTAssertFalse(anyElement(app, "onboarding.bag.editor").waitForExistence(timeout: 2))
+
+        next.tap()
+        XCTAssertTrue(app.buttons["onboarding.game.wolf"].waitForExistence(timeout: 5))
+        next.tap()
+        XCTAssertTrue(anyElement(app, "onboarding.summary").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["7-iron"].exists, "the summary recaps the 7 iron")
+        attachScreenshot("onboarding-summary-7i")
+    }
 }

@@ -13,6 +13,8 @@ struct OnboardingFlowView: View {
     let mode: LayoutMode
     @State private var heardLine: String?
     @State private var voiceText = ""
+    /// The full club list on the bag step stays collapsed until the golfer asks for it.
+    @State private var showsClubList = false
     @FocusState private var voiceFieldFocused: Bool
     private static let voiceFieldID = "onboarding.voiceField"
 
@@ -262,21 +264,50 @@ struct OnboardingFlowView: View {
 
     private var bagAndMiss: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 8) {
-                CardTitle(text: "How far do you hit your driver?")
-                HStack(spacing: 8) {
-                    IconButton(systemName: "minus", label: "Driver 10 yards shorter", identifier: "onboarding.driver.less") { changeDriver(by: -10) }
-                    Text("\(session.profile.driverYards ?? session.profile.handicapRange.typicalDriverYards) yd")
-                        .font(YardageBook.text(.title3, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(YardageBook.ink)
-                        .frame(minWidth: 90)
-                        .accessibilityIdentifier("onboarding.driverYards")
-                    IconButton(systemName: "plus", label: "Driver 10 yards longer", identifier: "onboarding.driver.more") { changeDriver(by: 10) }
-                }
-                Text("We build a \(session.profile.bag.count) club bag from this. Tweak any club below.")
+            VStack(alignment: .leading, spacing: 10) {
+                CardTitle(text: "How far do you hit these two clubs?")
+                anchorCard(
+                    title: "Driver carry", yards: driverYards, valueIdentifier: "onboarding.driverYards",
+                    lessIdentifier: "onboarding.driver.less", moreIdentifier: "onboarding.driver.more",
+                    step: 10, clubName: "Driver",
+                    canDecrease: driverYards > DefaultBagBuilder.driverRange.lowerBound,
+                    canIncrease: driverYards < DefaultBagBuilder.driverRange.upperBound,
+                    change: { changeDriver(by: $0) }
+                )
+                anchorCard(
+                    title: "7-iron carry", yards: sevenIronYards, valueIdentifier: "onboarding.sevenIronYards",
+                    lessIdentifier: "onboarding.sevenIron.less", moreIdentifier: "onboarding.sevenIron.more",
+                    step: 5, clubName: "7-iron",
+                    canDecrease: sevenIronYards > DefaultBagBuilder.sevenIronRange.lowerBound,
+                    canIncrease: sevenIronYards < DefaultBagBuilder.sevenIronRange.upperBound,
+                    change: { changeSevenIron(by: $0) }
+                )
+                Text("We estimate the rest of your bag from these two clubs, then replace each club with your real average once you log 5 shots.")
                     .font(YardageBook.caption)
                     .foregroundStyle(YardageBook.quietInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("onboarding.bag.anchorsHelp")
+            }
+            .sheetCard()
+            VStack(alignment: .leading, spacing: 8) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { showsClubList.toggle() }
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(showsClubList ? "Hide club list" : "Customize all \(session.profile.bag.count) clubs")
+                        Spacer(minLength: 0)
+                        Image(systemName: showsClubList ? "chevron.up" : "chevron.down")
+                            .accessibilityHidden(true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.yardage(.secondary, fillsWidth: true))
+                .accessibilityIdentifier("onboarding.bag.toggle")
+                .accessibilityValue(showsClubList ? "Expanded" : "Collapsed")
+                if showsClubList {
+                    CardTitle(text: "Your bag")
+                    BagEditorView(idPrefix: "onboarding.bag")
+                }
             }
             .sheetCard()
             VStack(alignment: .leading, spacing: 8) {
@@ -290,18 +321,61 @@ struct OnboardingFlowView: View {
                     }
                 }
             }
-            VStack(alignment: .leading, spacing: 8) {
-                CardTitle(text: "Your bag")
-                BagEditorView(idPrefix: "onboarding.bag")
-            }
             .sheetCard()
         }
     }
 
+    /// One anchor club: its name and a minus / value / plus row. Stacked, so each card stays clear of the fold.
+    private func anchorCard(
+        title: String, yards: Int, valueIdentifier: String, lessIdentifier: String, moreIdentifier: String,
+        step: Int, clubName: String, canDecrease: Bool, canIncrease: Bool, change: @escaping (Int) -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(YardageBook.text(.subheadline, weight: .semibold))
+                .foregroundStyle(YardageBook.ink)
+            HStack(spacing: 8) {
+                IconButton(systemName: "minus", label: "\(clubName) \(step) yards shorter", enabled: canDecrease, identifier: lessIdentifier) { change(-step) }
+                Text("\(yards) yd")
+                    .font(YardageBook.text(.title3, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(YardageBook.ink)
+                    .frame(minWidth: 90)
+                    .accessibilityLabel("\(clubName) carry \(yards) yards")
+                    .accessibilityIdentifier(valueIdentifier)
+                IconButton(systemName: "plus", label: "\(clubName) \(step) yards longer", enabled: canIncrease, identifier: moreIdentifier) { change(step) }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(10)
+        .background(YardageBook.paper, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+    }
+
+    private var driverYards: Int {
+        session.profile.driverYards ?? session.profile.handicapRange.typicalDriverYards
+    }
+
+    private var sevenIronYards: Int {
+        session.profile.sevenIronYards ?? DefaultBagBuilder.suggestedSevenIron(driverYards: driverYards)
+    }
+
     private func changeDriver(by delta: Int) {
-        let current = session.profile.driverYards ?? session.profile.handicapRange.typicalDriverYards
+        let current = driverYards
         let next = min(max(current + delta, DefaultBagBuilder.driverRange.lowerBound), DefaultBagBuilder.driverRange.upperBound)
+        guard next != current else { return }
         session.updateProfile { $0.rebuildBag(driverYards: next) }
+    }
+
+    private func changeSevenIron(by delta: Int) {
+        let current = sevenIronYards
+        let next = min(max(current + delta, DefaultBagBuilder.sevenIronRange.lowerBound), DefaultBagBuilder.sevenIronRange.upperBound)
+        guard next != current else { return }
+        let driver = driverYards
+        session.updateProfile {
+            $0.rebuildBag(driverYards: driver, sevenIronYards: next, driverEntered: $0.driverCarryIsEntered, sevenIronEntered: true)
+        }
     }
 
     private var favoriteGames: some View {
@@ -331,6 +405,7 @@ struct OnboardingFlowView: View {
                 recapLine("Handicap", session.profile.handicapRange.displayName)
                 recapLine("Home course", session.profile.homeCourse?.displayName ?? "Not set")
                 recapLine("Driver", session.profile.driverYards.map { "\($0) yd" } ?? "Not set")
+                recapLine("7-iron", session.profile.sevenIronYards.map { "\($0) yd" } ?? "Not set")
                 recapLine("Typical miss", session.profile.typicalMiss.displayName)
                 recapLine("Bag", "\(session.profile.bag.count) clubs")
                 recapLine("Games", session.profile.favoriteGames.isEmpty ? "None picked" : session.profile.favoriteGames.map(\.kind.displayName).joined(separator: ", "))

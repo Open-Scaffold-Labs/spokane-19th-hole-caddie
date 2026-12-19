@@ -66,8 +66,9 @@ public struct ClubTendencies: Equatable, Sendable {
         (stats[club]?.lengthSampleCount ?? 0) >= Self.minSamples
     }
 
-    /// The club to suggest for `yards`. Always nil in Competition Mode. Uses logged averages for clubs with at least five
-    /// samples; with none of those it falls back to the bag carries and says so through `usesBagFallback`.
+    /// The club to suggest for `yards`. Always nil in Competition Mode. Each club is judged on its logged average once it
+    /// has at least five samples, otherwise on its bag carry, and the closest club across that blended table wins.
+    /// `usesBagFallback` says when the pick came from the bag.
     public func recommendClub(for yards: Int, competitionMode: Bool) -> Club? {
         recommendation(for: yards, competitionMode: competitionMode)?.club
     }
@@ -98,19 +99,20 @@ public struct ClubTendencies: Equatable, Sendable {
     public func recommendation(for yards: Int, competitionMode: Bool) -> Recommendation? {
         if competitionMode { return nil }
         guard yards > 0 else { return nil }
-        let logged: [(Club, Int)] = stats.values.compactMap { stat in
-            guard stat.lengthSampleCount >= Self.minSamples, let average = stat.averageYards else { return nil }
-            return (stat.club, average)
+        // One table for every club: the logged average once a club has enough samples, otherwise its bag carry.
+        var options: [Club: (yards: Int, basis: Basis)] = [:]
+        for (club, carry) in bagCarries {
+            options[club] = (carry, estimatedClubs.contains(club) ? .estimatedForHandicap : .enteredCarry)
         }
-        if let pick = Self.closest(to: yards, in: logged) {
-            return Recommendation(club: pick.0, expectedYards: pick.1, usesBagFallback: false, basis: .loggedShots)
+        for stat in stats.values {
+            guard stat.lengthSampleCount >= Self.minSamples, let average = stat.averageYards else { continue }
+            options[stat.club] = (average, .loggedShots)
         }
-        let carries = bagCarries.map { ($0.key, $0.value) }
-        if let pick = Self.closest(to: yards, in: carries) {
-            return Recommendation(club: pick.0, expectedYards: pick.1, usesBagFallback: true,
-                                  basis: estimatedClubs.contains(pick.0) ? .estimatedForHandicap : .enteredCarry)
-        }
-        return nil
+        let table = options.map { ($0.key, $0.value.yards) }
+        guard let pick = Self.closest(to: yards, in: table), let chosen = options[pick.0] else { return nil }
+        return Recommendation(
+            club: pick.0, expectedYards: pick.1, usesBagFallback: chosen.basis != .loggedShots, basis: chosen.basis
+        )
     }
 
     /// The shortest club that reaches `yards`; the longest club if none does. Ties go to the shorter club.

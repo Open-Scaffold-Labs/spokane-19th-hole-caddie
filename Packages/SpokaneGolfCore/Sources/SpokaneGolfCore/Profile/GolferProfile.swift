@@ -49,6 +49,11 @@ public enum HandicapRange: String, CaseIterable, Codable, Sendable, Identifiable
         case .justGettingStarted: return 190
         }
     }
+
+    /// Typical 7 iron carry in yards for the range, worked out from the typical driver carry.
+    public var typicalSevenIronYards: Int {
+        DefaultBagBuilder.suggestedSevenIron(driverYards: typicalDriverYards)
+    }
 }
 
 /// One club in the bag with how far it carries.
@@ -263,10 +268,38 @@ public struct GolferProfile: Codable, Equatable, Sendable {
         return !driver.isEstimate
     }
 
+    /// The 7 iron carry in the bag. Nil when the 7 iron is not in the bag.
+    public var sevenIronYards: Int? { bag.first { $0.club == .iron7 }?.carryYards }
+
+    /// True when the 7 iron carry is the golfer's own number (typed, stepped, or learned), not an estimate. Read from
+    /// the bag, so profiles saved before the 7 iron anchor existed load unchanged and read as not entered.
+    public var sevenIronCarryIsEntered: Bool {
+        guard let seven = bag.first(where: { $0.club == .iron7 }), seven.carryYards != nil else { return false }
+        return !seven.isEstimate
+    }
+
     /// Replaces the bag with a fresh default built from the current handicap range and driver yards. The driver number
-    /// is the golfer's own when `driverEntered` is true; every other club is an estimate worked out from it.
+    /// is the golfer's own when `driverEntered` is true; every other club is an estimate worked out from it. A 7 iron
+    /// the golfer already entered is kept as their anchor.
     public mutating func rebuildBag(driverYards: Int, driverEntered: Bool = true) {
-        bag = DefaultBagBuilder.bag(for: handicapRange, driverYards: driverYards, driverEntered: driverEntered)
+        let keepSeven = sevenIronCarryIsEntered
+        rebuildBag(
+            driverYards: driverYards, sevenIronYards: keepSeven ? sevenIronYards : nil,
+            driverEntered: driverEntered, sevenIronEntered: keepSeven
+        )
+    }
+
+    /// Replaces the bag with a fresh default built from the current handicap range and both anchors. The driver and the
+    /// 7 iron are the golfer's own numbers when `driverEntered` / `sevenIronEntered` are true; every other club stays an
+    /// estimate until the golfer edits it or logs enough real shots. A nil `sevenIronYards` uses the 7 iron the driver
+    /// suggests.
+    public mutating func rebuildBag(
+        driverYards: Int, sevenIronYards: Int?, driverEntered: Bool = true, sevenIronEntered: Bool = true
+    ) {
+        bag = DefaultBagBuilder.bag(
+            for: handicapRange, driverYards: driverYards, sevenIronYards: sevenIronYards,
+            driverEntered: driverEntered, sevenIronEntered: sevenIronEntered && sevenIronYards != nil
+        )
     }
 
     /// Where a club's carry came from, for honest labels.
@@ -296,7 +329,9 @@ public struct GolferProfile: Codable, Equatable, Sendable {
         if let index = bag.firstIndex(where: { $0.club == club }) {
             bag.remove(at: index)
         } else {
-            let suggested = DefaultBagBuilder.suggestedCarry(for: club, driverYards: driverYards ?? handicapRange.typicalDriverYards)
+            let suggested = DefaultBagBuilder.suggestedCarry(
+                for: club, driverYards: driverYards ?? handicapRange.typicalDriverYards, sevenIronYards: sevenIronYards
+            )
             bag.append(ClubEntry(club: club, carryYards: suggested, isEstimate: true))
             bag.sort { $0.club.bagOrder < $1.club.bagOrder }
         }
