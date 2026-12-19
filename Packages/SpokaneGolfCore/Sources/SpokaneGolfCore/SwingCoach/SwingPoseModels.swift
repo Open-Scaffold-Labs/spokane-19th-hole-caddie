@@ -98,6 +98,8 @@ public struct SwingCapture: Codable, Equatable, Sendable {
     public var aspectRatio: Double
     /// True only for the built-in sample swing. The UI must label it.
     public var isSampleData: Bool
+    /// Optional so existing locally saved clips remain decodable. Raw landmarks stay in source space.
+    public var studioScene: StudioScene? = nil
 
     public init(frames: [SwingPoseFrame], aspectRatio: Double, isSampleData: Bool) {
         self.frames = frames.sorted { $0.timestamp < $1.timestamp }

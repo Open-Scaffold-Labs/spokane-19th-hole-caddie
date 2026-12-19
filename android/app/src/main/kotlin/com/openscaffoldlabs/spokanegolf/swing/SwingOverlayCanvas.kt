@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -100,11 +101,11 @@ fun SwingOverlayCanvas(
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Canvas(
             Modifier
-                .heightIn(max = 460.dp)
-                .aspectRatio(aspectRatio.toFloat().coerceIn(0.3f, 3f))
+                .then(if (isOverVideo) Modifier.fillMaxSize() else
+                    Modifier.heightIn(max = 460.dp).aspectRatio(aspectRatio.toFloat().coerceIn(0.3f, 3f)))
                 .clip(RoundedCornerShape(8.dp))
                 .border(1.dp, YardageColors.Rule, RoundedCornerShape(8.dp))
-                .semantics { contentDescription = "${phase.title} keyframe. Marks shown: $marks.$compareDesc" },
+                .semantics { contentDescription = "${if (phase == SwingKeyframePhase.IMPACT) "Return" else phase.title} keyframe. Marks shown: $marks.$compareDesc" },
         ) {
             if (!isOverVideo) {
                 drawRect(YardageColors.Sheet)
@@ -357,7 +358,7 @@ private fun DrawScope.drawKeyPositionMarkers(
 
     for (marker in markers) {
         val color = markerColor(marker.phase)
-        val layout = m.measure(marker.phase.title, TextStyle(color = color, fontSize = 10.sp, fontWeight = FontWeight.SemiBold))
+        val layout = m.measure(if (marker.phase == SwingKeyframePhase.IMPACT) "Return" else marker.phase.title, TextStyle(color = color, fontSize = 10.sp, fontWeight = FontWeight.SemiBold))
         layouts[marker.phase] = layout
         sizes[marker.phase] = NormalizedPoint(
             ((layout.size.width + padX * 2) / size.width).toDouble(),

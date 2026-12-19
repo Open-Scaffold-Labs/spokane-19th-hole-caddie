@@ -1,4 +1,5 @@
 import PhotosUI
+import UniformTypeIdentifiers
 import SpokaneGolfCore
 import SwiftUI
 
@@ -17,9 +18,7 @@ struct SwingTabView: View {
     }
 }
 
-/// The on-device Swing Coach. One pane below 760 pt; two panes either side of the fold keep-out band at 760 pt and up
-/// (frame, keyframes and marks on the left; coach answers and numbers on the right). Pane widths come from
-/// DuoLayoutRules via RootWorkspaceView, so nothing here reads the screen size and nothing sits in the band.
+/// The workspace is driven by session state so the review survives a change of display geometry.
 struct SwingCoachView: View {
     enum Layout: Equatable {
         case compact
@@ -27,661 +26,417 @@ struct SwingCoachView: View {
     }
 
     let layout: Layout
-    /// Two panes on the Swing tab have no sidebar, so the leading column starts with the sections list.
     var showsSections = false
     @Environment(AppSessionModel.self) private var model
+    @Environment(GolferSession.self) private var session
     @State private var pickerItem: PhotosPickerItem?
-    /// Height of the visible scroll area, used to keep the whole swing drawing above the tab bar on short screens.
-    @State private var viewportHeight: CGFloat = 0
-    /// Bottom edge of the visible scroll area in global coordinates.
-    @State private var viewportBottomY: CGFloat = 0
-
+    @State private var files = false
     private var coach: SwingCoachModel { model.swingCoach }
 
     var body: some View {
-        Group {
+        GeometryReader { geometry in
             switch layout {
             case .compact:
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        studyColumn
-                        coachColumn
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            workspace(height: geometry.size.height).id("studio-start")
+                            detail
+                        }.padding(16)
                     }
-                    .padding(16)
+                    .onChange(of: coach.reviewing) { _, _ in scroll.scrollTo("studio-start", anchor: .top) }
+                    .onChange(of: coach.currentEntry?.id) { _, _ in scroll.scrollTo("studio-start", anchor: .top) }
+                    .onChange(of: coach.session.selectedPhase) { _, _ in scroll.scrollTo("studio-start", anchor: .top) }
                 }
-                .scrollIndicators(.hidden)
-            case let .twoPane(leadingWidth, bandWidth, trailingWidth):
+            case let .twoPane(leading, band, trailing):
                 HStack(spacing: 0) {
                     ScrollView {
-                        studyColumn.padding(16)
-                    }
-                    .scrollIndicators(.hidden)
-                    .frame(width: leadingWidth)
-
-                    // Fold keep-out band: a hairline only, never interactive.
-                    Rectangle()
-                        .fill(YardageBook.hairline)
-                        .frame(width: 1)
-                        .frame(width: bandWidth)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-
-                    ScrollView {
-                        coachColumn.padding(16)
-                    }
-                    .scrollIndicators(.hidden)
-                    .frame(width: trailingWidth)
+                        VStack(alignment: .leading, spacing: 10) {
+                            if showsSections { navigation }
+                            workspace(height: geometry.size.height - 54)
+                        }.padding(14)
+                    }.frame(width: leading)
+                    Color.clear.frame(width: band).allowsHitTesting(false).accessibilityHidden(true)
+                    ScrollView { detail.padding(14) }
+                        .id(coach.currentEntry?.id)
+                        .frame(width: trailing)
                 }
             }
         }
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.height
-        } action: { height in
-            viewportHeight = height
-        }
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.frame(in: .global).maxY
-        } action: { y in
-            viewportBottomY = y
-        }
+        .background(YardageBook.paper)
+        .foregroundStyle(YardageBook.ink)
         .task {
             #if DEBUG
-            coach.applyScreenshotLaunchArguments()
+            if !coach.reviewing { coach.applyScreenshotLaunchArguments() }
             #endif
             await coach.refreshHistory()
         }
-        .sheet(item: Binding(get: { coach.playback }, set: { if $0 == nil { coach.closePlayback() } })) { playback in
-            SwingVideoSheet(playback: playback, coach: coach) { coach.closePlayback() }
+        .fileImporter(isPresented: $files, allowedContentTypes: [.movie]) { result in
+            guard !model.swingCoachLocked else { return }
+            switch result {
+            case .success(let url): coach.importFile(url)
+            case .failure(let error):
+                if (error as NSError).code != NSUserCancelledError { coach.failed("Couldn’t open that file. Try a local video.") }
+            }
         }
         .onChange(of: pickerItem) { _, item in
-            guard let item else { return }
+            guard let item, !model.swingCoachLocked else { return }
             pickerItem = nil
             coach.startImport(item)
         }
     }
 
-    // MARK: Left: the swing itself
+    private var navigation: some View {
+        HStack(spacing: 0) {
+            ForEach(GolferSession.Tab.barTabs) { tab in
+                Button { session.selectedTab = tab } label: {
+                    Image(systemName: tab.systemImage)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .foregroundStyle(tab == .swing ? YardageBook.sheet : YardageBook.booked)
+                        .background(tab == .swing ? YardageBook.booked : YardageBook.sheet, in: RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(tab.identifier).accessibilityLabel(tab.title)
+                .accessibilityAddTraits(tab == .swing ? .isSelected : [])
+            }
+        }.accessibilityElement(children: .contain).accessibilityIdentifier("swing.sections")
+    }
 
-    private var studyColumn: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if showsSections {
-                SwingSectionsList()
-            }
-            YardageHeader(title: "Swing Coach", subtitle: "Down-the-line or face-on view")
-            importBar
-            if coach.isSample {
-                Text(SampleSwingSequence.label)
-                    .font(YardageBook.caption)
-                    .foregroundStyle(YardageBook.quietInk)
-                    .accessibilityIdentifier("swing-sample-label")
-            }
-            if let saved = coach.savedSwingLabel {
-                Text(saved)
-                    .font(.system(.caption, weight: .semibold))
-                    .foregroundStyle(YardageBook.ink)
-                    .accessibilityIdentifier("swing-reopened-label")
+    private func workspace(height: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Swing Analysis").font(YardageBook.heading(.title))
+                Spacer()
+                if coach.reviewing && !coach.isAnalyzing {
+                    Button("New") { coach.showSample() }
+                        .buttonStyle(.yardage(.secondary)).accessibilityIdentifier("studio.new")
+                }
             }
             if coach.isAnalyzing {
-                HStack(spacing: 8) {
-                    ProgressView()
-                    Text("Analyzing on-device…")
-                        .font(YardageBook.caption)
-                        .foregroundStyle(YardageBook.quietInk)
+                VStack(spacing: 18) {
+                    ProgressView().controlSize(.large)
+                    Text(coach.stage).font(.headline)
+                    Button("Cancel", action: coach.cancelImport).buttonStyle(.yardage(.secondary))
                 }
-            }
-            if let message = coach.errorMessage {
-                Text(message)
-                    .font(YardageBook.caption)
-                    .foregroundStyle(YardageBook.now)
-            }
-            cameraControls
-            frameView
-            SegmentedButtons(
-                label: "Keyframe",
-                options: SwingKeyframePhase.allCases.map { (value: $0, title: $0.title) },
-                selection: Binding(get: { coach.session.selectedPhase }, set: { coach.select($0) })
-            )
-            overlayToggles
-        }
-    }
-
-    /// Which camera view the numbers were read as, plus Auto / Down the line / Face on to change it.
-    private var cameraControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let badge = coach.cameraBadge {
-                Text(badge)
-                    .font(.system(.caption, weight: .semibold))
-                    .foregroundStyle(YardageBook.ink)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(YardageBook.hairline, lineWidth: 1))
-                    .accessibilityIdentifier("swingCoach.cameraBadge")
-            }
-            SegmentedButtons(
-                label: "Camera view",
-                options: [
-                    (value: Optional<SwingCameraView>.none, title: "Auto"),
-                    (value: Optional(SwingCameraView.downTheLine), title: "Down the line"),
-                    (value: Optional(SwingCameraView.faceOn), title: "Face on"),
-                ],
-                selection: Binding(get: { coach.cameraViewChoice }, set: { coach.setCameraView($0) })
-            )
-            .disabled(coach.isAnalyzing)
-        }
-    }
-
-    private var importBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                PhotosPicker(selection: $pickerItem, matching: .videos, photoLibrary: .shared()) {
-                    Text("Import Swing Video")
-                        .font(.system(.subheadline, weight: .semibold))
-                        .foregroundStyle(YardageBook.sheet)
-                        .padding(.horizontal, 14)
-                        .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
-                        .background(YardageBook.booked, in: RoundedRectangle(cornerRadius: 8))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(coach.isAnalyzing)
-                .accessibilityIdentifier("swing-import")
-
-                if !coach.isSample {
-                    Button { coach.showSample() } label: {
-                        Text("Show sample")
-                            .font(.system(.subheadline, weight: .semibold))
-                            .foregroundStyle(YardageBook.ink)
-                            .padding(.horizontal, 14)
-                            .frame(minWidth: DuoLayoutRules.minTouchTargetPt, minHeight: DuoLayoutRules.minTouchTargetPt)
-                            .background(YardageBook.sheet, in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            Text(OnDeviceSwingPoseExtractor.privacyNote)
-                .font(.system(.caption, weight: .semibold))
-                .foregroundStyle(YardageBook.arrived)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(YardageBook.arrived.opacity(0.5), lineWidth: 1))
-                .accessibilityIdentifier("swing-privacy-badge")
-        }
-    }
-
-    private var frameView: some View {
-        let phase = coach.session.selectedPhase
-        if let previewTime = coach.playbackPreviewTime, let report = coach.report {
-            return AnyView(playbackPreview(time: previewTime, report: report))
-        }
-        return AnyView(VStack(alignment: .leading, spacing: 8) {
-            SwingOverlayStage(
-                aspectRatio: coach.capture.aspectRatio,
-                stackedMaxHeight: canvasMaxHeight,
-                sideMaxHeight: sideCanvasMaxHeight,
-                visibleBottomY: visibleBottomY,
-                reservesSelectorRoom: reservesSelectorRoom
-            ) {
-                SwingOverlayCanvas(
-                    frame: coach.frame(for: phase),
-                    still: coach.stills[phase],
-                    aspectRatio: coach.capture.aspectRatio,
-                    overlay: coach.report?.overlay,
-                    keyframes: coach.report?.keyframes,
-                    phase: phase,
-                    visible: coach.session.visibleOverlays,
-                    hipShiftLabel: coach.report?.metric(.hipShiftTowardBall)?.formattedValue,
-                    swingPlaneOverride: coach.resolvedSwingPlane,
-                    comparison: coach.comparisonPath
-                )
-            } legend: {
-              VStack(alignment: .leading, spacing: 10) {
-                SwingOverlayLegend(
-                    showHandPath: coach.session.visibleOverlays.contains(.handPath),
-                    showSwingPlane: coach.session.visibleOverlays.contains(.swingPlane) && coach.resolvedSwingPlane != nil,
-                    comparisonLabel: coach.comparisonPath?.label,
-                    comparisonShortLabel: coach.comparisonShortLabel,
-                    onClearComparison: { coach.clearComparison() }
-                )
-                if !coach.comparableHistory.isEmpty {
-                    compareBar
-                }
-              }
-            }
-
-        })
-    }
-
-    /// Playback overlay preview on the built-in sample: the same synchronized overlay the video sheet draws, at one
-    /// moment in the downswing, on the plain sheet because the sample swing has no video.
-    private func playbackPreview(time: Double, report: SwingAnalysisReport) -> some View {
-        let livePath = SwingOverlayMath.handPath(handPath: report.overlay.handPath, keyframes: report.keyframes,
-                                                 frames: coach.capture.frames, upTo: time)
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("Playback overlay preview · sample swing")
-                .font(.system(.caption, weight: .semibold))
-                .foregroundStyle(YardageBook.quietInk)
-                .accessibilityIdentifier("swing-playback-preview-label")
-            SwingOverlayStage(
-                aspectRatio: coach.capture.aspectRatio,
-                stackedMaxHeight: canvasMaxHeight,
-                sideMaxHeight: sideCanvasMaxHeight,
-                visibleBottomY: visibleBottomY,
-                reservesSelectorRoom: reservesSelectorRoom
-            ) {
-                SwingOverlayCanvas(
-                    frame: SwingOverlayMath.poseFrame(in: coach.capture, at: time),
-                    still: nil,
-                    aspectRatio: coach.capture.aspectRatio,
-                    overlay: report.overlay,
-                    keyframes: report.keyframes,
-                    phase: .impact,
-                    visible: coach.session.visibleOverlays,
-                    hipShiftLabel: nil,
-                    splitHandPathOverride: livePath,
-                    swingPlaneOverride: coach.resolvedSwingPlane,
-                    comparison: coach.comparisonPath,
-                    isOverVideo: false
-                )
-            } legend: {
-                SwingOverlayLegend(
-                    showHandPath: true,
-                    showSwingPlane: coach.session.visibleOverlays.contains(.swingPlane) && coach.resolvedSwingPlane != nil,
-                    comparisonLabel: coach.comparisonPath?.label,
-                    comparisonShortLabel: coach.comparisonShortLabel
-                )
-            }
-        }
-    }
-
-    /// At most 460 pt, and on a short screen no taller than about 42% of the visible area, so the full 9:16 drawing
-    /// and its four key-position labels stay above the tab bar on the closed iPhone Duo (678 pt tall).
-    private var canvasMaxHeight: CGFloat {
-        guard viewportHeight > 0 else { return 460 }
-        if viewportHeight >= 720 { return 460 }
-        // Leave about 80 pt under the drawing for the wrapped legend above the tab bar.
-        return min(460, max(200, viewportHeight * 0.42 - 36))
-    }
-
-    /// When the legend sits beside the drawing instead of under it, the drawing can use the height the legend used
-    /// to take, so it grows on short screens such as the closed iPhone Duo.
-    /// Global y the drawing must stay above. The scroll area already ends at the top of the tab bar, so only a small gap is kept.
-    private var visibleBottomY: CGFloat {
-        viewportBottomY > 0 ? viewportBottomY - Self.tabBarClearance : 0
-    }
-
-    private static let tabBarClearance: CGFloat = 6
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
-
-    /// On tall phones in portrait (iPhone 16, viewport 640 pt and up) the drawing may otherwise grow until its bottom
-    /// is just above the tab bar, which pushes the keyframe selector under the tab bar when a line above the drawing
-    /// (the saved-swing label in comparison, the preview label) moves the drawing down. Reserve room for the selector.
-    /// Short screens such as the closed iPhone Duo keep their current sizing.
-    private var reservesSelectorRoom: Bool { viewportHeight >= 640 && verticalSizeClass != .compact }
-
-    private var sideCanvasMaxHeight: CGFloat {
-        guard viewportHeight > 0 else { return 460 }
-        if viewportHeight >= 720 { return 460 }
-        return min(460, max(220, viewportHeight * 0.42 + 44))
-    }
-
-    private var compareBar: some View {
-        Menu {
-            if coach.comparedEntry != nil {
-                Button("Clear comparison") { coach.clearComparison() }
-                Divider()
-            }
-            ForEach(coach.comparableHistory) { row in
-                Button {
-                    coach.compareEntry(row.id)
-                } label: {
-                    let prefix = coach.comparedEntry?.id == row.id ? "✓ " : ""
-                    Text("\(prefix)\(row.savedAt.formatted(date: .abbreviated, time: .shortened)) · Score \(row.score)")
-                }
-            }
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "line.diagonal")
-                Text(coach.comparedEntry == nil ? "Compare swings" : "Change swing")
-                    .font(.system(.footnote, weight: .semibold))
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.down")
-                    .font(.caption2)
-            }
-            .foregroundStyle(YardageBook.booked)
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
-            .background(YardageBook.sheet, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
-            .contentShape(Rectangle())
-        }
-        .accessibilityIdentifier("swing-compare-picker")
-    }
-
-    private var overlayToggles: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Marks")
-                .font(YardageBook.heading(.subheadline))
-                .foregroundStyle(YardageBook.ink)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 6)], alignment: .leading, spacing: 6) {
-                ForEach(SwingOverlayKind.allCases, id: \.self) { kind in
-                    let planeUnavailable = kind == .swingPlane && coach.resolvedSwingPlane == nil
-                    let isOn = coach.session.visibleOverlays.contains(kind) && !planeUnavailable
-                    Button { coach.toggle(kind) } label: {
-                        Text(kind.title)
-                            .font(.system(.footnote, weight: .semibold))
-                            .foregroundStyle(planeUnavailable ? YardageBook.quietInk : (isOn ? YardageBook.sheet : YardageBook.ink))
-                            .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
-                            .background(isOn ? YardageBook.ink : YardageBook.sheet, in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(planeUnavailable)
-                    .accessibilityLabel(planeUnavailable ? "\(kind.title) mark, down-the-line view only" : "\(kind.title) mark")
-                    .accessibilityAddTraits(isOn ? .isSelected : [])
-                }
-            }
-        }
-    }
-
-    // MARK: Right: the coach
-
-    private var coachColumn: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Ask the coach")
-                .font(YardageBook.heading())
-                .foregroundStyle(YardageBook.ink)
-            quickAsk
-            answerCard
-            scoreCard
-            findingsCard
-            SwingCurrentSwingCard(coach: coach)
-            SwingHistoryCard(coach: coach)
-        }
-    }
-
-    /// A non-lazy 2 x 2 grid so all four pills always exist (and are reachable by VoiceOver and UI tests) even when
-    /// scrolled below the fold.
-    private var quickAsk: some View {
-        let prompts = SwingCoachPrompt.allCases
-        return Grid(horizontalSpacing: 8, verticalSpacing: 8) {
-            ForEach(Array(stride(from: 0, to: prompts.count, by: 2)), id: \.self) { start in
-                GridRow {
-                    ForEach(prompts[start..<min(start + 2, prompts.count)], id: \.self) { prompt in
-                        quickAskPill(prompt)
-                    }
-                }
-            }
-        }
-    }
-
-    private func quickAskPill(_ prompt: SwingCoachPrompt) -> some View {
-        let isActive = coach.session.activePrompt == prompt
-        return Button { coach.ask(prompt) } label: {
-            Text(prompt.pillTitle)
-                .font(.system(.subheadline, weight: .semibold))
-                .foregroundStyle(isActive ? YardageBook.sheet : YardageBook.booked)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                // Horizontal inset so longer titles such as "Coaching compare" keep clear space inside the capsule.
-                .padding(.horizontal, 12)
-                .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt)
-                .background(isActive ? YardageBook.booked : YardageBook.sheet, in: Capsule())
-                .overlay(Capsule().stroke(YardageBook.booked.opacity(0.6), lineWidth: 1))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(coach.report == nil)
-        .accessibilityAddTraits(isActive ? .isSelected : [])
-    }
-
-    @ViewBuilder private var answerCard: some View {
-        if let answer = coach.answer {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(answer.headline)
-                    .font(YardageBook.heading(.title3))
-                    .foregroundStyle(YardageBook.ink)
-                Text("Showing \(answer.focusPhase.title)")
-                    .font(YardageBook.caption)
-                    .foregroundStyle(YardageBook.quietInk)
-                ForEach(Array(answer.body.enumerated()), id: \.offset) { _, line in
-                    Text(line)
-                        .font(YardageBook.body)
-                        .foregroundStyle(YardageBook.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .sheetCard()
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("swing-coach-answer")
-        } else {
-            Text("Tap a question. The coach jumps to the keyframe that answers it and draws the marks that explain it.")
-                .font(YardageBook.caption)
-                .foregroundStyle(YardageBook.quietInk)
-        }
-    }
-
-    /// Green in range, red out of range, grey when the reading is informational (never judged).
-    private static func color(for state: SwingMetricDisplayState) -> Color {
-        switch state {
-        case .inRange: return YardageBook.arrived
-        case .outOfRange: return YardageBook.now
-        case .informational: return YardageBook.quietInk
-        }
-    }
-
-    @ViewBuilder private var scoreCard: some View {
-        if let report = coach.report {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("Swing score")
-                        .font(YardageBook.heading())
-                        .foregroundStyle(YardageBook.ink)
-                    Spacer(minLength: 0)
-                    Text("\(report.swingScore)")
-                        .font(.system(.largeTitle, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(YardageBook.ink)
-                    Text("/ 100")
-                        .font(YardageBook.caption)
-                        .foregroundStyle(YardageBook.quietInk)
-                }
-                Text("Angles and distances: \(SwingMeasurementNotes.estimateLabel)")
-                    .font(.system(.caption, weight: .semibold))
-                    .foregroundStyle(YardageBook.quietInk)
-                    .accessibilityIdentifier("swing-estimate-label")
-                ForEach(report.metrics, id: \.kind) { metric in
-                    Divider().overlay(YardageBook.hairline)
-                    HStack(alignment: .firstTextBaseline) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(metric.kind.title)
-                                .font(YardageBook.body)
-                                .foregroundStyle(YardageBook.ink)
-                            Text("\(metric.reference.label) \(metric.formattedReference)")
-                                .font(YardageBook.caption)
-                                .foregroundStyle(YardageBook.quietInk)
-                            if let reason = metric.informationalReason {
-                                Text("Not scored: \(reason)")
-                                    .font(YardageBook.caption)
-                                    .foregroundStyle(YardageBook.quietInk)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        Spacer(minLength: 8)
-                        Text("~\(metric.formattedValue)")
-                            .font(.system(.body, weight: .semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(Self.color(for: metric.displayState))
-                    }
-                }
-                Text(SwingMeasurementNotes.benchmarkNote)
-                    .font(YardageBook.caption)
-                    .foregroundStyle(YardageBook.quietInk)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let view = report.cameraView {
-                    Text("Camera: \(view.title), \(report.cameraViewSource == .manual ? "set by you" : "detected from your address position")")
-                        .font(YardageBook.caption)
-                        .foregroundStyle(YardageBook.quietInk)
-                        .accessibilityIdentifier("swingCoach.cameraView")
-                }
-                ForEach(report.notes, id: \.self) { note in
-                    Text(note)
-                        .font(YardageBook.caption)
-                        .foregroundStyle(YardageBook.quietInk)
-                }
-                if report.isSampleData {
-                    Text(SampleSwingSequence.label)
-                        .font(YardageBook.caption)
-                        .foregroundStyle(YardageBook.quietInk)
-                }
-            }
-            .sheetCard()
-        }
-    }
-
-    @ViewBuilder private var findingsCard: some View {
-        if let report = coach.report, !report.findings.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("What to work on")
-                    .font(YardageBook.heading())
-                    .foregroundStyle(YardageBook.ink)
-                ForEach(Array(report.findings.enumerated()), id: \.offset) { index, finding in
-                    if index > 0 { Divider().overlay(YardageBook.hairline) }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("\(index + 1). \(finding.title) · −\(finding.severity)")
-                            .font(.system(.body, weight: .semibold))
-                            .foregroundStyle(YardageBook.ink)
-                        Text(finding.detail)
-                            .font(YardageBook.caption)
-                            .foregroundStyle(YardageBook.quietInk)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text("Drill: \(finding.drill.title)")
-                            .font(YardageBook.caption)
-                            .foregroundStyle(YardageBook.booked)
-                    }
-                }
-            }
-            .sheetCard()
-        }
-    }
-}
-
-/// The five sections as buttons, shown at the top of the leading pane of the Swing tab on two panes, where there is no
-/// sidebar. Same look and identifiers (`tab.home` and so on) as the sidebar, so UI tests and the golfer find them.
-struct SwingSectionsList: View {
-    @Environment(GolferSession.self) private var session
-
-    var body: some View {
-        VStack(spacing: 6) {
-            ForEach(GolferSession.Tab.barTabs) { tab in
-                let selected = session.selectedTab == tab
-                Button {
-                    session.selectedTab = tab
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: tab.systemImage)
-                            .frame(width: 24)
-                        Text(tab.title)
-                            .font(YardageBook.text(.body, weight: selected ? .semibold : .regular))
-                        Spacer(minLength: 0)
-                    }
-                    .foregroundStyle(selected ? YardageBook.sheet : YardageBook.ink)
-                    .padding(.horizontal, 12)
-                    .frame(maxWidth: .infinity, minHeight: DuoLayoutRules.minTouchTargetPt, alignment: .leading)
-                    .background(selected ? YardageBook.booked : YardageBook.sheet, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(YardageBook.hairline, lineWidth: 1))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(tab.title)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityIdentifier(tab.identifier)
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("swing.sections")
-    }
-}
-
-/// Places the swing drawing and its legend. On a wide column the legend stays under the drawing. On a narrow column
-/// where the drawing is limited by its height cap (a tall 9:16 card), the legend moves to the right of the drawing and
-/// the drawing is allowed to grow up to sideMaxHeight, using the empty space beside it.
-struct SwingOverlayStage<CanvasContent: View, LegendContent: View>: View {
-    let aspectRatio: Double
-    let stackedMaxHeight: CGFloat
-    let sideMaxHeight: CGFloat
-    /// Global y of the top of the floating tab bar; 0 until measured.
-    var visibleBottomY: CGFloat = 0
-    /// Keep room under the drawing for the keyframe selector and a gap above the tab bar.
-    var reservesSelectorRoom: Bool = false
-    @ViewBuilder let canvas: () -> CanvasContent
-    @ViewBuilder let legend: () -> LegendContent
-
-    @State private var availableWidth: CGFloat = 0
-    @State private var topY: CGFloat = 0
-    private let gap: CGFloat = 12
-    /// Narrowest legend column beside the drawing; legend text wraps within it.
-    private let sideLegendWidth: CGFloat = 124
-
-    private var ratio: CGFloat { CGFloat(aspectRatio > 0 ? aspectRatio : 0.5625) }
-
-    private var stackedWidth: CGFloat {
-        availableWidth > 0 ? min(availableWidth, stackedMaxHeight * ratio) : 0
-    }
-
-    /// Height the drawing may use beside the legend: the side cap, and never past the tab bar from wherever the
-    /// drawing starts (a reopened swing or the playback preview adds a line above it).
-    private var sideHeightLimit: CGFloat {
-        guard visibleBottomY > 0, topY > 0 else { return sideMaxHeight }
-        let below = reservesSelectorRoom ? selectorRoom : 6
-        return min(sideMaxHeight, max(160, visibleBottomY - topY - below))
-    }
-
-    /// Keyframe selector (about 44 pt) plus the gaps above it and above the tab bar.
-    private var selectorRoom: CGFloat { 68 }
-
-    private var sideWidth: CGFloat {
-        guard availableWidth > 0 else { return 0 }
-        return min(availableWidth - sideLegendWidth - gap, sideHeightLimit * ratio)
-    }
-
-    private var usesSideLegend: Bool {
-        availableWidth > 0 && sideWidth > stackedWidth + 12
-    }
-
-    var body: some View {
-        Group {
-            if usesSideLegend {
-                HStack(alignment: .top, spacing: gap) {
-                    canvas()
-                        .frame(width: sideWidth, height: sideWidth / ratio)
-                    legend()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 4)
-                }
+                .frame(maxWidth: .infinity, minHeight: 235).sheetCard()
+            } else if coach.reviewing && coach.reviewOnly {
+                Label("Video review", systemImage: "film").font(.headline)
+                Text("Play the clip and mark the start and end of a single swing to try again.")
+                replayButton
+            } else if coach.reviewing, let study = coach.study {
+                review(study, height: height)
             } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    canvas()
-                        .frame(maxWidth: .infinity, maxHeight: stackedMaxHeight)
-                    legend()
+                newSwing
+            }
+            if let error = coach.errorMessage { Text(error).font(YardageBook.caption).foregroundStyle(YardageBook.now) }
+            Label("On this phone only · No video uploads", systemImage: "lock.fill")
+                .font(.footnote).foregroundStyle(YardageBook.arrived).accessibilityIdentifier("swing-privacy-badge")
+        }
+    }
+
+    private var newSwing: some View {
+        VStack(spacing: 10) {
+            Button { coach.showCamera = true } label: {
+                VStack(alignment: .leading, spacing: 14) {
+                    StudioSequence().frame(height: 105).accessibilityHidden(true)
+                    HStack {
+                        Label("Record a swing", systemImage: "video.fill").font(YardageBook.heading())
+                        Spacer()
+                        Image(systemName: "arrow.up.right")
+                    }
+                    Text("3-second countdown · Silent capture").font(.footnote)
+                }
+                .padding(18)
+                .foregroundStyle(.white)
+                .background(YardageBook.arrived, in: RoundedRectangle(cornerRadius: 18))
+            }.buttonStyle(.plain).accessibilityIdentifier("studio.record")
+            PhotosPicker(selection: $pickerItem, matching: .videos, photoLibrary: .shared()) {
+                action("Import video", symbol: "photo.on.rectangle", tint: YardageBook.booked)
+            }.buttonStyle(.plain).accessibilityIdentifier("swing-import")
+            Button { files = true } label: { action("Browse Files", symbol: "folder", tint: YardageBook.quietInk) }
+                .buttonStyle(.plain).accessibilityIdentifier("studio.files")
+            Button("Explore a sample swing", action: coach.demo)
+                .buttonStyle(.plain).foregroundStyle(YardageBook.booked)
+                .frame(minHeight: 44).accessibilityIdentifier("studio.demo")
+        }
+    }
+
+    private func action(_ title: String, symbol: String, tint: Color) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol).frame(width: 24)
+            Text(title).font(.headline)
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption)
+        }
+        .foregroundStyle(tint).padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 60)
+        .background(YardageBook.sheet, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(YardageBook.hairline))
+        .contentShape(Rectangle())
+    }
+
+    private var replayButton: some View {
+        Button {
+            Task { await coach.playVideo() }
+        } label: {
+            Label(coach.workingURL != nil ? "Replay & trim" : "Play original", systemImage: "play.circle.fill")
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.yardage(.secondary, fillsWidth: true))
+        .disabled(coach.isLoadingVideo)
+        .accessibilityIdentifier("swing-play-video")
+    }
+
+    @ViewBuilder private func review(_ study: SwingStudy, height: CGFloat) -> some View {
+        let phase = coach.session.selectedPhase
+        if coach.isSample && coach.currentEntry == nil {
+            Text("Sample swing · Practice preview").font(.footnote.bold())
+                .foregroundStyle(YardageBook.booked).accessibilityIdentifier("swing-sample-label")
+        } else if let label = coach.savedSwingLabel {
+            Text(label).font(.footnote).accessibilityIdentifier("swing-reopened-label")
+        }
+        HStack {
+            Text(study.viewLabel).accessibilityIdentifier("swingCoach.cameraBadge")
+            Spacer()
+            if let angle = study.roll, abs(angle) >= 0.5, !coach.showOriginal {
+                Text("Leveled \(Int(abs(angle).rounded()))°").foregroundStyle(YardageBook.arrived)
+            } else { Text("\(study.frames) poses") }
+        }.font(.footnote.weight(.medium))
+        let canvasHeight = min(510, max(200, height * 0.46))
+        ZStack {
+            RoundedRectangle(cornerRadius: 14).fill(coach.stills.isEmpty ? YardageBook.sheet : YardageBook.ink)
+            SwingOverlayCanvas(
+                frame: coach.frame(for: phase), still: coach.stills[phase], aspectRatio: coach.capture.aspectRatio,
+                overlay: coach.report?.overlay, keyframes: coach.report?.keyframes, phase: phase,
+                visible: coach.visibleMarks, hipShiftLabel: nil,
+                swingPlaneOverride: coach.resolvedSwingPlane, comparison: coach.permittedPath
+            )
+            .modifier(StudioLevel(angle: coach.rotation, aspect: coach.capture.aspectRatio))
+        }
+        .frame(maxWidth: .infinity).frame(height: canvasHeight)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .accessibilityIdentifier("studio.stage")
+        HStack(spacing: 5) {
+            ForEach(SwingKeyframePhase.allCases, id: \.self) { moment in
+                Button { coach.select(moment) } label: {
+                    VStack(spacing: 4) {
+                        Text(moment == .impact ? "Return" : moment.title).font(.footnote.bold()).minimumScaleFactor(0.75)
+                        if let frame = coach.frame(for: moment) {
+                            Text(String(format: "%.2f s", frame.timestamp)).font(.caption2).monospacedDigit()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .foregroundStyle(phase == moment ? YardageBook.sheet : YardageBook.ink)
+                    .background(phase == moment ? YardageBook.booked : YardageBook.sheet, in: RoundedRectangle(cornerRadius: 9))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(phase == moment ? .isSelected : [])
+                .accessibilityIdentifier("studio.phase.\(moment.rawValue)")
+            }
+        }
+        HStack {
+            if coach.workingURL != nil || coach.videoIdentifier != nil { replayButton }
+            if !coach.stills.isEmpty || study.roll != nil {
+                Button(coach.showOriginal ? "Analysis" : "Original") { coach.showOriginal.toggle() }
+                    .buttonStyle(.yardage(.secondary)).accessibilityIdentifier("studio.original")
+            }
+        }
+        if let message = coach.videoMessage { Text(message).font(.footnote).foregroundStyle(YardageBook.now) }
+        if !coach.showOriginal {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach([SwingOverlayKind.skeleton, .handPath, .addressLine, .swingPlane], id: \.self) { kind in
+                        if kind != .swingPlane || (study.view == .downTheLine && study.canCompare && coach.resolvedSwingPlane != nil) {
+                            let on = coach.visibleMarks.contains(kind)
+                            Button { coach.toggle(kind) } label: {
+                                Label(kind.title, systemImage: on ? "checkmark.circle.fill" : "circle")
+                                    .font(.footnote.weight(.medium)).padding(.horizontal, 10).frame(minHeight: 44)
+                                    .foregroundStyle(on ? YardageBook.arrived : YardageBook.quietInk)
+                                    .background(YardageBook.sheet, in: Capsule())
+                            }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+                        }
+                    }
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.width
-        } action: { width in
-            availableWidth = width
+        if coach.visibleMarks.contains(.handPath) {
+            SwingOverlayLegend(showHandPath: true, showSwingPlane: coach.visibleMarks.contains(.swingPlane),
+                               comparisonLabel: coach.permittedPath?.label,
+                               comparisonShortLabel: coach.permittedPath == nil ? nil : coach.comparisonShortLabel,
+                               onClearComparison: { coach.clearComparison() })
         }
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.frame(in: .global).minY
-        } action: { y in
-            topY = y
+    }
+
+    @ViewBuilder private var detail: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if coach.reviewing, let study = coach.study, !coach.isAnalyzing {
+                SegmentedButtons(label: "Review", options: StudioPanel.allCases.map { (value: $0, title: $0.rawValue) },
+                                 selection: Binding(get: { coach.panel }, set: { coach.panel = $0 }))
+                switch coach.panel {
+                case .coach: lesson(study)
+                case .measurements: measurements(study)
+                case .compare: comparison
+                }
+            } else if !coach.isAnalyzing {
+                if !coach.reviewOnly {
+                    YardageHeader(title: "Your swings", subtitle: "Revisit a session or compare hand paths")
+                    if coach.history.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Your first recording").font(.headline)
+                            Text("Set the phone near hand height, facing you or looking down the target line. Keep your feet and club in view. A slight angle is fine.")
+                            Text("Already have a video? Import it as it is. You can isolate one swing after it opens.")
+                        }.font(.subheadline).sheetCard()
+                    } else {
+                        SwingHistoryCard(coach: coach)
+                    }
+                }
+                Text("History keeps the readings and pose points. Temporary recordings are removed when you start a new review.")
+                    .font(.footnote).foregroundStyle(YardageBook.quietInk)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func lesson(_ study: SwingStudy) -> some View {
+        let focus = study.focus
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("FOCUS FOR THIS SWING").font(.caption.bold()).tracking(1.4).foregroundStyle(YardageBook.arrived)
+            Text(focus.title).font(YardageBook.heading(.title2))
+            Text(focus.evidence)
+            if let up = study.backswing, let down = study.downswing, let ratio = study.rhythm {
+                Text(String(format: "Your rhythm   %.1f to 1", ratio)).font(.headline.monospacedDigit())
+                GeometryReader { box in
+                    HStack(spacing: 0) {
+                        YardageBook.booked.frame(width: box.size.width * CGFloat(up / (up + down)))
+                        YardageBook.arrived
+                    }
+                }.frame(height: 8).clipShape(Capsule()).accessibilityHidden(true)
+                Text(String(format: "Back %.2f s  ·  Return %.2f s in this clip", up, down))
+                    .font(.footnote.monospacedDigit()).foregroundStyle(YardageBook.quietInk)
+            }
+            Button("See the top of the swing") {
+                coach.showOriginal = false
+                coach.select(focus.phase)
+            }.buttonStyle(.yardage(.secondary)).accessibilityIdentifier("studio.evidence")
+            Divider()
+            Text("Try it on the range").font(.headline)
+            Text(focus.drill)
+            if study.complete {
+                HStack(spacing: 8) {
+                    ForEach(0..<3, id: \.self) { index in
+                        Capsule().fill(index < coach.practiceCount ? YardageBook.arrived : YardageBook.hairline).frame(height: 6)
+                    }
+                }.accessibilityHidden(true)
+                Button(coach.practiceCount == 3 ? "Reset practice" : "Log rep  \(coach.practiceCount + 1) of 3") {
+                    coach.practiceCount = (coach.practiceCount + 1) % 4
+                }.buttonStyle(.yardage(.secondary)).accessibilityIdentifier("studio.rep")
+                if coach.practiceCount == 3 {
+                    Button("Record another swing") { coach.showCamera = true }.buttonStyle(.yardage(.secondary))
+                }
+            }
+        }.sheetCard().accessibilityElement(children: .contain).accessibilityIdentifier("studio.focus")
+    }
+
+    private func measurements(_ study: SwingStudy) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Camera and tracking").font(.headline)
+            SegmentedButtons(label: "Camera view", options: [
+                (value: Optional<SwingCameraView>.none, title: "Auto"),
+                (value: Optional<SwingCameraView>.some(.downTheLine), title: "Down the line"),
+                (value: Optional<SwingCameraView>.some(.faceOn), title: "Face on")
+            ], selection: Binding(get: { coach.cameraViewChoice }, set: { coach.setCameraView($0) }))
+            Toggle("Left-handed swing", isOn: Binding(get: { coach.leftHanded }, set: { coach.leftHanded = $0 }))
+                .frame(minHeight: 44)
+            if !study.canCompare {
+                Text("Tracking or camera angle limits this view. The app has hidden the swing plane and angle comparisons.")
+            }
+            Text(study.roll == nil ? "No reliable vertical reference. Using the original image axes." :
+                "Background lines set the level. The image and marks rotate together.")
+            Divider()
+            Text("In this video").font(.headline)
+            if let up = study.backswing, let down = study.downswing {
+                reading("Address to top", up, "%.2f s")
+                reading("Top to return", down, "%.2f s")
+            }
+            if let v = study.trunkDegrees { reading("Torso tilt at address", v, "%.0f°") }
+            if let v = study.elbowDegrees { reading("Lead elbow at top", v, "%.0f°") }
+            if let v = study.handRise { reading("Hand rise in torso lengths", v, "%.1f") }
+            Text("Angles are projected in the video. Times follow playback speed. Return marks the hands near their low point. Ball contact is unverified.")
+                .font(.footnote).foregroundStyle(YardageBook.quietInk).accessibilityIdentifier("swing-estimate-label")
+            if let note = coach.historyNote { Text(note).foregroundStyle(YardageBook.now) }
+        }.sheetCard()
+    }
+
+    private func reading(_ title: String, _ value: Double, _ format: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text(String(format: format, value)).monospacedDigit().bold()
         }
+    }
+
+    @ViewBuilder private var comparison: some View {
+        if let ref = coach.comparedEntry {
+            let phase = coach.session.selectedPhase
+            let index = ref.report.keyframes.index(for: phase)
+            if ref.capture.frames.indices.contains(index) {
+                Text("Earlier swing · \(ref.savedAt.formatted(date: .abbreviated, time: .shortened))").font(.headline)
+                SwingOverlayCanvas(frame: ref.capture.frames[index], still: nil, aspectRatio: ref.capture.aspectRatio,
+                                   overlay: ref.report.overlay, keyframes: ref.report.keyframes, phase: phase,
+                                   visible: [.skeleton, .handPath], hipShiftLabel: nil)
+                    .frame(maxHeight: 270)
+            }
+            if let now = coach.study?.rhythm, let then = coach.referenceStudy?.rhythm {
+                Text(String(format: "Back to return ratio   %.1f now  ·  %.1f earlier", now, then))
+                    .font(.footnote.monospacedDigit())
+            }
+            Text(coach.permittedPath == nil
+                 ? "These views may differ. Compare the same phase separately. No movement change can be confirmed."
+                 : "The earlier hand path is adjusted for framing and camera angle, then aligned at address. Use the overlay as a visual guide.")
+                .font(.footnote)
+            Button("Clear comparison", action: coach.clearComparison).buttonStyle(.yardage(.secondary))
+        } else {
+            Text("Choose an earlier swing. Both drawings will follow the same phase.").font(.subheadline)
+        }
+        SwingHistoryCard(coach: coach)
+    }
+}
+
+/// An illustration using the built-in example's actual pose sequence. It is never a user's analysis.
+private struct StudioSequence: View {
+    var body: some View {
+        Canvas { context, size in
+            let clip = SampleSwingSequence.preview
+            guard let report = try? SwingBiomechanicsAnalyzer.analyze(clip) else { return }
+            let lane = size.width / 4
+            for (index, phase) in SwingKeyframePhase.allCases.enumerated() {
+                let frame = clip.frames[report.keyframes.index(for: phase)]
+                func point(_ p: SpokaneGolfCore.NormalizedPoint) -> CGPoint {
+                    CGPoint(x: lane * (CGFloat(index) + 0.1 + CGFloat(p.x)*0.8), y: CGFloat(p.y)*size.height)
+                }
+                var bones = Path()
+                for (a,b) in SwingJoint.skeletonBones {
+                    if let p = frame[a], let q = frame[b] { bones.move(to: point(p)); bones.addLine(to: point(q)) }
+                }
+                context.stroke(bones, with: .color(.white), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                if let head = frame.head {
+                    let p = point(head)
+                    context.fill(Path(ellipseIn: CGRect(x: p.x-5, y: p.y-5, width: 10, height: 10)), with: .color(.white))
+                }
+                if let hands = frame.hands {
+                    let p = point(hands)
+                    context.fill(Path(ellipseIn: CGRect(x: p.x-4, y: p.y-4, width: 8, height: 8)), with: .color(.yellow))
+                }
+            }
+        }
+    }
+}
+
+/// Keep tall frames and attached marks inside their pane after leveling.
+struct StudioLevel: ViewModifier {
+    let angle: Double
+    let aspect: Double
+    func body(content: Content) -> some View {
+        let radians = abs(angle) * Double.pi / 180
+        let size = cos(radians) + max(aspect, 1/aspect) * sin(radians)
+        content.rotationEffect(.degrees(angle)).scaleEffect(CGFloat(1 / max(1,size)))
     }
 }

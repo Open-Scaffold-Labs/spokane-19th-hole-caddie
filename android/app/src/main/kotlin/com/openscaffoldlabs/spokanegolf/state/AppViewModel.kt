@@ -62,6 +62,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (controller.state.value.settings.competitionMode) swingCoach.showSample()
     }
 
+    override fun onCleared() {
+        swingCoach.showSample()
+        super.onCleared()
+    }
+
     private val lanes = WorkLanes(viewModelScope, localThread, netThread, controller)
 
     val state: StateFlow<AppState> get() = controller.state

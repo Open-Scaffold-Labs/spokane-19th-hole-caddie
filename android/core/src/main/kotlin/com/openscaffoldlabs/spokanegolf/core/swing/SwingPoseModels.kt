@@ -97,13 +97,16 @@ class SwingPoseFrame(val timestamp: Double, joints: Map<SwingJoint, NormalizedPo
 }
 
 /** A pose sequence plus the frame shape it came from. Frames are sorted by time; a bad aspect ratio becomes 1. */
-class SwingCapture(frames: List<SwingPoseFrame>, aspectRatio: Double, val isSampleData: Boolean) {
+class SwingCapture(
+    frames: List<SwingPoseFrame>, aspectRatio: Double, val isSampleData: Boolean,
+    val studioScene: StudioScene? = null,
+) {
     val frames: List<SwingPoseFrame> = frames.sortedBy { it.timestamp }
 
     /** Upright frame width divided by height (a portrait 9:16 clip is 0.5625). */
     val aspectRatio: Double = if (aspectRatio.isFinite() && aspectRatio > 0) aspectRatio else 1.0
 
-    override fun equals(other: Any?): Boolean = other is SwingCapture && frames == other.frames &&
+    override fun equals(other: Any?): Boolean = other is SwingCapture && frames == other.frames && studioScene == other.studioScene &&
         aspectRatio == other.aspectRatio && isSampleData == other.isSampleData
 
     override fun hashCode(): Int = (frames.hashCode() * 31 + aspectRatio.hashCode()) * 31 + isSampleData.hashCode()

@@ -12,7 +12,7 @@ import kotlin.math.min
  *
  * Camera: down-the-line clips (camera behind the golfer, looking along the target line) and face-on clips (camera
  * facing the golfer) both work, with the whole body in view. The view is detected from the Address shoulder width:
- * seen width / estimated true shoulder width >= 0.65 is face-on (shoulders square to the camera), otherwise down the
+ * seen width / estimated true shoulder width >= 0.8 is face-on (shoulders square to the camera), otherwise down the
  * line. A caller may force the view with `cameraViewOverride`.
  *
  * Scale heuristic (shoulder width): an adult's shoulder width is taken as 16 in, and true shoulder width as 0.8 of
@@ -46,7 +46,7 @@ object SwingBiomechanicsAnalyzer {
     const val wallOffsetInches = 4.0
 
     /** Address seen shoulder width / estimated true shoulder width at or above this means a face-on clip. */
-    const val faceOnWidthRatio = 0.65
+    const val faceOnWidthRatio = 0.8
 
     private const val RAD_TO_DEG = 180 / PI
 

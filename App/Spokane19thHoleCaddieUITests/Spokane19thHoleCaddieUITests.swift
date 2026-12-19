@@ -278,45 +278,45 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
 
     // MARK: Swing Coach
 
-    func testSwingCoachRendersKeyframesQuickAskAndPrivacyBadge() {
+    func testSwingStudioStartsAtCaptureAndKeepsReviewAcrossRotation() {
         let app = launch()
         openTab(app, "swing")
-
-        XCTAssertTrue(anyElement(app, "swing-sample-label").waitForExistence(timeout: 10), "sample disclaimer missing")
-        XCTAssertTrue(anyElement(app, "swing-privacy-badge").exists, "on-device privacy badge missing")
-        XCTAssertTrue(anyElement(app, "swingCoach.cameraBadge").exists, "camera view badge missing")
-        for view in ["Auto", "Down the line", "Face on"] {
-            XCTAssertTrue(app.buttons[view].exists, "camera view button \(view) missing")
+        XCTAssertTrue(anyElement(app, "studio.record").waitForExistence(timeout: 10))
+        XCTAssertTrue(anyElement(app, "swing-import").exists)
+        XCTAssertTrue(anyElement(app, "studio.files").exists)
+        XCTAssertTrue(anyElement(app, "swing-privacy-badge").exists)
+        XCTAssertFalse(anyElement(app, "swing-sample-label").exists)
+        attachScreenshot("swing-studio-start")
+        let demo = app.buttons["studio.demo"]
+        scrollIntoView(app, demo)
+        demo.tap()
+        XCTAssertTrue(anyElement(app, "swing-sample-label").waitForExistence(timeout: 5))
+        XCTAssertTrue(anyElement(app, "swingCoach.cameraBadge").exists)
+        for phase in ["address", "top", "impact", "finish"] {
+            XCTAssertTrue(app.buttons["studio.phase.\(phase)"].exists)
         }
-        for phase in ["Address", "Top", "Impact", "Finish"] {
-            XCTAssertTrue(app.buttons[phase].exists, "keyframe button \(phase) missing")
+        let focus = app.buttons["studio.evidence"]
+        scrollIntoView(app, focus)
+        focus.tap()
+        XCTAssertTrue(app.buttons["studio.phase.top"].isSelected)
+        for section in ["Details", "Compare"] {
+            let button = app.buttons[section].firstMatch
+            scrollIntoView(app, button)
+            button.tap()
+            if section == "Details" {
+                XCTAssertTrue(anyElement(app, "swing-estimate-label").waitForExistence(timeout: 5))
+                for choice in ["Auto", "Down the line", "Face on"] { XCTAssertTrue(app.buttons[choice].exists) }
+            } else {
+                XCTAssertTrue(anyElement(app, "swing-history-footer").waitForExistence(timeout: 5))
+            }
         }
-        for pill in ["How's my swing?", "Biggest fault?", "Drill for it", "Coaching compare"] {
-            XCTAssertTrue(app.buttons[pill].exists, "quick-ask pill \(pill) missing")
-        }
-        attachScreenshot("swing-coach-portrait")
-
-        let fault = app.buttons["Biggest fault?"]
-        XCTAssertFalse(fault.isSelected)
-        XCTAssertFalse(anyElement(app, "swing-coach-answer").exists)
-        scrollIntoView(app, fault)
-        fault.tap()
-        XCTAssertTrue(anyElement(app, "swing-coach-answer").waitForExistence(timeout: 5), "answer card did not appear")
-        XCTAssertTrue(fault.isSelected, "tapped pill should be selected")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Showing '")).firstMatch.exists)
-        // Only one pill is active, and the keyframe it focuses is selected.
-        let selectedPills = ["How's my swing?", "Drill for it", "Coaching compare"].filter { app.buttons[$0].isSelected }
-        XCTAssertTrue(selectedPills.isEmpty, "other pills selected: \(selectedPills)")
-        XCTAssertEqual(["Address", "Top", "Impact", "Finish"].filter { app.buttons[$0].isSelected }.count, 1)
-        scrollIntoView(app, anyElement(app, "swing-estimate-label"))
-        scrollIntoView(app, anyElement(app, "swing-history-footer"))
-        XCTAssertTrue(anyElement(app, "swing-history-card").exists, "swing history card missing")
-        XCTAssertTrue(anyElement(app, "swing-history-footer").exists, "swing history privacy footer missing")
-
+        attachScreenshot("swing-studio-portrait")
         // Landscape: two panes, frame on the left and the coach on the right. Kept for the UI and QA review.
         rotate(app, to: .landscapeLeft)
         XCTAssertTrue(anyElement(app, "swing-privacy-badge").waitForExistence(timeout: 10))
-        attachScreenshot("swing-coach-landscape")
+        XCTAssertTrue(app.buttons["studio.phase.top"].isSelected)
+        XCTAssertTrue(app.buttons["Compare"].firstMatch.isSelected)
+        attachScreenshot("swing-studio-landscape")
         rotate(app, to: .portrait)
         XCTAssertTrue(anyElement(app, "swing.root").exists, "the Swing tab must survive rotation")
         XCTAssertTrue(anyElement(app, "swing-privacy-badge").exists)
@@ -345,7 +345,7 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         scrollIntoView(app, shortcut)
         shortcut.tap()
         XCTAssertTrue(anyElement(app, "swing.root").waitForExistence(timeout: 10), "Try Swing Coach did not open the Swing tab")
-        XCTAssertTrue(anyElement(app, "swing-sample-label").exists)
+        XCTAssertTrue(anyElement(app, "studio.record").exists)
     }
 
     /// Profile opens from the top of Home with a 44 pt target, and Back returns to Home.
@@ -422,7 +422,8 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         let message = anyElement(app, "swing.locked.message")
         XCTAssertTrue(message.exists)
         XCTAssertTrue(message.label.contains("4.3a"), "locked card should cite USGA Rule 4.3a, got: \(message.label)")
-        XCTAssertFalse(anyElement(app, "swing-sample-label").exists, "no swing analysis while locked")
+        XCTAssertFalse(anyElement(app, "studio.record").exists, "no recording while locked")
+        XCTAssertFalse(anyElement(app, "swing-import").exists, "no import while locked")
         XCTAssertFalse(app.buttons["Address"].exists, "no keyframes while locked")
         attachScreenshot("swing-coach-locked")
 
@@ -440,7 +441,7 @@ final class Spokane19thHoleCaddieUITests: XCTestCase {
         XCTAssertEqual(toggleAgain.value as? String, "Off")
         closePlayToolsIfOpen(app)
         openTab(app, "swing")
-        XCTAssertTrue(anyElement(app, "swing-sample-label").waitForExistence(timeout: 10), "Swing Coach should reopen when Competition Mode is off")
+        XCTAssertTrue(anyElement(app, "studio.record").waitForExistence(timeout: 10), "Studio should reopen when Competition Mode is off")
         XCTAssertFalse(anyElement(app, "swing.locked").exists)
     }
 

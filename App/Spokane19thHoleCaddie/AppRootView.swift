@@ -61,6 +61,19 @@ struct AppRootView: View {
         }
         .background(YardageBook.paper.ignoresSafeArea())
         .environment(satelliteFullScreen)
+        // Own the presentation above the compact / open layout switch. Folding must not restart capture.
+        .fullScreenCover(isPresented: Binding(
+            get: { model.swingCoach.showCamera && !model.swingCoachLocked },
+            set: { model.swingCoach.showCamera = $0 }
+        )) {
+            StudioCamera(coach: model.swingCoach)
+        }
+        .fullScreenCover(item: Binding(
+            get: { model.swingCoach.playback },
+            set: { if $0 == nil { model.swingCoach.closePlayback() } }
+        )) { playback in
+            SwingVideoSheet(playback: playback, coach: model.swingCoach) { model.swingCoach.closePlayback() }
+        }
         .fullScreenCover(item: $satelliteFullScreen.request) { request in
             SurveySatelliteFullScreenView(layer: request.layer, title: request.title, attribution: request.attribution)
         }

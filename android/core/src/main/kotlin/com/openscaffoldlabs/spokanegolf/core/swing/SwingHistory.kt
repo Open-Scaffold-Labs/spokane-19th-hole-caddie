@@ -13,6 +13,7 @@ data class SwingHistoryEntry(
     val report: SwingAnalysisReport,
     val capture: SwingCapture,
     val videoUri: String? = null,
+    val manualView: SwingCameraView? = null,
 ) {
     val score: Int get() = report.swingScore
     val summary: SwingHistorySummary
@@ -45,6 +46,7 @@ private data class SavedCaptureDto(
     val frames: List<SavedPoseFrameDto>,
     val aspectRatio: Double,
     val isSampleData: Boolean,
+    val studioScene: StudioScene? = null,
 )
 
 @Serializable
@@ -54,6 +56,7 @@ private data class SavedHistoryEntryDto(
     val report: SwingAnalysisReport,
     val capture: SavedCaptureDto,
     val videoUri: String? = null,
+    val manualView: SwingCameraView? = null,
 ) {
     fun toEntry(): SwingHistoryEntry = SwingHistoryEntry(
         id = id,
@@ -63,8 +66,10 @@ private data class SavedHistoryEntryDto(
             frames = capture.frames.map { SwingPoseFrame(it.timestamp, it.joints) },
             aspectRatio = capture.aspectRatio,
             isSampleData = capture.isSampleData,
+            studioScene = capture.studioScene,
         ),
         videoUri = videoUri,
+        manualView = manualView,
     )
 
     companion object {
@@ -76,8 +81,10 @@ private data class SavedHistoryEntryDto(
                 frames = entry.capture.frames.map { SavedPoseFrameDto(it.timestamp, it.joints) },
                 aspectRatio = entry.capture.aspectRatio,
                 isSampleData = entry.capture.isSampleData,
+                studioScene = entry.capture.studioScene,
             ),
             videoUri = entry.videoUri,
+            manualView = entry.manualView,
         )
     }
 }

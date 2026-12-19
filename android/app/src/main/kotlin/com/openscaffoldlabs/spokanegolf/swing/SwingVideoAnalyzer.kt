@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import com.openscaffoldlabs.spokanegolf.core.swing.StudioScene
+import kotlin.math.roundToInt
 import com.openscaffoldlabs.spokanegolf.core.swing.MoveNetLandmarkMapping
 import com.openscaffoldlabs.spokanegolf.core.swing.SwingAnalysis
 import com.openscaffoldlabs.spokanegolf.core.swing.SwingAnalysisError
@@ -47,7 +49,7 @@ class SwingVideoAnalyzer(private val context: Context) {
         }
     }
 
-    suspend fun analyze(uri: Uri): SwingAnalysisResult {
+    suspend fun analyze(uri: Uri, selection: ClosedFloatingPointRange<Double>? = null): SwingAnalysisResult {
         val retriever = MediaMetadataRetriever()
         try {
             try {
@@ -63,27 +65,41 @@ class SwingVideoAnalyzer(private val context: Context) {
             val declaredW = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
             val declaredH = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
             val durationSeconds = durationMs / 1000.0
-            val times = Sampling.timesSeconds(durationSeconds)
-
-            val frames = ArrayList<SwingPoseFrame>(times.size)
-            var aspect = 1.0
-            MoveNetPose.load(context).use { pose ->
-                for (t in times) {
+            val start = selection?.start ?: 0.0
+            val end = minOf(durationSeconds, selection?.endInclusive ?: durationSeconds)
+            if (end <= start || start < 0.0) throw SwingClipException(NOT_A_VIDEO)
+            suspend fun read(from: Double, until: Double, pose: MoveNetPose): SwingCapture {
+                val times = Sampling.timesSeconds(until - from)
+                val frames = ArrayList<SwingPoseFrame>(times.size)
+                val votes = mutableListOf<Double>()
+                var aspect = 1.0
+                for ((index, offset) in times.withIndex()) {
                     currentCoroutineContext().ensureActive()
+                    val t = from + offset
                     val raw = retriever.getFrameAtTime((t * 1_000_000).toLong(), MediaMetadataRetriever.OPTION_CLOSEST) ?: continue
                     val upright = uprightFrame(raw, rotation, declaredW, declaredH, MODEL_SIDE_PX)
-                    aspect = upright.width.toDouble() / upright.height
-                    val values = pose.estimate(upright)
-                    upright.recycle()
-                    val frame = values?.let { MoveNetLandmarkMapping.fromXyConfidence(t, it) }
-                    if (frame != null) frames += frame
+                    try {
+                        aspect = upright.width.toDouble() / upright.height
+                        if (index % maxOf(1, times.size / 6) == 0) sceneVote(upright)?.let { votes.add(it) }
+                        pose.estimate(upright)?.let { MoveNetLandmarkMapping.fromXyConfidence(t, it) }?.let { frames += it }
+                    } finally {
+                        upright.recycle()
+                    }
                 }
+                return SwingCapture(frames, aspect, false, StudioScene.from(votes))
             }
-            val capture = SwingCapture(frames, aspect, isSampleData = false)
-            val report = try {
-                SwingAnalysis.analyze(capture)
-            } catch (e: SwingAnalysisError) {
-                throw SwingClipException(e.message ?: UNREADABLE)
+            // Re-sample a long clip around the selected motion. Keep times in source playback seconds.
+            val (capture, report) = MoveNetPose.load(context).use { pose ->
+                val coarse = read(start, end, pose)
+                val first = try { SwingAnalysis.analyze(coarse) } catch (e: SwingAnalysisError) {
+                    throw SwingClipException(e.message ?: UNREADABLE)
+                }
+                if (end - start <= 4.0) return@use coarse to first
+                val k = first.keyframes
+                val lo = maxOf(start, coarse.frames[k.address].timestamp - 0.5)
+                val hi = minOf(end, coarse.frames[k.finish].timestamp + 0.5)
+                val dense = read(lo, hi, pose)
+                try { dense to SwingAnalysis.analyze(dense) } catch (_: SwingAnalysisError) { coarse to first }
             }
             val stills = HashMap<SwingKeyframePhase, Bitmap>()
             for (phase in SwingKeyframePhase.entries) {
@@ -96,6 +112,21 @@ class SwingVideoAnalyzer(private val context: Context) {
         } finally {
             runCatching { retriever.release() }
         }
+    }
+
+    private fun sceneVote(bitmap: Bitmap): Double? {
+        val scale = 160.0 / maxOf(bitmap.width, bitmap.height)
+        val w = maxOf(1, (bitmap.width * scale).roundToInt())
+        val h = maxOf(1, (bitmap.height * scale).roundToInt())
+        val image = Bitmap.createScaledBitmap(bitmap, w, h, true)
+        val pixels = IntArray(w*h)
+        image.getPixels(pixels, 0, w, 0, 0, w, h)
+        if (image !== bitmap) image.recycle()
+        for (i in pixels.indices) {
+            val p = pixels[i]
+            pixels[i] = (77 * (p shr 16 and 255) + 150 * (p shr 8 and 255) + 29 * (p and 255)) shr 8
+        }
+        return StudioScene.vote(pixels, w, h)
     }
 
     companion object {

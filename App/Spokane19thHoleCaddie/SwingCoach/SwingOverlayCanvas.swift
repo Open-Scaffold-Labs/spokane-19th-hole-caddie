@@ -74,7 +74,7 @@ struct SwingOverlayCanvas: View {
             return true
         }.map(\.title).joined(separator: ", ")
         let compareNote = comparison.map { " Comparing with \($0.label)." } ?? ""
-        return "\(phase.title) keyframe. Marks shown: \(marks.isEmpty ? "none" : marks).\(compareNote)"
+        return "\(phase == .impact ? "Return" : phase.title) keyframe. Marks shown: \(marks.isEmpty ? "none" : marks).\(compareNote)"
     }
 
     // MARK: Geometry
@@ -351,7 +351,7 @@ struct SwingOverlayCanvas: View {
         for marker in markers {
             let color = markerColor(for: marker.phase)
             let resolved = context.resolve(
-                Text(marker.phase.title)
+                Text(marker.phase == .impact ? "Return" : marker.phase.title)
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(color)
             )
